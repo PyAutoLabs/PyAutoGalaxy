@@ -19,6 +19,11 @@ Phase 3 (PyAutoGalaxy#771) adds the power-law family (``PowerLawSph``, elliptica
 ``IsothermalSph``, ``MassSheet``, ``ExternalPotential``, ``PointMass``, ``dPIEPotential(Sph)`` and
 the ``Chameleon`` Psi softening; their generator is with their reference values below.
 
+Phase 3 PR 2 (PyAutoGalaxy#774) adds the potential at and next to the centre (``NFWSph``,
+``dPIEMass``, ``PowerLawCore`` / ``IsothermalCore``), the Kaplinghat and Yang SIDM small radii,
+the ``dPIEPotential`` central convergence and ``ell_comps`` gradients at zero ellipticity; their
+generators are with their reference values at the end of the file.
+
 The reference values are pinned (mpmath is not a test dependency). They were generated at 80
 digits with mpmath from the closed forms, evaluated as written (the cancellation that float64
 suffers is harmless at 80 digits):
@@ -839,3 +844,429 @@ def test__external_potential__jax_grad_at_centre_is_shear():
         gradient = np.asarray(jax.grad(summed)(jnp.zeros(2, dtype=jnp.float64)))
 
     assert gradient == pytest.approx([-(0.02 - 0.05), -(0.05 + 0.02)], rel=1.0e-12)
+
+
+# ---------------------------------------------------------------------------------------------
+# Phase 3, PR 2 (PyAutoGalaxy#774): Kaplinghat / Yang small radii, the potential at and next to the
+# centre (NFWSph, dPIEMass, PowerLawCore), dPIEPotential kappa(0) and ell_comps gradients at e = 0.
+#
+# Generated with mpmath (80 digits unless stated) from the closed forms, evaluated as written:
+#
+#     def nfw_psi(r, ks=0.25, rs=100.0):          # psi of NFWSph, 2 ks rs^2 g(x)
+#         x = mp.mpf(r) / rs
+#         if x < 1: g = mp.log(x / 2)**2 - mp.atanh(mp.sqrt(1 - x*x))**2
+#         elif x > 1: g = mp.log(x / 2)**2 + mp.atan(mp.sqrt(x*x - 1))**2
+#         else: g = mp.log(2)**2
+#         return 2 * ks * rs**2 * g
+#
+#     def pi05(x, y, eps, rc):                    # Lenstool pi05, as written (e_pcpx.c)
+#         sqe = mp.sqrt(eps); ci = (1 - eps**2) / (2*sqe)
+#         rem2 = x**2 / (1 + eps)**2 + y**2 / (1 - eps)**2
+#         e1 = 2*sqe / (1 - eps); e2 = 2*sqe / (1 + eps); z = mp.sqrt(x*x + y*y)
+#         eta = -mp.asinh(e1*y/z) / 2 + 0.5j * mp.asin(e2*x/z)
+#         zeta = mp.log((mp.sqrt(rem2) + mp.sqrt(rc**2 + rem2)) / rc) / 2
+#         b1 = mp.cosh(eta + zeta); b2 = mp.cosh(eta - zeta)
+#         ckk = mp.sinh(2*eta) * mp.log(mp.cosh(eta)**2 / (b1*b2)) + mp.sinh(2*zeta) * mp.log(b1/b2)
+#         return ci * rc / mp.sqrt(rem2) * (ckk.imag*x - ckk.real*y)
+#
+#     def dpie_psi(x, y, e, a=0.05, s=5.0, b0=0.3):  # psi of dPIEMassB0 (e = 1e-5 for the Sph,
+#         return b0 * s / (s - a) * (pi05(x, y, e, a) - pi05(x, y, e, s))   # Lenstool's clamp)
+#
+#     def plc_psi(x, y, q, g, s=0.01, theta=1.2):  # psi of PowerLawCore (Keeton 2001), mp.quad
+#         p = (3 - g) / 2; E = (3 - g) / (1 + q) * theta**(g - 1)
+#         def f(u):
+#             sh = 1 - (1 - q*q)*u; eta = mp.sqrt(u*(x*x + y*y/sh))
+#             return (eta/u) / ((3 - g)*eta) * ((s*s + eta*eta)**p - s**(2*p)) / mp.sqrt(sh)
+#         return E * q * mp.quad(f, [0, 1])       # q = 0.95 / 1.05 in float64 (ell_comps (0, 0.05))
+#
+# with (y, x) = (0.6, 0.8) * RADII and psi = 0 at the centre. The Yang et al. (2024) convergence
+# and deflection are the nested integrals of its closed-form density (25 digits):
+#
+#     rho = lambda r: rho_s / (((r**4 + r_c**4)**0.25 / r_s) * (1 + r / r_s)**2)
+#     kappa = lambda R: 2 * mp.quad(lambda z: rho(mp.sqrt(R*R + z*z)), [0, r_c, r_s, 10*r_s, z_max])
+#     alpha = lambda r: 2 / r * mp.quad(lambda R: kappa(R) * R, [0, r])
+#
+# with (rho_s, r_s, r_c) the evolved parameters of YangSIDMSph(kappa_s=0.05, scale_radius=1.0,
+# tau=0.5) and z_max = max(500 r_s, 50 r_c), the profile's own truncation. The Kaplinghat central
+# convergence integrates the profile's own (tabulated Lane-Emden) density with mp.quad, split at
+# its isothermal, interaction and scale radii.
+# ---------------------------------------------------------------------------------------------
+
+# psi of NFWSph(kappa_s=0.25, scale_radius=100.0) at RADII.
+NFW_SPH_PSI = np.array(
+    [
+        0.0,
+        8.232334620619146e-24,
+        7.656688347370634e-22,
+        7.081042074122124e-20,
+        6.505395800873613e-18,
+        5.929749527625101e-16,
+        5.354103254376589e-14,
+        4.7784569811280776e-12,
+        4.202810707879582e-10,
+        3.627164434632384e-08,
+        3.0515181614938503e-06,
+    ]
+)
+
+# psi of the same NFWSph either side of x = 1 (r = 100") and beyond it.
+NFW_SPH_PSI_LARGE_RADII = np.array([50.0, 100.0 * (1 - 1e-9), 100.0, 100.0 * (1 + 1e-9), 400.0])
+NFW_SPH_PSI_LARGE = np.array(
+    [
+        937.1697670008477,
+        2402.265066522479,
+        2402.265069591007,
+        2402.2650726595357,
+        11089.41496133829,
+    ]
+)
+
+# psi of dPIEMassB0(ell_comps=(0.0, 0.05), ra=0.05, rs=5.0, b0=0.3) at (y, x) = (0.6, 0.8) * RADII.
+DPIE_MASS_PSI = np.array(
+    [
+        0.0,
+        1.4789999999999999e-24,
+        1.4789999999999998e-22,
+        1.4790000000000002e-20,
+        1.479e-18,
+        1.4789999999999926e-16,
+        1.4789999999992666e-14,
+        1.4789999999266744e-12,
+        1.4789999926674784e-10,
+        1.4789992667487801e-08,
+        1.4789266843643154e-06,
+    ]
+)
+
+# psi of dPIEMassB0Sph(ra=0.05, rs=5.0, b0=0.3) at (y, x) = (0.6, 0.8) * RADII.
+DPIE_MASS_SPH_PSI = np.array(
+    [
+        0.0,
+        1.4999957999999998e-24,
+        1.4999957999999998e-22,
+        1.4999958e-20,
+        1.4999958e-18,
+        1.4999957999999923e-16,
+        1.499995799999242e-14,
+        1.4999957999242428e-12,
+        1.4999957924243068e-10,
+        1.4999950424316664e-08,
+        1.499920053164629e-06,
+    ]
+)
+
+# psi of PowerLawCore(ell_comps=(0.0, 0.05), einstein_radius=1.2, slope=2.3, core_radius=0.01), its
+# Sph form, and IsothermalCore(ell_comps=(0.0, 0.05), einstein_radius=1.2, core_radius=0.01) at
+# (y, x) = (0.6, 0.8) * RADII.
+POWER_LAW_CORE_PSI = np.array(
+    [
+        0.0,
+        9.141971910739567e-23,
+        9.141971910739567e-21,
+        9.14197191073957e-19,
+        9.141971910739553e-17,
+        9.14197191073796e-15,
+        9.14197191057879e-13,
+        9.141971894661913e-11,
+        9.14197030297488e-09,
+        9.141811140577769e-07,
+        9.12595762983026e-05,
+    ]
+)
+POWER_LAW_CORE_SPH_PSI = np.array(
+    [
+        0.0,
+        8.830263605466596e-23,
+        8.830263605466596e-21,
+        8.830263605466597e-19,
+        8.830263605466583e-17,
+        8.830263605465162e-15,
+        8.830263605323104e-13,
+        8.830263591117417e-11,
+        8.830262170549288e-09,
+        8.830120118944112e-07,
+        8.815966780854526e-05,
+    ]
+)
+ISOTHERMAL_CORE_PSI = np.array(
+    [
+        0.0,
+        3.1059e-23,
+        3.1059e-21,
+        3.1059000000000003e-19,
+        3.1058999999999964e-17,
+        3.10589999999958e-15,
+        3.1058999999579825e-13,
+        3.1058999957982816e-11,
+        3.105899579828361e-09,
+        3.1058579843344696e-07,
+        3.101713342699857e-05,
+    ]
+)
+
+# The central convergence of YangSIDMSph(kappa_s=0.05, scale_radius=1.0, tau=0.5), and its
+# deflection at radii where it is computed by quadrature.
+YANG_KAPPA_0 = 0.17620059749894582
+YANG_QUAD_RADII = np.array([1e-3, 1e-2, 0.1])
+YANG_QUAD = np.array([0.00017619844508651305, 0.001760602494668024, 0.016951179057899706])
+
+# The central convergence of KaplinghatCoredNFWSph() (defaults).
+KAPLINGHAT_KAPPA_0 = 0.3485233407888542
+
+# The NumPy-only profiles are evaluated by scipy quadrature (epsrel 1e-5 for the convergence,
+# 1e-4 for the enclosed mass), which bounds their agreement with the references.
+RTOL_QUAD = 1.0e-6
+
+
+def _potential_at(profile, points, backend="numpy"):
+    grid = ag.Grid2DIrregular(values=[tuple(p) for p in points])
+    if backend == "numpy":
+        return np.asarray(profile.potential_2d_from(grid=grid))
+
+    import jax
+    import jax.numpy as jnp
+
+    with jax.enable_x64(True):
+        return np.asarray(profile.potential_2d_from(grid=grid, xp=jnp).array)
+
+
+RAY_POINTS = np.stack([0.6 * RADII, 0.8 * RADII], axis=1)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test__nfw_sph__potential_at_small_radii_matches_reference(backend):
+    """
+    psi was inf - inf (NaN) at r = 0, and its two squared logarithms cancelled to garbage below
+    r ~ 1e-4 r_s; the factorised form is exact to round-off and 0 at the centre.
+    """
+    profile = ag.mp.NFWSph(kappa_s=0.25, scale_radius=100.0)
+
+    potential = _potential_at(profile, RAY_POINTS, backend)
+
+    assert potential == pytest.approx(NFW_SPH_PSI, rel=RTOL, abs=0.0)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test__nfw_sph__potential_continuous_across_x_equal_one(backend):
+    profile = ag.mp.NFWSph(kappa_s=0.25, scale_radius=100.0)
+    points = [(0.0, r) for r in NFW_SPH_PSI_LARGE_RADII]
+
+    potential = _potential_at(profile, points, backend)
+
+    assert potential == pytest.approx(NFW_SPH_PSI_LARGE, rel=RTOL, abs=0.0)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test__dpie_mass__potential_at_small_radii_matches_reference(backend):
+    """
+    _pi05 was 0/0 (NaN) at the centre and its logarithms of ratios near 1 lost every digit below
+    r ~ 1e-9"; the log1p / arctanh form is exact to round-off and 0 at the centre.
+    """
+    profile = ag.mp.dPIEMassB0(ell_comps=(0.0, 0.05), ra=0.05, rs=5.0, b0=0.3)
+
+    assert _potential_at(profile, RAY_POINTS, backend) == pytest.approx(
+        DPIE_MASS_PSI, rel=RTOL, abs=0.0
+    )
+
+    profile = ag.mp.dPIEMassB0Sph(ra=0.05, rs=5.0, b0=0.3)
+
+    assert _potential_at(profile, RAY_POINTS, backend) == pytest.approx(
+        DPIE_MASS_SPH_PSI, rel=RTOL, abs=0.0
+    )
+
+
+@pytest.mark.parametrize(
+    "profile_fn, reference",
+    [
+        (
+            lambda: ag.mp.PowerLawCore(
+                ell_comps=(0.0, 0.05), einstein_radius=1.2, slope=2.3, core_radius=0.01
+            ),
+            POWER_LAW_CORE_PSI,
+        ),
+        (
+            lambda: ag.mp.PowerLawCoreSph(
+                einstein_radius=1.2, slope=2.3, core_radius=0.01
+            ),
+            POWER_LAW_CORE_SPH_PSI,
+        ),
+        (
+            lambda: ag.mp.IsothermalCore(
+                ell_comps=(0.0, 0.05), einstein_radius=1.2, core_radius=0.01
+            ),
+            ISOTHERMAL_CORE_PSI,
+        ),
+    ],
+    ids=["PowerLawCore", "PowerLawCoreSph", "IsothermalCore"],
+)
+def test__power_law_core__potential_at_small_radii_matches_reference(profile_fn, reference):
+    """The quadrature integrand was 0 * inf (NaN) at the centre (NumPy only: scipy quad)."""
+    potential = _potential_at(profile_fn(), RAY_POINTS)
+
+    assert potential == pytest.approx(reference, rel=1.0e-12, abs=0.0)
+
+
+@requires_jax
+@pytest.mark.parametrize(
+    "profile_fn",
+    [
+        lambda c: ag.mp.NFWSph(centre=c, kappa_s=0.25, scale_radius=100.0),
+        lambda c: ag.mp.dPIEMassB0(
+            centre=c, ell_comps=(0.0, 0.05), ra=0.05, rs=5.0, b0=0.3
+        ),
+    ],
+    ids=["NFWSph", "dPIEMassB0"],
+)
+def test__potential__jax_grad_at_centre_is_zero(profile_fn):
+    """d(psi) / d(centre) at r = 0 is minus the deflection there, 0, and finite (double-where)."""
+    import jax
+    import jax.numpy as jnp
+
+    grid = ag.Grid2DIrregular(values=[(0.0, 0.0)])
+
+    def potential(centre):
+        profile = profile_fn((centre[0], centre[1]))
+        return jnp.sum(profile.potential_2d_from(grid=grid, xp=jnp).array)
+
+    with jax.enable_x64(True):
+        gradient = np.asarray(jax.grad(potential)(jnp.zeros(2, dtype=jnp.float64)))
+
+    assert np.all(gradient == 0.0)
+
+
+def test__yang_sidm__small_radii_match_reference():
+    """
+    The deflection was cut to 0 below 1e-8"; below 1e-6 of the core radius it is now the
+    small-radius limit kappa(0) r, continuous with the quadrature above it.
+    """
+    profile = ag.mp.YangSIDMSph(kappa_s=0.05, scale_radius=1.0, tau=0.5)
+    switch = profile.SMALL_RADIUS_FRACTION * profile.core_radius_evolved
+    radii = RADII[RADII < switch]
+
+    alpha_x, alpha_y = _radial_deflections(profile, radii)
+
+    assert alpha_x[0] == 0.0
+    assert np.all(alpha_y == 0.0)
+    assert alpha_x[1:] == pytest.approx(YANG_KAPPA_0 * radii[1:], rel=1.0e-12, abs=0.0)
+
+    alpha_x, _ = _radial_deflections(profile, YANG_QUAD_RADII)
+
+    assert alpha_x == pytest.approx(YANG_QUAD, rel=RTOL_QUAD, abs=0.0)
+
+
+@pytest.mark.parametrize(
+    "profile_fn, scale, kappa_0",
+    [
+        (
+            lambda: ag.mp.YangSIDMSph(kappa_s=0.05, scale_radius=1.0, tau=0.5),
+            "core_radius_evolved",
+            YANG_KAPPA_0,
+        ),
+        (lambda: ag.mp.KaplinghatCoredNFWSph(), "isothermal_radius", KAPLINGHAT_KAPPA_0),
+    ],
+    ids=["YangSIDMSph", "KaplinghatCoredNFWSph"],
+)
+def test__sidm__continuous_across_small_radius_switch(profile_fn, scale, kappa_0):
+    profile = profile_fn()
+    switch = profile.SMALL_RADIUS_FRACTION * getattr(profile, scale)
+    radii = switch * np.array([1 - 1e-9, 1.0, 1 + 1e-9])
+
+    alpha_x, _ = _radial_deflections(profile, radii)
+
+    assert alpha_x / radii == pytest.approx(kappa_0, rel=RTOL_QUAD)
+    assert (alpha_x / radii)[2] == pytest.approx((alpha_x / radii)[0], rel=1.0e-9)
+
+
+def test__kaplinghat__small_radii_match_reference():
+    """As for Yang: kappa(0) r below 1e-6 of the isothermal radius instead of 0 below 1e-8"."""
+    profile = ag.mp.KaplinghatCoredNFWSph()
+    radii = RADII[RADII <= 1.0e-5]
+
+    alpha_x, alpha_y = _radial_deflections(profile, radii)
+
+    assert alpha_x[0] == 0.0
+    assert np.all(alpha_y == 0.0)
+    assert alpha_x[1:] / radii[1:] == pytest.approx(KAPLINGHAT_KAPPA_0, rel=RTOL_QUAD)
+
+    potential = _potential_at(profile, [(0.0, r) for r in radii])
+
+    assert potential[0] == 0.0
+    assert potential[1:] == pytest.approx(
+        0.5 * KAPLINGHAT_KAPPA_0 * radii[1:] ** 2, rel=RTOL_QUAD
+    )
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test__dpie_potential__convergence_at_centre_is_central_value(backend):
+    """
+    The asymmetric term was 0/0 (NaN) at r = 0; its limit there is 0, so kappa(0) is that of the
+    circular profile, b0 / 2 * rs / (rs - ra) * (1 / ra - 1 / rs) = 3.
+    """
+    profile = ag.mp.dPIEPotential(ell_comps=(0.1, 0.05), ra=0.05, rs=5.0, b0=0.3)
+    grid = ag.Grid2DIrregular(values=[(0.0, 0.0), (0.6e-12, 0.8e-12), (1e-9, 0.0)])
+
+    if backend == "numpy":
+        convergence = np.asarray(profile.convergence_2d_from(grid=grid))
+    else:
+        import jax
+        import jax.numpy as jnp
+
+        with jax.enable_x64(True):
+            convergence = np.asarray(
+                profile.convergence_2d_from(grid=grid, xp=jnp).array
+            )
+
+    assert convergence == pytest.approx([3.0, 3.0, 3.0], rel=1.0e-14)
+
+
+ELLIPTICAL_GRADIENT_PROFILES = [
+    pytest.param(
+        lambda e: ag.mp.NFW(ell_comps=e, kappa_s=0.25, scale_radius=2.0), id="NFW"
+    ),
+    pytest.param(lambda e: ag.mp.PIEMass(ell_comps=e, ra=0.05, b0=0.3), id="PIEMass"),
+    pytest.param(
+        lambda e: ag.mp.dPIEMassB0(ell_comps=e, ra=0.05, rs=5.0, b0=0.3),
+        id="dPIEMassB0",
+    ),
+    pytest.param(
+        lambda e: ag.mp.dPIEPotential(ell_comps=e, ra=0.05, rs=5.0, b0=0.3),
+        id="dPIEPotential",
+    ),
+]
+
+
+@requires_jax
+@pytest.mark.parametrize("profile_fn", ELLIPTICAL_GRADIENT_PROFILES)
+def test__ell_comps_gradient_finite_at_zero_and_matches_finite_difference(profile_fn):
+    """
+    d(sum alpha) / d(ell_comps) at an off-centre point: finite at ell_comps = (0, 0), where
+    sqrt(e1^2 + e2^2) has a 0/0 derivative (nudged off the origin, `convert._nudge_off_origin`),
+    and equal to a central finite difference at small e. (At exactly e = 0 the gradient is a
+    one-sided value: the elliptical NFW has a |e| term, so it is not differentiable there, and
+    PIEMass / dPIEMassB0 clamp |e| at 1e-5, Lenstool's guard against their e = 0 degeneracy.)
+    """
+    import jax
+    import jax.numpy as jnp
+
+    grid = ag.Grid2DIrregular(values=[(0.3, 0.7), (-0.5, 0.2)])
+
+    def summed(ell_comps, xp):
+        profile = profile_fn((ell_comps[0], ell_comps[1]))
+        deflections = profile.deflections_yx_2d_from(grid=grid, xp=xp)
+        return xp.sum(xp.asarray(deflections.array if xp is jnp else deflections))
+
+    with jax.enable_x64(True):
+        gradient = jax.grad(lambda e: summed(e, jnp))
+        at_zero = np.asarray(gradient(jnp.zeros(2, dtype=jnp.float64)))
+        e0 = np.array([2.0e-3, -1.0e-3])
+        at_small_e = np.asarray(gradient(jnp.asarray(e0)))
+
+    assert np.all(np.isfinite(at_zero))
+
+    step = 1.0e-6
+    finite_difference = [
+        (summed(e0 + step * d, np) - summed(e0 - step * d, np)) / (2.0 * step)
+        for d in np.eye(2)
+    ]
+
+    assert at_small_e == pytest.approx(finite_difference, rel=1.0e-6, abs=1.0e-9)

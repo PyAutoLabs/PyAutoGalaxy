@@ -28,6 +28,13 @@ class IsothermalCore(PowerLawCore):
     core_radius : float
         Core radius :math:`s` in arcseconds.
 
+    Notes
+    -----
+    ``IsothermalCore`` is NumPy-only: its deflections and potential are computed by ``scipy``
+    quadrature and cannot be traced by JAX (``jax.jit`` / ``jax.grad``), whatever ``xp`` is
+    passed. (The spherical form's deflections are closed-form and JAX-traceable; its potential
+    is the same NumPy-only quadrature.) At the centre the deflection and the potential are 0.
+
     References
     ----------
     Kormann, Schneider & Bartelmann (1994), A&A, 284, 285.

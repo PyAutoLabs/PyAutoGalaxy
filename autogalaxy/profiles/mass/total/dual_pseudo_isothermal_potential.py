@@ -2,6 +2,7 @@ from typing import Tuple
 import numpy as np
 
 import autoarray as aa
+from autogalaxy import convert
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 
 
@@ -96,7 +97,12 @@ class dPIEPotential(MassProfile):
         self.b0 = b0
 
     def _ellip(self, xp=np):
-        ellip = xp.sqrt(self.ell_comps[0] ** 2 + self.ell_comps[1] ** 2)
+        # `sqrt` has a NaN JAX gradient at ell_comps = (0, 0); traced components are nudged off
+        # the origin there (`convert._nudge_off_origin`, PyAutoGalaxy#774). Values are unchanged.
+        ell_comps_1 = convert._nudge_off_origin(
+            self.ell_comps[0], self.ell_comps[1], xp=xp
+        )
+        ellip = xp.sqrt(self.ell_comps[0] ** 2 + ell_comps_1**2)
         MAX_ELLIP = 0.99999
         return xp.min(xp.array([ellip, MAX_ELLIP]))
 
@@ -195,18 +201,32 @@ class dPIEPotential(MassProfile):
             The grid of (y,x) arc-second coordinates the convergence is computed on.
         """
         ellip = self._ellip(xp)
-        grid_radii = xp.sqrt(
-            grid.array[:, 1] ** 2 * (1 - ellip) + grid.array[:, 0] ** 2 * (1 + ellip)
-        )
+        grid_radii_squared = grid.array[:, 1] ** 2 * (1 - ellip) + grid.array[
+            :, 0
+        ] ** 2 * (1 + ellip)
+
+        # The asymmetric term below is direction-dependent and 0/0 at the centre, but it multiplies
+        # alpha(R) / R - kappa(R), which tends to 0 there (alpha / R is the mean convergence inside
+        # R), so the convergence at the centre is the circular kappa(0) from every direction. The
+        # centre is evaluated on a safe radius and its asymmetric term set to that limit, 0,
+        # afterwards (a double-`where`, so the JAX gradient is finite there; PyAutoGalaxy#774).
+        is_centre = grid_radii_squared == 0.0
+        grid_radii_squared_safe = xp.where(is_centre, 1.0, grid_radii_squared)
+        grid_radii = xp.where(is_centre, 0.0, xp.sqrt(grid_radii_squared_safe))
 
         # Compute the convergence and deflection (divided by the radius) of a *circular* profile
         kappa_circ = self._convergence(grid_radii, xp)
-        alpha_over_radius = self._deflection_over_radius(grid_radii**2, xp)
+        alpha_over_radius = self._deflection_over_radius(grid_radii_squared, xp)
 
-        asymm_term = (
-            ellip * (1 - ellip) * grid.array[:, 1] ** 2
-            - ellip * (1 + ellip) * grid.array[:, 0] ** 2
-        ) / grid_radii**2
+        asymm_term = xp.where(
+            is_centre,
+            0.0,
+            (
+                ellip * (1 - ellip) * grid.array[:, 1] ** 2
+                - ellip * (1 + ellip) * grid.array[:, 0] ** 2
+            )
+            / grid_radii_squared_safe,
+        )
 
         # convergence = 1/2 \nabla \alpha = 1/2 \nabla^2 potential
         # The "asymm_term" is asymmetric on x and y, so averages out to

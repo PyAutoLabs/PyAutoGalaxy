@@ -170,7 +170,17 @@ class KaplinghatCoredNFWSph(MassProfile, DarkProfile):
     The profile is NFW outside ``interaction_radius``. Inside that radius it
     uses the self-gravitating isothermal solution of the spherical Jeans-Poisson
     equation, matched to the NFW envelope in both density and enclosed mass.
+
+    This profile is NumPy-only: its deflections, convergence and potential are computed by
+    ``scipy`` quadrature and cannot be traced by JAX (``jax.jit`` / ``jax.grad``), whatever
+    ``xp`` is passed. At the centre it follows the centre convention of PyAutoGalaxy#769: the
+    deflection is 0 at r = 0 and, when the profile is cored, goes linearly to 0 next to it
+    (alpha = kappa(0) r).
     """
+
+    # Below this fraction of the isothermal radius the deflection is its small-radius limit
+    # kappa(0) r (see `radial_deflection_from_radius`).
+    SMALL_RADIUS_FRACTION = 1.0e-6
 
     def __init__(
         self,
@@ -254,7 +264,7 @@ class KaplinghatCoredNFWSph(MassProfile, DarkProfile):
         z_max = max(500.0 * self.scale_radius, 50.0 * self.interaction_radius)
 
         def convergence_at_radius(radius):
-            radius = float(max(radius, 1.0e-8))
+            radius = float(radius)
             integral = quad(
                 lambda z: self._density_3d_from_radius(np.sqrt(radius**2 + z**2)),
                 0.0,
@@ -274,10 +284,30 @@ class KaplinghatCoredNFWSph(MassProfile, DarkProfile):
         radii = self.radial_grid_from(grid=grid, xp=np, **kwargs)
         return self.convergence_func(grid_radius=radii, xp=np)
 
+    def _central_convergence(self):
+        """
+        The convergence at the centre, finite because the profile is cored, cached after the first
+        call.
+        """
+        if getattr(self, "_central_convergence_cache", None) is None:
+            self._central_convergence_cache = float(
+                self.convergence_func(aa.ArrayIrregular([0.0]))[0]
+            )
+        return self._central_convergence_cache
+
     def radial_deflection_from_radius(self, radius):
+        """
+        The radial deflection alpha(r) = (2 / r) int_0^r kappa(r') r' dr' (NumPy only).
+
+        The profile is cored, so alpha(r) = kappa(0) r + O(r^3) at small radii. Below
+        ``SMALL_RADIUS_FRACTION`` times the isothermal radius that limit is used, which is continuous
+        with the quadrature above it (their relative difference there is ~1e-12), so alpha goes
+        linearly to 0 instead of being cut to 0 below 1e-8" (PyAutoGalaxy#774). It is exactly 0 at
+        r = 0. Without a core (NFW) the NFW deflection is used, which goes to 0 like r ln(1 / r).
+        """
         radius = float(radius)
 
-        if radius <= 1.0e-8:
+        if radius == 0.0:
             return 0.0
 
         if self.interaction_radius <= 0.0:
@@ -291,6 +321,9 @@ class KaplinghatCoredNFWSph(MassProfile, DarkProfile):
                     )
                 )
             )
+
+        if radius < self.SMALL_RADIUS_FRACTION * self.isothermal_radius:
+            return self._central_convergence() * radius
 
         mass_2d = quad(
             lambda r: self.convergence_func(aa.ArrayIrregular([r]))[0] * r,
@@ -378,7 +411,7 @@ class KaplinghatCoredNFWSph(MassProfile, DarkProfile):
                 quad(
                     self.radial_deflection_from_radius,
                     0.0,
-                    max(float(radius), 1.0e-8),
+                    float(radius),
                     epsrel=1.0e-4,
                     limit=100,
                 )[0]

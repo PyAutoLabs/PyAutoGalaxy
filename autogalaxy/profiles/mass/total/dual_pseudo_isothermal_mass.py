@@ -273,6 +273,24 @@ def _mdci05(x, y, eps, rcore, b0, xp=np):
     return a, b, c, d
 
 
+def _complex_log1p(w, xp=np):
+    """
+    ``log(1 + w)`` for complex ``w`` without cancellation at small ``|w|``, from real ``log1p``
+    and ``arctan2`` (NumPy's complex ``log1p`` drops the real part of a small argument).
+    """
+    u = w.real
+    v = w.imag
+    return 0.5 * xp.log1p(u * (2.0 + u) + v * v) + 1j * xp.arctan2(v, 1.0 + u)
+
+
+def _complex_arctanh(t, xp=np):
+    """
+    The principal ``arctanh(t) = (log1p(t) - log1p(-t)) / 2`` for complex ``t``, accurate at small
+    ``|t|`` (see ``_complex_log1p``).
+    """
+    return 0.5 * (_complex_log1p(t, xp=xp) - _complex_log1p(-t, xp=xp))
+
+
 def _pi05(x, y, eps, rcore, xp=np):
     """
     Returns the lensing potential psi / b0 of the single-core PIEMass (Kassiola &
@@ -288,7 +306,26 @@ def _pi05(x, y, eps, rcore, xp=np):
         The ellipticity of the corresponding profiles.
     rcore
         The core radius of the corresponding profiles.
+
+    Notes
+    -----
+    Lenstool writes the two logarithms as ``a1 = ln(cosh^2(eta) / (b1 b2))`` and
+    ``a2 = ln(b1 / b2)`` with ``b1, b2 = cosh(eta +- zeta)``. Both arguments tend to 1 near the
+    centre (zeta -> 0), so they cancel and psi loses all its digits below r ~ 1e-9". They are
+    evaluated here through the identities ``b1 b2 = cosh^2(eta) + sinh^2(zeta)`` and
+    ``b1 / b2 = (1 + tanh(eta) tanh(zeta)) / (1 - tanh(eta) tanh(zeta))``, i.e.
+
+        a1 = -log1p(sinh^2(zeta) / cosh^2(eta)),    a2 = 2 arctanh(tanh(eta) tanh(zeta)),
+
+    with ``zeta = asinh(r_em / rcore) / 2``, which are the same principal-branch values without
+    cancellation. psi goes to 0 like r^2 at the centre, where the direction ``(x, y) / z`` is
+    undefined: the exact centre is evaluated on a safe input and set to its limit 0 afterwards
+    (a double-``where``, so the JAX gradient is finite there too; PyAutoGalaxy#774).
     """
+    is_centre = (x == 0.0) & (y == 0.0)
+    x = xp.where(is_centre, 1.0, x)
+    y = xp.where(is_centre, 0.0, y)
+
     sqe = xp.sqrt(eps)
     ci = 0.5 * (1.0 - eps**2) / sqe
     cxro = (1.0 + eps) ** 2
@@ -298,18 +335,24 @@ def _pi05(x, y, eps, rcore, xp=np):
     e2 = 2.0 * sqe / (1.0 + eps)
     z = xp.sqrt(x**2 + y**2)
 
-    eta = -0.5 * xp.arcsinh(e1 * y / z) + 0.5j * xp.arcsin(e2 * x / z)
-    zeta = 0.5 * xp.log((xp.sqrt(rem2) + xp.sqrt(rcore**2 + rem2)) / rcore) + 0.0j
+    # eta = eta_re + i eta_im is complex and zeta is real; their hyperbolic functions are built
+    # from real ones, because the complex sinh / cosh of JAX lose relative precision near 0.
+    eta_re = -0.5 * xp.arcsinh(e1 * y / z)
+    eta_im = 0.5 * xp.arcsin(e2 * x / z)
+    zeta = 0.5 * xp.arcsinh(xp.sqrt(rem2) / rcore)
 
-    b1 = xp.cosh(eta + zeta)
-    b2 = xp.cosh(eta - zeta)
-    a1 = xp.log(xp.cosh(eta) ** 2 / (b1 * b2))
-    a2 = xp.log(b1 / b2)
-    c1 = xp.sinh(2.0 * eta) * a1
+    sinh_eta = xp.sinh(eta_re) * xp.cos(eta_im) + 1j * xp.cosh(eta_re) * xp.sin(eta_im)
+    cosh_eta = xp.cosh(eta_re) * xp.cos(eta_im) + 1j * xp.sinh(eta_re) * xp.sin(eta_im)
+
+    a1 = -_complex_log1p(xp.sinh(zeta) ** 2 / cosh_eta**2, xp=xp)
+    a2 = 2.0 * _complex_arctanh(sinh_eta / cosh_eta * xp.tanh(zeta), xp=xp)
+    c1 = 2.0 * sinh_eta * cosh_eta * a1
     c2 = xp.sinh(2.0 * zeta) * a2
     ckk = c1 + c2
 
-    return ci * rcore / xp.sqrt(rem2) * (ckk.imag * x - ckk.real * y)
+    psi = ci * rcore / xp.sqrt(rem2) * (ckk.imag * x - ckk.real * y)
+
+    return xp.where(is_centre, 0.0, psi)
 
 
 class PIEMass(MassProfile):
@@ -355,9 +398,16 @@ class PIEMass(MassProfile):
         self.b0 = b0
 
     def _ellip(self, xp=np):
-        ellip = xp.sqrt(self.ell_comps[0] ** 2 + self.ell_comps[1] ** 2)
+        # `sqrt` has a NaN JAX gradient at ell_comps = (0, 0); traced components are nudged off
+        # the origin there (`convert._nudge_off_origin`, PyAutoGalaxy#774). Values are unchanged.
+        ell_comps_1 = convert._nudge_off_origin(
+            self.ell_comps[0], self.ell_comps[1], xp=xp
+        )
+        ellip = xp.sqrt(self.ell_comps[0] ** 2 + ell_comps_1**2)
         # The ci05 deflection integral is degenerate (NaN) at exactly zero ellipticity;
-        # Lenstool clamps to 1e-5 at setup for the same reason (set_lens.c).
+        # Lenstool clamps to 1e-5 at setup for the same reason (set_lens.c). Below the clamp the
+        # profile is the 1e-5 ellipse, so the gradient with respect to ell_comps there is that of
+        # the clamped profile, not of the e -> 0 limit.
         MIN_ELLIP = 0.00001
         MAX_ELLIP = 0.99999
         return xp.clip(ellip, MIN_ELLIP, MAX_ELLIP)
@@ -661,9 +711,16 @@ class dPIEMassB0(MassProfile):
         )
 
     def _ellip(self, xp=np):
-        ellip = xp.sqrt(self.ell_comps[0] ** 2 + self.ell_comps[1] ** 2)
+        # `sqrt` has a NaN JAX gradient at ell_comps = (0, 0); traced components are nudged off
+        # the origin there (`convert._nudge_off_origin`, PyAutoGalaxy#774). Values are unchanged.
+        ell_comps_1 = convert._nudge_off_origin(
+            self.ell_comps[0], self.ell_comps[1], xp=xp
+        )
+        ellip = xp.sqrt(self.ell_comps[0] ** 2 + ell_comps_1**2)
         # The ci05 deflection integral is degenerate (NaN) at exactly zero ellipticity;
-        # Lenstool clamps to 1e-5 at setup for the same reason (set_lens.c).
+        # Lenstool clamps to 1e-5 at setup for the same reason (set_lens.c). Below the clamp the
+        # profile is the 1e-5 ellipse, so the gradient with respect to ell_comps there is that of
+        # the clamped profile, not of the e -> 0 limit.
         MIN_ELLIP = 0.00001
         MAX_ELLIP = 0.99999
         return xp.clip(ellip, MIN_ELLIP, MAX_ELLIP)
