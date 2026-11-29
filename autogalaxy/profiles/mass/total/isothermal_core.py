@@ -30,10 +30,10 @@ class IsothermalCore(PowerLawCore):
 
     Notes
     -----
-    ``IsothermalCore`` is NumPy-only: its deflections and potential are computed by ``scipy``
-    quadrature and cannot be traced by JAX (``jax.jit`` / ``jax.grad``), whatever ``xp`` is
-    passed. (The spherical form's deflections are closed-form and JAX-traceable; its potential
-    is the same NumPy-only quadrature.) At the centre the deflection and the potential are 0.
+    The deflections and potential are those of ``PowerLawCore`` with slope 2, computed by a fixed
+    Gauss-Legendre quadrature in ``xp``, so NumPy and JAX (``jax.jit`` / ``jax.grad``) give the same
+    values (PyAutoGalaxy#778). The spherical form's deflections are closed-form; its potential is the
+    same quadrature. At the centre the deflection and the potential are 0.
 
     References
     ----------
