@@ -64,10 +64,8 @@ KNOWN_FAILURES = {
 # Profiles computed by scipy quadrature, which JAX cannot trace; they are documented as NumPy-only.
 # Their JAX checks are skipped, not xfailed: making them traceable is a separate task.
 NUMPY_ONLY = {
-    "IsothermalCore",
     "KaplinghatCoredNFWMCRLudlowSph",
     "KaplinghatCoredNFWSph",
-    "PowerLawCore",
     "YangSIDMMCRLudlowSph",
     "YangSIDMSph",
 }

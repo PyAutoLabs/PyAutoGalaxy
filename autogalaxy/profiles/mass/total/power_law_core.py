@@ -5,6 +5,33 @@ import autoarray as aa
 
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 
+# The fixed Gauss-Legendre quadrature of the elliptical deflections and potential (see
+# ``PowerLawCore._quadrature_integrals_from``). The integrals over u in [0, 1] are split at
+# ``_U_SPLIT``: the inner panel absorbs the (s^2 + u r^2)^{-(gamma - 1) / 2} weight exactly by a change
+# of variable (graded by tau = t^_INNER_GRADING), the outer panel is graded geometrically towards
+# u = 1, where 1 / (1 - (1 - q^2) u) is near-singular for small q. The node counts and split are from
+# the accuracy sweep of PyAutoGalaxy#778 against mpmath: over gamma 1.5 - 2.9, core radius 0 - 1",
+# q 0.3 - 1 and r 1e-6" - 100" the deflections are accurate to 1e-12 relative and the potential to
+# 1.4e-10; at the extremes gamma 2.95, q 0.05 to 7e-9.
+_U_SPLIT = 0.25
+_INNER_GRADING = 3
+_INNER_NODES = 40
+_OUTER_NODES = 24
+
+
+def _gauss_legendre_unit(total_nodes: int):
+    """
+    The nodes and weights of a ``total_nodes``-point Gauss-Legendre rule on [0, 1].
+    """
+    nodes, weights = np.polynomial.legendre.leggauss(total_nodes)
+    return 0.5 * (nodes + 1.0), 0.5 * weights
+
+
+_inner_t, _inner_w = _gauss_legendre_unit(_INNER_NODES)
+_INNER_TAU = _inner_t**_INNER_GRADING
+_INNER_TAU_WEIGHTS = _INNER_GRADING * _inner_t ** (_INNER_GRADING - 1) * _inner_w
+_OUTER_T, _OUTER_WEIGHTS = _gauss_legendre_unit(_OUTER_NODES)
+
 
 class PowerLawCore(MassProfile):
     r"""Cored elliptical power-law (cored EPL / SPEMD) mass profile.
@@ -37,10 +64,12 @@ class PowerLawCore(MassProfile):
 
     Notes
     -----
-    ``PowerLawCore`` is NumPy-only: its deflections and potential are computed by ``scipy`` quadrature
-    and cannot be traced by JAX (``jax.jit`` / ``jax.grad``), whatever ``xp`` is passed. (The
-    spherical form's deflections are closed-form and JAX-traceable; its potential is the same
-    NumPy-only quadrature.) At the centre the deflection and the potential are 0.
+    The deflections and potential are integrals over one variable (Keeton 2001), computed by a fixed
+    Gauss-Legendre quadrature in ``xp`` (see ``_quadrature_integrals_from``), accurate to ~1e-12
+    relative (the potential to ~1e-10) for slopes up to 2.9 and axis ratios down to 0.3, so NumPy and
+    JAX (``jax.jit`` / ``jax.grad`` with respect to the centre and every parameter) give the same
+    values (PyAutoGalaxy#778). The spherical form's deflections are closed-form; its potential is the
+    same quadrature. At the centre the deflection and the potential are 0.
 
     References
     ----------
@@ -129,25 +158,14 @@ class PowerLawCore(MassProfile):
         grid
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
         """
-        from scipy.integrate import quad
+        potential = self._quadrature_integrals_from(grid=grid, xp=xp, deflections=False)
 
-        potential_grid = np.zeros(grid.shape[0])
-
-        for i in range(grid.shape[0]):
-            potential_grid[i] = quad(
-                self.potential_func,
-                a=0.0,
-                b=1.0,
-                args=(
-                    grid.array[i, 0],
-                    grid.array[i, 1],
-                    self.axis_ratio(xp),
-                    self.slope,
-                    self.core_radius,
-                ),
-            )[0]
-
-        return self.einstein_radius_rescaled(xp) * self.axis_ratio(xp) * potential_grid
+        return (
+            self.einstein_radius_rescaled(xp)
+            * self.axis_ratio(xp)
+            * potential
+            / (3.0 - self.slope)
+        )
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform(rotate_back=True)
@@ -161,91 +179,182 @@ class PowerLawCore(MassProfile):
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
 
         """
-        from scipy.integrate import quad
+        integral_x, integral_y = self._quadrature_integrals_from(grid=grid, xp=xp)
 
-        def calculate_deflection_component(npow, index):
-            einstein_radius_rescaled = self.einstein_radius_rescaled(xp)
+        factor = self.axis_ratio(xp) * self.einstein_radius_rescaled(xp)
 
-            deflection_grid = np.array(self.axis_ratio(xp) * grid.array[:, index])
-
-            for i in range(grid.shape[0]):
-                deflection_grid[i] *= (
-                    einstein_radius_rescaled
-                    * quad(
-                        self.deflection_func,
-                        a=0.0,
-                        b=1.0,
-                        args=(
-                            grid.array[i, 0],
-                            grid.array[i, 1],
-                            npow,
-                            self.axis_ratio(xp),
-                            self.slope,
-                            self.core_radius,
-                        ),
-                    )[0]
-                )
-
-            return deflection_grid
-
-        deflection_y = calculate_deflection_component(1.0, 0)
-        deflection_x = calculate_deflection_component(0.0, 1)
-
-        return np.vstack((deflection_y, deflection_x)).T
+        return xp.stack(
+            (
+                factor * grid.array[:, 0] * integral_y,
+                factor * grid.array[:, 1] * integral_x,
+            ),
+            axis=-1,
+        )
 
     def convergence_func(self, grid_radius: float, xp=np) -> float:
         return self.einstein_radius_rescaled(xp) * (
             self.core_radius**2 + grid_radius**2
         ) ** (-(self.slope - 1) / 2.0)
 
-    @staticmethod
-    def potential_func(u, y, x, axis_ratio, slope, core_radius):
+    def _quadrature_integrals_from(self, grid, xp=np, deflections: bool = True):
         r"""
-        The integrand of the potential over ``u`` in [0, 1] (Keeton 2001):
+        The integrals over :math:`u \in [0, 1]` of the elliptical deflections and potential (Keeton 2001),
+        on (y, x) coordinates in the profile's reference frame, by a fixed Gauss-Legendre quadrature that
+        NumPy and JAX trace alike.
+
+        With :math:`c = (3 - \gamma) / 2`, :math:`a = 1 - c = (\gamma - 1) / 2`,
+        :math:`\sigma(u) = 1 - (1 - q^2) u` and :math:`m(u) = x^2 + y^2 / \sigma(u)`, the deflections are
+        :math:`\alpha_x = q E x I_{1/2}` and :math:`\alpha_y = q E y I_{3/2}` and the potential is
+        :math:`\psi = q E J / (3 - \gamma)`, where :math:`E` is the rescaled Einstein radius and
 
         .. math::
 
-            \frac{m \, F(u m)}{(3 - \gamma) \sqrt{1 - (1 - q^2) u}}, \qquad
-            m = x^2 + \frac{y^2}{1 - (1 - q^2) u}, \qquad
-            F(t) = \frac{(s^2 + t)^p - s^{2p}}{t},
+            I_b = \int_0^1 \frac{(s^2 + u m)^{-a}}{\sigma^b} \, du, \qquad
+            J = \int_0^1 \frac{(s^2 + u m)^c - s^{2c}}{u \, \sigma^{1/2}} \, du.
 
-        with :math:`p = (3 - \gamma) / 2`. This is the original
-        :math:`(\eta / u) [(s^2 + \eta^2)^p - s^{2p}] / ((3 - \gamma) \eta \sqrt{\dots})` with
-        :math:`\eta^2 = u m` divided through by :math:`\eta`, which was 0 * inf (NaN) at the centre,
-        where :math:`\eta = 0` for every ``u``. :math:`F` is evaluated as
-        :math:`s^{2p} {\rm expm1}(p \, {\rm log1p}(t / s^2)) / t`, without the cancellation of the
-        difference at :math:`t \ll s^2`, and the integrand is 0 at the centre (:math:`m = 0`), so
-        the potential is 0 there (PyAutoGalaxy#774).
+        For a small core the integrands rise steeply in a boundary layer :math:`u \lesssim s^2 / r^2`
+        (:math:`r^2 = m(0)`; a :math:`u^{-a}` singularity for :math:`s = 0`), and for a small axis ratio
+        :math:`\sigma^{-b}` is near-singular at :math:`u = 1`. The integrals are therefore split at
+        :math:`u_1` (``_U_SPLIT``):
+
+        - on :math:`[0, u_1]` the weight :math:`(s^2 + u r^2)^{-a}` is absorbed exactly by the change of
+          variable :math:`(s^2 + u r^2)^c = s^{2c} + \tau [(s^2 + u_1 r^2)^c - s^{2c}]`, written with
+          ``expm1`` / ``log1p`` so it holds without cancellation for every :math:`r / s`; for :math:`s = 0`
+          it is :math:`u = u_1 \tau^{1 / c}`, the gNFW-style substitution. The remaining factor
+          :math:`[(s^2 + u m) / (s^2 + u r^2)]^{-a}` is smooth, and :math:`\tau = t^3` grades the
+          nodes further towards the boundary layer;
+        - on :math:`[u_1, 1]`, :math:`1 - u = q^2 [(1 + (1 - u_1) / q^2)^t - 1]` grades the nodes
+          geometrically towards :math:`u = 1` on the scale :math:`q^2` of the near-singularity.
+
+        Both panels use fixed Gauss-Legendre rules in :math:`t` (``_INNER_NODES``, ``_OUTER_NODES``).
+        At the centre (:math:`r = 0`) the integrals take their limits, :math:`I_{1/2} = 2 s^{-2a} / (1 + q)`,
+        :math:`I_{3/2} = 2 s^{-2a} / (q (1 + q))` (0 for :math:`s = 0`, where the deflection is 0 by
+        convention) and :math:`J = 0`, by a double-``where`` on the radius and on the core radius, so
+        values and JAX gradients are finite there.
+
+        Parameters
+        ----------
+        grid
+            The (y, x) coordinates in the reference frame of the profile.
+        deflections
+            If ``True`` returns :math:`(I_{1/2}, I_{3/2})`, else :math:`J`.
         """
-        shrink = 1.0 - (1.0 - axis_ratio**2) * u
-        m = x**2 + y**2 / shrink
+        y = grid.array[:, 0]
+        x = grid.array[:, 1]
 
-        if m == 0.0:
-            return 0.0
+        axis_ratio = self.axis_ratio(xp)
+        axis_ratio_squared = axis_ratio**2
+        one_minus_q_squared = 1.0 - axis_ratio_squared
+        power = (3.0 - self.slope) / 2.0
+        exponent = 1.0 - power
 
-        power = (3.0 - slope) / 2.0
-        eta_squared = u * m
+        radius_squared = x**2 + y**2
+        is_centre = radius_squared == 0.0
+        x = xp.where(is_centre, 1.0, x)
+        y = xp.where(is_centre, 0.0, y)
+        radius_squared = xp.where(is_centre, 1.0, radius_squared)[:, None]
+        x_squared = (x**2)[:, None]
+        y_squared = (y**2)[:, None]
 
-        if core_radius > 0.0:
-            if eta_squared == 0.0:
-                f = power * core_radius ** (2.0 * power - 2.0)
-            else:
-                f = (
-                    core_radius ** (2.0 * power)
-                    * np.expm1(power * np.log1p(eta_squared / core_radius**2))
-                    / eta_squared
-                )
-        else:
-            f = eta_squared ** (power - 1.0)
+        core_radius_squared = self.core_radius**2
+        is_singular = core_radius_squared == 0.0
+        core_radius_squared_safe = xp.where(is_singular, 1.0, core_radius_squared)
 
-        return m * f / ((3.0 - slope) * shrink**0.5)
+        def core_power_difference(t):
+            # (s^2 + t)^c - s^{2c}, without cancellation for t << s^2; t^c for s = 0.
+            return xp.where(
+                is_singular,
+                xp.power(t, power),
+                xp.power(core_radius_squared_safe, power)
+                * xp.expm1(power * xp.log1p(t / core_radius_squared_safe)),
+            )
 
-    @staticmethod
-    def deflection_func(u, y, x, npow, axis_ratio, slope, core_radius):
-        _eta_u = np.sqrt((u * ((x**2) + (y**2 / (1 - (1 - axis_ratio**2) * u)))))
-        return (core_radius**2 + _eta_u**2) ** (-(slope - 1) / 2.0) / (
-            (1 - (1 - axis_ratio**2) * u) ** (npow + 0.5)
+        # Inner panel, u in [0, u_1].
+        tau = xp.asarray(_INNER_TAU)[None, :]
+        tau_weights = xp.asarray(_INNER_TAU_WEIGHTS)
+        ratio = _U_SPLIT * radius_squared / core_radius_squared_safe
+        ratio_power = xp.expm1(power * xp.log1p(ratio))
+        u_inner = xp.where(
+            is_singular,
+            _U_SPLIT * xp.power(tau, 1.0 / power),
+            _U_SPLIT * xp.expm1(xp.log1p(tau * ratio_power) / power) / ratio,
         )
+        # For s = 0 and gamma near 3, u_1 tau^{1 / c} underflows to 0 at the first nodes, where the
+        # integrands take their u -> 0 limits; flooring u keeps them finite.
+        u_inner = xp.maximum(u_inner, 1e-300)
+        # The integral of the weight (s^2 + u r^2)^{-a} over [0, u_1].
+        weight_integral = xp.where(
+            is_singular,
+            _U_SPLIT**power * xp.power(radius_squared, -exponent) / power,
+            xp.power(core_radius_squared_safe, -exponent)
+            * _U_SPLIT
+            * ratio_power
+            / (power * ratio),
+        )[:, 0]
+
+        # Outer panel, u in [u_1, 1].
+        t = xp.asarray(_OUTER_T)[None, :]
+        log_range = xp.log1p((1.0 - _U_SPLIT) / axis_ratio_squared)
+        one_minus_u = axis_ratio_squared * xp.expm1(t * log_range)
+        u_outer = 1.0 - one_minus_u
+        outer_weights = xp.asarray(_OUTER_WEIGHTS) * (
+            log_range * (axis_ratio_squared + one_minus_u)
+        )
+
+        shrink_inner = 1.0 - one_minus_q_squared * u_inner
+        shrink_outer = 1.0 - one_minus_q_squared * u_outer
+        u_m_inner = u_inner * (x_squared + y_squared / shrink_inner)
+        u_m_outer = u_outer * (x_squared + y_squared / shrink_outer)
+
+        if not deflections:
+            # [(s^2 + u m)^c - s^{2c}] / u, divided by the absorbed weight (s^2 + u r^2)^{-a}.
+            inner = (
+                core_power_difference(u_m_inner)
+                / u_inner
+                * xp.power(core_radius_squared + u_inner * radius_squared, exponent)
+                / xp.sqrt(shrink_inner)
+            )
+            outer = core_power_difference(u_m_outer) / u_outer / xp.sqrt(shrink_outer)
+            potential = weight_integral * xp.sum(tau_weights * inner, axis=1) + xp.sum(
+                outer_weights * outer, axis=1
+            )
+
+            return xp.where(is_centre, 0.0, potential)
+
+        # [(s^2 + u m) / (s^2 + u r^2)]^{-a}, with u m - u r^2 = u^2 y^2 (1 - q^2) / shrink.
+        inner = xp.power(
+            1.0
+            + (u_inner * y_squared * one_minus_q_squared / shrink_inner)
+            / (core_radius_squared / u_inner + radius_squared),
+            -exponent,
+        )
+        outer = xp.power(core_radius_squared + u_m_outer, -exponent)
+
+        sqrt_shrink_inner = xp.sqrt(shrink_inner)
+        sqrt_shrink_outer = xp.sqrt(shrink_outer)
+
+        integral_x = weight_integral * xp.sum(
+            tau_weights * inner / sqrt_shrink_inner, axis=1
+        ) + xp.sum(outer_weights * outer / sqrt_shrink_outer, axis=1)
+        integral_y = weight_integral * xp.sum(
+            tau_weights * inner / (shrink_inner * sqrt_shrink_inner), axis=1
+        ) + xp.sum(outer_weights * outer / (shrink_outer * sqrt_shrink_outer), axis=1)
+
+        # The limits at the centre, s^{-2a} times the integrals of shrink^{-1/2} and shrink^{-3/2};
+        # 0 for s = 0, whose deflection is 0 at the centre by convention.
+        core_power_centre = xp.where(
+            is_singular, 0.0, xp.power(core_radius_squared_safe, -exponent)
+        )
+        integral_x = xp.where(
+            is_centre, core_power_centre * 2.0 / (1.0 + axis_ratio), integral_x
+        )
+        integral_y = xp.where(
+            is_centre,
+            core_power_centre * 2.0 / (axis_ratio * (1.0 + axis_ratio)),
+            integral_y,
+        )
+
+        return integral_x, integral_y
 
     def ellipticity_rescale(self, xp=np):
         return (1.0 + self.axis_ratio(xp=xp)) / 2.0
