@@ -94,6 +94,63 @@ def coord_func_f_from(grid_radius, xp=np):
     )
 
 
+# Below this x = r / r_s the NFW h(x) / x uses its cancellation-free rearrangement.
+NFW_SMALL_RADIUS_SWITCH = 0.5
+
+
+def nfw_h_over_x_from(grid_radius, xp=np):
+    r"""
+    The spherical NFW deflection term :math:`h(x) / x`, where :math:`x = r / r_s` and
+    :math:`h(x) = \ln(x / 2) + f(x)`, so that :math:`\alpha(r) = 4 \kappa_s r_s \, h(x) / x`.
+
+    Inside the scale radius :math:`f(x) = {\rm arccosh}(1/x) / s` with :math:`s = \sqrt{1 - x^2}`,
+    and :math:`h(x)` evaluated as written subtracts two logarithms of size :math:`\ln(2/x)` to
+    leave :math:`O(x^2 \ln x)`: it loses relative precision as :math:`\epsilon / x^2` (2e-6 at
+    :math:`x = 10^{-5}`) and is NaN at :math:`x = 0`.  Below :math:`x =`
+    ``NFW_SMALL_RADIUS_SWITCH`` this uses the exact rearrangement, with
+    :math:`L = {\rm arccosh}(1/x) = \ln((1 + s)/x)` and :math:`1 - s = x^2 / (1 + s)`:
+
+    .. math::
+
+        h(x) = \ln\left(1 - \frac{x^2}{2(1 + s)}\right) + \frac{x^2 L}{(1 + s) s},
+
+    in which neither term cancels, so :math:`h(x) / x \to 0` like :math:`x \ln(2/x)` with full
+    relative precision.  At and above the switch the closed form is used unchanged; the two
+    agree to round-off there, so there is no jump.
+
+    It returns exactly 0 at :math:`x = 0` (the deflection at the centre of the profile).  Every
+    branch of each ``xp.where`` is evaluated on an input inside its own domain, so the value and
+    its JAX gradient are finite everywhere, including at :math:`x = 0`.
+    """
+    x = xp.real(grid_radius)
+
+    is_small = x < NFW_SMALL_RADIUS_SWITCH
+    is_positive = x > 0.0
+
+    # Cancellation-free form, on 0 < x < NFW_SMALL_RADIUS_SWITCH.
+    x_small = xp.where(is_small & is_positive, x, 0.25)
+    s = xp.sqrt((1.0 - x_small) * (1.0 + x_small))
+    d_over_x = x_small / (1.0 + s)  # (1 - s) / x
+    t = -0.5 * x_small * d_over_x  # ln(1 + t) is the first term of h
+    t_safe = xp.where(t == 0.0, -0.5, t)
+    log1p_t_over_t = xp.where(t == 0.0, 1.0, xp.log1p(t_safe) / t_safe)
+    h_over_x_small = -0.5 * d_over_x * log1p_t_over_t + xp.log(
+        (1.0 + s) / x_small
+    ) * d_over_x / s
+
+    # Closed form, on x >= NFW_SMALL_RADIUS_SWITCH.
+    x_large = xp.where(is_small, 1.0, x)
+    h_over_x_large = (
+        xp.log(x_large / 2.0) + coord_func_f_from(x_large, xp=xp)
+    ) / x_large
+
+    return xp.where(
+        is_small,
+        xp.where(is_positive, h_over_x_small, 0.0),
+        h_over_x_large,
+    )
+
+
 class AbstractgNFW(MassProfile, DarkProfile):
     r"""
     Abstract base class for generalised NFW (gNFW) dark matter halo profiles.
@@ -278,9 +335,12 @@ class AbstractgNFW(MassProfile, DarkProfile):
         )
 
     def coord_func_h(self, grid_radius, xp=np):
-        return xp.log(grid_radius / 2.0) + self.coord_func_f(
-            grid_radius=grid_radius, xp=xp
-        )
+        """
+        The NFW auxiliary function h(x) = ln(x / 2) + f(x) for a real radius, evaluated through
+        ``nfw_h_over_x_from`` so it keeps full relative precision near x = 0 and is 0 there.
+        """
+        grid_radius = xp.real(grid_radius)
+        return grid_radius * nfw_h_over_x_from(grid_radius, xp=xp)
 
     def rho_at_scale_radius_solar_mass_per_kpc3(
         self, redshift_object, redshift_source, cosmology: LensingCosmology = None

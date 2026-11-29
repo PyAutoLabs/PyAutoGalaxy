@@ -10,7 +10,9 @@ from autogalaxy.profiles.mass.total.power_law import PowerLaw
 def psi_from(grid, axis_ratio, core_radius, xp=np):
     r"""
     Returns the $\Psi$ term in expressions for the calculation of the deflection of an elliptical isothermal mass
-    distribution. This is used in the `Isothermal` and `Chameleon` `MassProfile`'s.
+    distribution. This is used in the `Chameleon` `MassProfile`, whose core radii keep it positive. The `1e-16`
+    added under the square root makes a false core about 1e-8" wide when the core radius is 0, so `Isothermal`
+    forms :math:`\Psi` itself without it and guards only the exact centre (PyAutoGalaxy#769).
 
     The expression for Psi is:
 
@@ -106,6 +108,10 @@ class Isothermal(PowerLaw):
         evaluated as their Taylor series in :math:`s^2`. This makes the deflections, and their gradient with respect
         to the ellipticity components, correct all the way to :math:`q = 1`.
 
+        The profile is singular at its centre, where :math:`|\alpha|` tends to a direction-dependent limit. By
+        convention the deflection at exactly :math:`\Psi = 0` is 0 (the symmetric average of that limit), with a
+        finite JAX gradient; everywhere else :math:`\Psi` is evaluated without softening, so there is no false core.
+
         Parameters
         ----------
         grid
@@ -128,7 +134,15 @@ class Isothermal(PowerLaw):
             2.0 * self.einstein_radius_rescaled(xp) * axis_ratio / sqrt_one_minus_q2
         )
 
-        psi = psi_from(grid=grid, axis_ratio=axis_ratio, core_radius=0.0, xp=xp)
+        # Psi = sqrt(q^2 x^2 + y^2), with no softening: a softening under the square root makes a
+        # false core (a 1e-16 gave one ~1e-8" wide). Psi is 0 only at the centre, where the
+        # profile is singular and the deflection is 0 by convention (PyAutoGalaxy#769): the
+        # symmetric average of its direction-dependent limit. Psi is formed on a safe input there
+        # and the result is selected afterwards (a double-`where`), so value and JAX gradient are
+        # finite at the centre.
+        psi_squared = axis_ratio**2 * grid.array[:, 1] ** 2 + grid.array[:, 0] ** 2
+        is_centre = psi_squared == 0.0
+        psi = xp.sqrt(xp.where(is_centre, 1.0, psi_squared))
 
         deflection_y = xp.arctanh(
             xp.divide(xp.multiply(sqrt_one_minus_q2, grid.array[:, 0]), psi)
@@ -153,7 +167,9 @@ class Isothermal(PowerLaw):
             xp.vstack((series_y, series_x)).T,
         )
 
-        return xp.where(small, deflections_series, deflections)
+        deflections = xp.where(small, deflections_series, deflections)
+
+        return xp.where(is_centre[:, None], 0.0, deflections)
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform

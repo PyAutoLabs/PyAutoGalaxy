@@ -155,6 +155,58 @@ class SphProfile(GeometryProfile):
 
         return xp.multiply(radius[:, None], xp.vstack((sin_theta, cos_theta)).T)
 
+    def _safe_radial_grid_from(self, grid: aa.type.Grid2DLike, xp=np):
+        """
+        Return the radial distance of each (y,x) coordinate from the profile centre twice: as the
+        radius ``r`` (exactly zero at the centre) and as ``r_safe``, which is ``r`` everywhere
+        except at the centre, where it is 1.
+
+        ``sqrt`` and ``arctan2`` have NaN JAX gradients at r = 0, and a ``where`` that only hides
+        the value does not stop them (the masked branch's cotangent is zero, but zero times an
+        infinite partial derivative is NaN). Evaluating the square root on a safe input first and
+        then selecting (a double-``where``) keeps the value and the gradient finite at the centre.
+        Use ``r`` as the input of the radial deflection and ``r_safe`` to divide by, as in
+        ``_cartesian_grid_via_radial_safe_from``.
+
+        Parameters
+        ----------
+        grid
+            The (y, x) coordinates already translated to the reference frame of the profile.
+        """
+        r_squared = grid.array[:, 0] ** 2 + grid.array[:, 1] ** 2
+        is_centre = r_squared == 0.0
+        r_safe = xp.sqrt(xp.where(is_centre, 1.0, r_squared))
+        return xp.where(is_centre, 0.0, r_safe), r_safe
+
+    @aa.decorators.to_grid
+    def _cartesian_grid_via_radial_safe_from(
+        self,
+        grid: aa.type.Grid2DLike,
+        xp=np,
+        radius: Optional[np.ndarray] = None,
+        radius_safe: Optional[np.ndarray] = None,
+        **kwargs,
+    ) -> aa.type.Grid2DLike:
+        """
+        The (y,x) Cartesian vectors of length ``radius`` pointing along each coordinate's direction
+        from the profile centre, for a spherical profile (no rotation).
+
+        The direction is taken as ``grid / radius_safe`` (``radius_safe`` from
+        ``_safe_radial_grid_from``) instead of through ``arctan2``, so a coordinate exactly on the
+        centre gets the zero vector with a finite JAX gradient. Elsewhere it equals
+        ``_cartesian_grid_via_radial_from`` to round-off.
+
+        Parameters
+        ----------
+        grid
+            The (y, x) coordinates already translated to the reference frame of the profile.
+        radius
+            The length of each vector (e.g. the radial deflection), finite at the centre.
+        radius_safe
+            The radial distance of each coordinate, with the centre replaced by 1.
+        """
+        return xp.multiply(radius[:, None], grid.array / radius_safe[:, None])
+
     @aa.decorators.to_grid
     def transformed_to_reference_frame_grid_from(self, grid, xp=np, **kwargs):
         """
