@@ -161,7 +161,7 @@ def test__fixing_a_parameter_no_parent_takes__raises():
 
 
 def _derived_classes():
-    for namespace_name in ("lp_linear", "lp_snr"):
+    for namespace_name in ("lp", "lp_linear", "lp_snr", "mp", "lmp", "lmp_linear"):
         namespace = getattr(ag, namespace_name)
         for name in sorted(dir(namespace)):
             cls = getattr(namespace, name)
