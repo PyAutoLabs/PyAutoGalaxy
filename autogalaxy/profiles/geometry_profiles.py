@@ -45,7 +45,7 @@ class GeometryProfile:
         For example `class SersicSph(Sersic, fixed={"ell_comps": (0.0, 0.0)})` gets a
         constructor with the signature of `Sersic` less `ell_comps`, which calls
         `Sersic.__init__` with `ell_comps=(0.0, 0.0)`. A class declared without any of
-        these keywords is left unchanged. See `autogalaxy.profiles.derive`.
+        these keywords is left unchanged. See `autogalaxy.profiles._derive`.
         """
         super().__init_subclass__(**kwargs)
 
@@ -58,7 +58,7 @@ class GeometryProfile:
         ):
             return
 
-        from autogalaxy.profiles.derive import derived_init_from
+        from autogalaxy.profiles._derive import derived_init_from
 
         cls.__init__, cls.__derivation__ = derived_init_from(
             cls=cls,
