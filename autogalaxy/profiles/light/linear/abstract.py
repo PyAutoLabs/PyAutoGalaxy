@@ -154,15 +154,14 @@ class LightProfileLinear(LightProfile):
 
             return lmp_mapping_dict[self.__class__]
 
-        bases = self.__class__.__bases__
-
-        if self.__class__.__name__.endswith("Sph") or isinstance(
-            self, LightProfileOperated
-        ):
-            bases = bases[0].__bases__
-
-        for cls in bases:
-            if not issubclass(cls, LightProfileLinear):
+        # The first standard light profile the class inherits from. A linear profile is declared on its standard
+        # profile (`lp_linear.Sersic(lp.Sersic, ...)`), and its spherical and operated variants on the linear
+        # profile, so walking the MRO reaches the elliptical standard profile in every case (for example
+        # `lp_linear.SersicSph` -> `lp.Sersic`, whose `ell_comps` default to (0.0, 0.0)).
+        for cls in self.__class__.__mro__[1:]:
+            if issubclass(cls, LightProfile) and not issubclass(
+                cls, LightProfileLinear
+            ):
                 return cls
 
     def parameters_dict_from(self, intensity: float) -> Dict[str, float]:

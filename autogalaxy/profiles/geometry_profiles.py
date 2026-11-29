@@ -30,6 +30,45 @@ class GeometryProfile:
     def __init__(self, centre: Tuple[float, float] = (0.0, 0.0)):
         self.centre = centre
 
+    def __init_subclass__(
+        cls,
+        fixed: Optional[dict] = None,
+        defaults: Optional[dict] = None,
+        init_from: Optional[Tuple[type, ...]] = None,
+        signature_from: Optional[type] = None,
+        after_init: Optional[type] = None,
+        **kwargs,
+    ):
+        """
+        Derive the constructor of a profile class declared with keywords on its class statement.
+
+        For example `class SersicSph(Sersic, fixed={"ell_comps": (0.0, 0.0)})` gets a
+        constructor with the signature of `Sersic` less `ell_comps`, which calls
+        `Sersic.__init__` with `ell_comps=(0.0, 0.0)`. A class declared without any of
+        these keywords is left unchanged. See `autogalaxy.profiles.derive`.
+        """
+        super().__init_subclass__(**kwargs)
+
+        if (
+            fixed is None
+            and defaults is None
+            and init_from is None
+            and signature_from is None
+            and after_init is None
+        ):
+            return
+
+        from autogalaxy.profiles.derive import derived_init_from
+
+        cls.__init__, cls.__derivation__ = derived_init_from(
+            cls=cls,
+            fixed=fixed,
+            defaults=defaults,
+            init_from=init_from,
+            signature_from=signature_from,
+            after_init=after_init,
+        )
+
     def __hash__(self):
         return id(self)
 
