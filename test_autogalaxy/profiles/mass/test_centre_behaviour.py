@@ -15,7 +15,9 @@ a separate test so a fix shows up as one ``xfail`` turning into a pass:
   finite at ``ell_comps = (0, 0)``, where ``sqrt(e1^2 + e2^2)`` has a 0/0 derivative
   (PyAutoGalaxy#774).
 
-NumPy-only profiles (``NUMPY_ONLY``, scipy quadrature) skip the JAX checks of the profile itself.
+Every profile runs every check: the last NumPy-only profiles (``PowerLawCore``, ``IsothermalCore``,
+the Kaplinghat and Yang SIDM halos and their MCR variants) were made JAX-traceable by
+PyAutoGalaxy#778.
 
 Profiles that fail a check on ``main`` today are listed in ``KNOWN_FAILURES`` and run as
 ``xfail(strict=True)``: the test suite stays green, and fixing a profile without removing it from
@@ -61,21 +63,6 @@ KNOWN_FAILURES = {
     "psi_centre_np": set(),
 }
 
-# Profiles computed by scipy quadrature, which JAX cannot trace; they are documented as NumPy-only.
-# Their JAX checks are skipped, not xfailed: making them traceable is a separate task.
-NUMPY_ONLY = {
-    "KaplinghatCoredNFWMCRLudlowSph",
-    "KaplinghatCoredNFWSph",
-    "YangSIDMMCRLudlowSph",
-    "YangSIDMSph",
-}
-NUMPY_ONLY_CHECKS = {"small_radii_jax", "grad_centre"}
-NUMPY_ONLY_REASON = (
-    "NumPy-only profile (scipy quadrature, not JAX-traceable); making it traceable is "
-    "draft/bug/autogalaxy/make_the_six_jax_untraceable_mass_profiles.md"
-)
-
-
 def _params(check):
     params = []
     for name, cls in CLASSES:
@@ -84,8 +71,6 @@ def _params(check):
             marks.append(
                 pytest.mark.xfail(strict=True, reason="PyAutoGalaxy#769: fails on main")
             )
-        if check in NUMPY_ONLY_CHECKS and name in NUMPY_ONLY:
-            marks.append(pytest.mark.skip(reason=NUMPY_ONLY_REASON))
         params.append(pytest.param(name, cls, id=name, marks=marks))
     return params
 
@@ -186,7 +171,6 @@ ELLIPTICAL = [
     (name, cls)
     for name, cls in CLASSES
     if "ell_comps" in inspect.signature(cls.__init__).parameters
-    and name not in NUMPY_ONLY
 ]
 
 

@@ -142,8 +142,8 @@ def test__vmapped_deflections_match_instance_path_for_sidm_core():
     np.testing.assert_allclose(
         np.asarray(vmapped),
         profile.deflections_yx_2d_from(grid=ag.Grid2DIrregular(grid)).array,
-        rtol=5.0e-2,
-        atol=1.0e-3,
+        rtol=1.0e-12,
+        atol=0.0,
     )
 
 
@@ -183,3 +183,295 @@ def test__mcr_constructor_with_nonzero_scattering_sets_interaction_radius():
     assert profile.interaction_radius > 0.0
     assert profile.isothermal_radius > 0.0
     assert np.isfinite(profile.central_density)
+
+
+# Pinned references (PyAutoGalaxy#778), generated in float64 from the profile's own density (the
+# linearly interpolated Lane-Emden table inside the interaction radius, NFW outside) with a 16-point
+# Gauss-Legendre rule on every table segment, where the interpolant is smooth, using
+#
+#     kappa(R) = kappa_NFW(R) + 2 int_R^r_int (rho - rho_NFW) r dr / sqrt(r^2 - R^2)
+#     alpha(R) = alpha_NFW(R) + (4 / R) int_0^r_int r^2 (rho - rho_NFW) [1 - sqrt(1 - R^2 / r^2)] dr
+#     psi(R) = psi_NFW(R) + 4 int_0^r_int r^2 (rho - rho_NFW) F(R / r) dr
+#
+# (square roots 0 for r < R; F(u) = ln((1 + sqrt(1 - u^2)) / 2) + 1 - sqrt(1 - u^2) for u < 1 and
+# 1 - ln 2 + ln u above), with the NFW terms in closed form and the line of sight untruncated.
+KAPLINGHAT_REFERENCES = [
+    (
+        {},
+        [1e-4, 0.01, 0.05, 0.09, 0.2, 1.0, 5.0],
+        [
+            0.34852316161408203,
+            0.3447592681880035,
+            0.2791866084664253,
+            0.2129364864292412,
+            0.13955242450613808,
+            0.03333333333333333,
+            0.003001935649693914,
+        ],
+        [
+            3.485233526168553e-05,
+            0.0034663217251334594,
+            0.015506518053249813,
+            0.023548382545532008,
+            0.03711818090035333,
+            0.06137056361510569,
+            0.04783304698332359,
+        ],
+        [
+            1.742617240591523e-09,
+            1.7378738210145616e-05,
+            0.00040992699348042213,
+            0.0012023358517775373,
+            0.0046084885173891515,
+            0.04798827438285029,
+            0.2714379978676862,
+        ],
+    ),
+    (
+        {"kappa_s": 0.2, "scale_radius": 2.0, "interaction_radius": 0.5},
+        [1e-3, 0.05, 0.2, 0.49, 0.6, 3.0],
+        [
+            1.0180046120519601,
+            1.0037804770021723,
+            0.8344215930525428,
+            0.48964989434535516,
+            0.4238669657072861,
+            0.07927209969468561,
+        ],
+        [
+            0.0010180075038441878,
+            0.05054287666696613,
+            0.1838234939594693,
+            0.32759721188511276,
+            0.3582792147817187,
+            0.49556544712075107,
+        ],
+        [
+            5.090044748722188e-07,
+            0.001268026572071246,
+            0.01931995102988351,
+            0.09659113532353794,
+            0.13437427659318696,
+            1.2580471048362425,
+        ],
+    ),
+]
+
+# The quadrature's error against the references: ~1e-8, set by the kinks of the interpolated table.
+RTOL_REFERENCE = 1.0e-7
+
+
+def _radial_quantities(profile, radii, xp=np):
+    grid = ag.Grid2DIrregular([(0.0, r) for r in radii])
+    convergence = profile.convergence_2d_from(grid=grid, xp=xp)
+    deflections = profile.deflections_yx_2d_from(grid=grid, xp=xp)
+    potential = profile.potential_2d_from(grid=grid, xp=xp)
+    return tuple(
+        np.asarray(getattr(value, "array", value))
+        for value in (convergence, deflections[:, 1], potential)
+    )
+
+
+@pytest.mark.parametrize(
+    "kwargs, radii, kappa, alpha, psi",
+    KAPLINGHAT_REFERENCES,
+    ids=["defaults", "large_core"],
+)
+def test__lensing_quantities_match_references(kwargs, radii, kappa, alpha, psi):
+    profile = ag.mp.KaplinghatCoredNFWSph(**kwargs)
+
+    for value, reference in zip(
+        _radial_quantities(profile, radii), (kappa, alpha, psi)
+    ):
+        assert value == pytest.approx(reference, rel=RTOL_REFERENCE, abs=0.0)
+
+
+def test__constructor_matches_brentq_matching():
+    """
+    The isothermal core matching (now a traceable bisection) reproduces the values of the scipy
+    brentq root finder it replaced, including the clamp at the end of the Lane-Emden table.
+    """
+    profile = ag.mp.KaplinghatCoredNFWSph()
+
+    assert profile.interaction_radius == pytest.approx(1.0 / 11.0, rel=1.0e-15)
+    assert profile.central_density == pytest.approx(1.5823743804663104, rel=1.0e-12)
+    assert profile.isothermal_radius == pytest.approx(0.027345891489842407, rel=1.0e-12)
+
+    clamped = ag.mp.KaplinghatCoredNFWSph(scale_radius=3.0, interaction_radius=9.0)
+
+    assert clamped.isothermal_radius == pytest.approx(9.0 / 200.0, rel=1.0e-15)
+
+
+def test__mcr_interaction_radius_matches_brentq():
+    profile = ag.mp.KaplinghatCoredNFWMCRLudlowSph(
+        mass_at_200=1.0e9,
+        sigma_over_m=10.0,
+        t_age=10.0,
+        redshift_object=0.6,
+        redshift_source=2.5,
+    )
+
+    # The scipy brentq root of rate(r) * t_age = 1 before PyAutoGalaxy#778 (in arcsec), and the
+    # core matched to it.
+    assert profile.interaction_radius == pytest.approx(0.27023961781381534, rel=1.0e-10)
+    assert profile.central_density == pytest.approx(0.13018121097355084, rel=1.0e-10)
+    assert profile.isothermal_radius == pytest.approx(0.04098976100197656, rel=1.0e-10)
+
+
+@requires_jax
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"kappa_s": 0.2, "scale_radius": 2.0, "interaction_radius": 0.5},
+        {"sigma_over_m": 0.0},
+    ],
+    ids=["defaults", "large_core", "nfw_limit"],
+)
+def test__numpy_and_jax_agree(kwargs):
+    import jax
+    import jax.numpy as jnp
+
+    profile = ag.mp.KaplinghatCoredNFWSph(centre=(0.1, -0.2), **kwargs)
+    radii = [0.0, 1.0e-9, 1.0e-4, 0.03, 0.2, 1.0, 4.0]
+
+    with jax.enable_x64(True):
+        values_jax = _radial_quantities(profile, radii, xp=jnp)
+    values_np = _radial_quantities(profile, radii)
+
+    for value_np, value_jax in zip(values_np, values_jax):
+        np.testing.assert_allclose(value_jax, value_np, rtol=1.0e-12, atol=0.0)
+
+
+def _summed_lensing(cls, base_kwargs, names, xp):
+    """
+    A weighted sum of the convergence, deflections and potential at a few points (one on the
+    centre) of ``cls(**base_kwargs, **dict(zip(names, theta)))``, with ``cy`` / ``cx`` the centre.
+    """
+    points = [(0.3, 0.7), (-0.5, 0.2), (0.01, -0.02), (1.5, -2.0), (0.1, -0.2)]
+    grid = ag.Grid2DIrregular(points)
+    off_centre = ag.Grid2DIrregular(points[:4])
+
+    def summed(theta):
+        kwargs = dict(base_kwargs)
+        kwargs.update({name: theta[i] for i, name in enumerate(names)})
+        if "cy" in kwargs:
+            kwargs["centre"] = (kwargs.pop("cy"), kwargs.pop("cx"))
+        profile = cls(**kwargs)
+        total = 0.0
+        for value in (
+            profile.deflections_yx_2d_from(grid=grid, xp=xp),
+            profile.convergence_2d_from(grid=off_centre, xp=xp),
+            profile.potential_2d_from(grid=grid, xp=xp),
+        ):
+            value = getattr(value, "array", value)
+            weights = 0.1 * np.arange(1, value.size + 1).reshape(value.shape)
+            total = total + xp.sum(value * weights)
+        return total
+
+    return summed
+
+
+def assert_grad_matches_finite_differences(cls, base_kwargs, names, theta, rtol):
+    import jax
+    import jax.numpy as jnp
+
+    theta = np.asarray(theta, dtype=float)
+
+    with jax.enable_x64(True):
+        gradient = np.asarray(
+            jax.jit(jax.grad(_summed_lensing(cls, base_kwargs, names, jnp)))(
+                jnp.asarray(theta)
+            )
+        )
+
+    summed = _summed_lensing(cls, base_kwargs, names, np)
+    finite_differences = []
+    for i in range(theta.size):
+        step = 1.0e-5 * max(abs(theta[i]), 1.0e-2)
+        up, down = theta.copy(), theta.copy()
+        up[i] += step
+        down[i] -= step
+        finite_differences.append((summed(up) - summed(down)) / (2.0 * step))
+
+    assert np.all(np.isfinite(gradient))
+    np.testing.assert_allclose(gradient, finite_differences, rtol=rtol, atol=0.0)
+
+
+@requires_jax
+def test__jax_grad_matches_finite_differences():
+    assert_grad_matches_finite_differences(
+        cls=ag.mp.KaplinghatCoredNFWSph,
+        base_kwargs={},
+        names=["cy", "cx", "kappa_s", "scale_radius", "sigma_over_m", "t_age"],
+        theta=[0.05, -0.1, 0.1, 1.2, 2.0, 10.0],
+        rtol=1.0e-6,
+    )
+    assert_grad_matches_finite_differences(
+        cls=ag.mp.KaplinghatCoredNFWSph,
+        base_kwargs={"kappa_s": 0.1, "scale_radius": 1.2},
+        names=["interaction_radius"],
+        theta=[0.3],
+        rtol=1.0e-6,
+    )
+
+
+@requires_jax
+def test__mcr__jax_grad_matches_finite_differences():
+    assert_grad_matches_finite_differences(
+        cls=ag.mp.KaplinghatCoredNFWMCRLudlowSph,
+        base_kwargs={},
+        names=[
+            "mass_at_200",
+            "sigma_over_m",
+            "t_age",
+            "redshift_object",
+            "redshift_source",
+        ],
+        theta=[1.0e9, 10.0, 10.0, 0.6, 2.5],
+        rtol=1.0e-6,
+    )
+
+
+@requires_jax
+def test__jax_grad_finite_in_nfw_limit():
+    import jax
+    import jax.numpy as jnp
+
+    summed = _summed_lensing(
+        ag.mp.KaplinghatCoredNFWSph,
+        {"kappa_s": 0.1, "scale_radius": 1.2},
+        ["sigma_over_m", "interaction_radius"],
+        jnp,
+    )
+
+    with jax.enable_x64(True):
+        gradient = np.asarray(jax.jit(jax.grad(summed))(jnp.array([0.0, 0.0])))
+
+    assert np.all(np.isfinite(gradient))
+
+
+@requires_jax
+def test__jit_constructs_profile_from_traced_parameters():
+    import jax
+    import jax.numpy as jnp
+
+    grid = ag.Grid2DIrregular([(0.3, 0.7), (-0.5, 0.2), (0.0, 0.0)])
+
+    def deflections(kappa_s, scale_radius, sigma_over_m):
+        profile = ag.mp.KaplinghatCoredNFWSph(
+            centre=(0.0, 0.0),
+            kappa_s=kappa_s,
+            scale_radius=scale_radius,
+            sigma_over_m=sigma_over_m,
+        )
+        return profile.deflections_yx_2d_from(grid=grid, xp=jnp).array
+
+    with jax.enable_x64(True):
+        jitted = np.asarray(jax.jit(deflections)(0.1, 1.2, 2.0))
+
+    expected = ag.mp.KaplinghatCoredNFWSph(
+        kappa_s=0.1, scale_radius=1.2, sigma_over_m=2.0
+    ).deflections_yx_2d_from(grid=grid)
+
+    np.testing.assert_allclose(jitted, np.asarray(expected), rtol=1.0e-12, atol=0.0)

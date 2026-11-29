@@ -1,11 +1,14 @@
 from typing import Tuple
 
 import numpy as np
-from scipy.optimize import brentq
 
 from autogalaxy.profiles.mass.dark import mcr_util
-from autogalaxy.profiles.mass.dark.kaplinghat import KaplinghatCoredNFWSph
-
+from autogalaxy.profiles.mass.dark.kaplinghat import (
+    KaplinghatCoredNFWSph,
+    _bisected_root_from,
+    _scalar_from,
+    _xp_from,
+)
 
 MSUN_G = 1.98847e33
 KPC_CM = 3.0856775814913673e21
@@ -13,17 +16,19 @@ GYR_S = 3.15576e16
 G_KPC_KM2_S2_MSUN = 4.30091727003628e-6
 
 
-def _nfw_physical_density_from(radius_kpc, rho_s, scale_radius_kpc):
-    x = np.maximum(radius_kpc / scale_radius_kpc, 1.0e-12)
+def _nfw_physical_density_from(radius_kpc, rho_s, scale_radius_kpc, xp=np):
+    x = xp.maximum(radius_kpc / scale_radius_kpc, 1.0e-12)
     return rho_s / (x * (1.0 + x) ** 2)
 
 
-def _nfw_physical_mass_from(radius_kpc, rho_s, scale_radius_kpc):
-    x = np.maximum(radius_kpc / scale_radius_kpc, 1.0e-12)
-    mass_factor = np.where(
+def _nfw_physical_mass_from(radius_kpc, rho_s, scale_radius_kpc, xp=np):
+    x = xp.maximum(radius_kpc / scale_radius_kpc, 1.0e-12)
+    x_series = xp.minimum(x, 1.0e-4)
+    x_closed = xp.maximum(x, 1.0e-4)
+    mass_factor = xp.where(
         x < 1.0e-4,
-        0.5 * x**2 - (2.0 / 3.0) * x**3,
-        np.log1p(x) - x / (1.0 + x),
+        0.5 * x_series**2 - (2.0 / 3.0) * x_series**3,
+        xp.log1p(x_closed) - x_closed / (1.0 + x_closed),
     )
     return 4.0 * np.pi * rho_s * scale_radius_kpc**3 * mass_factor
 
@@ -34,41 +39,59 @@ def _interaction_radius_kpc_from(
     rho_s,
     scale_radius_kpc,
     radius_at_200,
+    xp=np,
 ):
-    if sigma_over_m <= 0.0 or t_age <= 0.0:
-        return 0.0
+    """
+    The radius (kpc) inside which a dark-matter particle has scattered once on average over the
+    halo age, rate(r) * t_age = 1 with rate = (sigma / m) rho_NFW(r) v_circ(r): 0 for no scattering
+    (or when even the innermost radius scatters less than once) and r_200 when the whole halo has.
 
-    t_seconds = t_age * GYR_S
+    The rate decreases monotonically with radius, so the root is bisected in ln r
+    (``_bisected_root_from``), which traces under JAX. A zero cross section or age is replaced by
+    a safe value before the bisection and then selected away (a double-``where``).
+    """
+    is_active = (sigma_over_m > 0.0) & (t_age > 0.0)
+    sigma_over_m = xp.where(is_active, sigma_over_m, 1.0)
+    t_seconds = xp.where(is_active, t_age, 1.0) * GYR_S
 
     def rate_times_age(radius_kpc):
         density = _nfw_physical_density_from(
             radius_kpc=radius_kpc,
             rho_s=rho_s,
             scale_radius_kpc=scale_radius_kpc,
+            xp=xp,
         )
         mass = _nfw_physical_mass_from(
             radius_kpc=radius_kpc,
             rho_s=rho_s,
             scale_radius_kpc=scale_radius_kpc,
+            xp=xp,
         )
-        velocity_km_s = np.sqrt(
-            G_KPC_KM2_S2_MSUN * mass / np.maximum(radius_kpc, 1.0e-12)
+        velocity_km_s = xp.sqrt(
+            G_KPC_KM2_S2_MSUN * mass / xp.maximum(radius_kpc, 1.0e-12)
         )
         density_g_cm3 = density * MSUN_G / KPC_CM**3
         velocity_cm_s = velocity_km_s * 1.0e5
 
         return sigma_over_m * density_g_cm3 * velocity_cm_s * t_seconds
 
-    r_min = min(scale_radius_kpc * 1.0e-8, radius_at_200 * 1.0e-10)
+    r_min = xp.minimum(scale_radius_kpc * 1.0e-8, radius_at_200 * 1.0e-10)
     r_max = radius_at_200
 
-    if rate_times_age(r_min) < 1.0:
-        return 0.0
+    log_radius = _bisected_root_from(
+        func=lambda log_r: -xp.log(rate_times_age(xp.exp(log_r))),
+        lower=xp.log(r_min),
+        upper=xp.log(r_max),
+        xp=xp,
+    )
 
-    if rate_times_age(r_max) > 1.0:
-        return r_max
+    radius = xp.where(
+        rate_times_age(r_min) < 1.0,
+        0.0,
+        xp.where(rate_times_age(r_max) > 1.0, r_max, xp.exp(log_radius)),
+    )
 
-    return brentq(lambda r: rate_times_age(r) - 1.0, r_min, r_max)
+    return _scalar_from(xp.where(is_active, radius, 0.0))
 
 
 class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
@@ -87,6 +110,10 @@ class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
 
+        xp = _xp_from(
+            mass_at_200, sigma_over_m, t_age, redshift_object, redshift_source
+        )
+
         (
             concentration,
             cosmic_average_density,
@@ -96,7 +123,7 @@ class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
             mass_at_200=mass_at_200,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
-            xp=np,
+            xp=xp,
         )
 
         radius_at_200 = (
@@ -109,7 +136,7 @@ class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
             / 3.0
             * (
                 concentration**3
-                / (np.log(1.0 + concentration) - concentration / (1.0 + concentration))
+                / (xp.log(1.0 + concentration) - concentration / (1.0 + concentration))
             )
         )
         rho_s = cosmic_average_density * de_c
@@ -122,6 +149,7 @@ class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
             rho_s=rho_s,
             scale_radius_kpc=scale_radius_kpc,
             radius_at_200=radius_at_200,
+            xp=xp,
         )
         interaction_radius = interaction_radius_kpc / kpc_per_arcsec
 

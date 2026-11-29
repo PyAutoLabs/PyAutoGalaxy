@@ -879,17 +879,22 @@ def test__external_potential__jax_grad_at_centre_is_shear():
 #             return (eta/u) / ((3 - g)*eta) * ((s*s + eta*eta)**p - s**(2*p)) / mp.sqrt(sh)
 #         return E * q * mp.quad(f, [0, 1])       # q = 0.95 / 1.05 in float64 (ell_comps (0, 0.05))
 #
-# with (y, x) = (0.6, 0.8) * RADII and psi = 0 at the centre. The Yang et al. (2024) convergence
-# and deflection are the nested integrals of its closed-form density (25 digits):
+# with (y, x) = (0.6, 0.8) * RADII and psi = 0 at the centre. The Yang et al. (2024) central
+# convergence and deflection are integrals of its closed-form density along the whole line of
+# sight (30 digits; PyAutoGalaxy#778 removed the profile's former line-of-sight truncation at
+# max(500 r_s, 50 r_c), which had lowered these values by ~2e-6):
 #
 #     rho = lambda r: rho_s / (((r**4 + r_c**4)**0.25 / r_s) * (1 + r / r_s)**2)
-#     kappa = lambda R: 2 * mp.quad(lambda z: rho(mp.sqrt(R*R + z*z)), [0, r_c, r_s, 10*r_s, z_max])
-#     alpha = lambda r: 2 / r * mp.quad(lambda R: kappa(R) * R, [0, r])
+#     kappa_0 = 2 * mp.quad(rho, [0, r_c, r_s, 10*r_s, 1000*r_s, mp.inf])
+#     alpha = lambda R: (M3(R) + mp.quad(lambda r: 4*mp.pi*r*r*rho(r) * (1 - mp.sqrt(1 - (R/r)**2)),
+#                                        [R, r_c, r_s, 10*r_s, 1000*r_s, mp.inf])) / (mp.pi * R)
 #
-# with (rho_s, r_s, r_c) the evolved parameters of YangSIDMSph(kappa_s=0.05, scale_radius=1.0,
-# tau=0.5) and z_max = max(500 r_s, 50 r_c), the profile's own truncation. The Kaplinghat central
-# convergence integrates the profile's own (tabulated Lane-Emden) density with mp.quad, split at
-# its isothermal, interaction and scale radii.
+# (the projected mass inside R over pi R; M3(R) = mp.quad(4 pi r^2 rho, [0, ..., R]), the
+# breakpoints taken where they are below or above R) with (rho_s, r_s, r_c) the evolved
+# parameters of YangSIDMSph(kappa_s=0.05, scale_radius=1.0, tau=0.5). The Kaplinghat central
+# convergence integrates the profile's own (linearly interpolated Lane-Emden) density through the
+# core in float64 with a 16-point Gauss-Legendre rule on every table segment (the interpolant is
+# exactly smooth there), plus the NFW envelope beyond the interaction radius in closed form.
 # ---------------------------------------------------------------------------------------------
 
 # psi of NFWSph(kappa_s=0.25, scale_radius=100.0) at RADII.
@@ -1006,16 +1011,17 @@ ISOTHERMAL_CORE_PSI = np.array(
 
 # The central convergence of YangSIDMSph(kappa_s=0.05, scale_radius=1.0, tau=0.5), and its
 # deflection at radii where it is computed by quadrature.
-YANG_KAPPA_0 = 0.17620059749894582
+YANG_KAPPA_0 = 0.17620094170354272
 YANG_QUAD_RADII = np.array([1e-3, 1e-2, 0.1])
-YANG_QUAD = np.array([0.00017619844508651305, 0.001760602494668024, 0.016951179057899706])
+YANG_QUAD = np.array([0.00017619878929110998, 0.0017606059367139921, 0.01695121347835836])
 
 # The central convergence of KaplinghatCoredNFWSph() (defaults).
-KAPLINGHAT_KAPPA_0 = 0.3485233407888542
+KAPLINGHAT_KAPPA_0 = 0.34852354361981686
 
-# The NumPy-only profiles are evaluated by scipy quadrature (epsrel 1e-5 for the convergence,
-# 1e-4 for the enclosed mass), which bounds their agreement with the references.
-RTOL_QUAD = 1.0e-6
+# The SIDM profiles are evaluated by fixed Gauss-Legendre quadrature (PyAutoGalaxy#778): ~1e-11 for
+# the smooth Yang density, ~1e-8 for the Kaplinghat density, whose interpolated Lane-Emden table has
+# a kink at every node. This tolerance covers both.
+RTOL_QUAD = 1.0e-7
 
 
 def _potential_at(profile, points, backend="numpy"):
