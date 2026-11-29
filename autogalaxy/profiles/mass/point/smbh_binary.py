@@ -140,8 +140,8 @@ class SMBHBinary(MassProfile):
             The grid of (y,x) arc-second coordinates the potential is computed on.
         """
         return self.smbh_0.potential_2d_from(
-            grid=grid, **kwargs
-        ) + self.smbh_1.potential_2d_from(grid=grid)
+            grid=grid, xp=xp, **kwargs
+        ) + self.smbh_1.potential_2d_from(grid=grid, xp=xp, **kwargs)
 
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         """
@@ -156,5 +156,5 @@ class SMBHBinary(MassProfile):
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
         """
         return self.smbh_0.deflections_yx_2d_from(
-            grid=grid
+            grid=grid, xp=xp, **kwargs
         ) + self.smbh_1.deflections_yx_2d_from(grid=grid, xp=xp, **kwargs)

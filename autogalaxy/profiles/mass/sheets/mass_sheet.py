@@ -61,7 +61,9 @@ class MassSheet(MassProfile):
     @aa.decorators.to_vector_yx
     @aa.decorators.transform
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        grid_radii = self.radial_grid_from(grid=grid, xp=xp, **kwargs)
-        return self._cartesian_grid_via_radial_from(
-            grid=grid, radius=self.kappa * grid_radii.array, xp=xp
-        )
+        r"""
+        The deflections :math:`\kappa_{\rm ext} \, \boldsymbol{\theta}`, linear in the (y,x) coordinates
+        relative to the centre. Written directly in (y,x) rather than through a radius and polar angle, so the
+        value and its JAX gradient are exact everywhere, including the centre (PyAutoGalaxy#769).
+        """
+        return xp.multiply(self.kappa, grid.array)

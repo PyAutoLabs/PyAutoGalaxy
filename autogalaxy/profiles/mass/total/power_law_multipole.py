@@ -238,49 +238,65 @@ class PowerLawMultipole(MassProfile):
     def deflections_yx_2d_from(
         self, grid: aa.type.Grid1D2DLike, xp=np, **kwargs
     ) -> np.ndarray:
-        """
+        r"""
         Calculate the deflection angles on a grid of (y,x) arc-second coordinates.
 
-        For coordinates (0.0, 0.0) the analytic calculation of the deflection angle gives a NaN. Therefore,
-        coordinates at (0.0, 0.0) are shifted slightly to (1.0e-8, 1.0e-8).
+        The polar angle enters only through :math:`\cos\phi`, :math:`\sin\phi` and
+        :math:`e^{i m \phi} = ((x + i y) / r)^m`, which are formed directly from the Cartesian coordinates
+        rather than through ``arctan2``. The deflection scales as :math:`r^{2 - \gamma}` with a direction-dependent
+        amplitude, so at the centre it tends to a direction-dependent limit (``slope = 2``), diverges or goes to 0;
+        by convention it is 0 at exactly the centre (PyAutoGalaxy#769). The radius is replaced by 1 there before
+        the square root and the power, and the deflection selected afterwards (a double-`where`), so value and JAX
+        gradient are finite at the centre.
 
         Parameters
         ----------
         grid
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
         """
-        radial_grid, polar_angle_grid = radial_and_angle_grid_from(grid=grid, xp=xp)
+        y = grid.array[:, 0]
+        x = grid.array[:, 1]
+
+        radius_squared = x**2 + y**2
+        is_centre = radius_squared == 0.0
+        radius_safe = xp.sqrt(xp.where(is_centre, 1.0, radius_squared))
+
+        cos_phi = x / radius_safe
+        sin_phi = y / radius_safe
+
+        # cos(m phi) and sin(m phi) from (cos phi + i sin phi)^m.
+        exp_m_phi = (cos_phi + 1j * sin_phi) ** self.m
+        cos_m_phi = xp.real(exp_m_phi)
+        sin_m_phi = xp.imag(exp_m_phi)
 
         k_m, angle_m = self.k_m_and_angle_m_from(xp=xp)
 
-        a_r = (
-            -(
-                (3.0 - self.slope)
-                * self.einstein_radius ** (self.slope - 1.0)
-                * radial_grid ** (2.0 - self.slope)
-            )
+        cos_m_angle_m = xp.cos(self.m * angle_m)
+        sin_m_angle_m = xp.sin(self.m * angle_m)
+
+        # cos(m (phi - angle_m)) and sin(m (phi - angle_m)).
+        cos_m_delta = cos_m_phi * cos_m_angle_m + sin_m_phi * sin_m_angle_m
+        sin_m_delta = sin_m_phi * cos_m_angle_m - cos_m_phi * sin_m_angle_m
+
+        radial_term = (
+            self.einstein_radius ** (self.slope - 1.0)
+            * radius_safe ** (2.0 - self.slope)
             / (self.m**2.0 - (3.0 - self.slope) ** 2.0)
             * k_m
-            * xp.cos(self.m * (polar_angle_grid - angle_m))
         )
 
-        a_angle = (
+        a_r = -(3.0 - self.slope) * radial_term * cos_m_delta
+        a_angle = self.m * radial_term * sin_m_delta
+
+        deflections = xp.stack(
             (
-                self.m
-                * self.einstein_radius ** (self.slope - 1.0)
-                * radial_grid ** (2.0 - self.slope)
-            )
-            / (self.m**2.0 - (3.0 - self.slope) ** 2.0)
-            * k_m
-            * xp.sin(self.m * (polar_angle_grid - angle_m))
-        )
-
-        return xp.stack(
-            self.jacobian(
-                a_r=a_r, a_angle=a_angle, polar_angle_grid=polar_angle_grid, xp=xp
+                a_r * sin_phi + a_angle * cos_phi,
+                a_r * cos_phi - a_angle * sin_phi,
             ),
             axis=-1,
         )
+
+        return xp.where(is_centre[:, None], 0.0, deflections)
 
     @aa.over_sample
     @aa.decorators.to_array
