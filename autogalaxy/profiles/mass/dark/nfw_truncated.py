@@ -278,21 +278,22 @@ class NFWTruncatedSph(AbstractgNFW):
         grid
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
         """
-
-        eta = xp.multiply(
-            1.0 / self.scale_radius,
-            self.radial_grid_from(grid=grid, xp=xp, **kwargs).array,
-        )
+        # The radius and direction are formed through `_safe_radial_grid_from`, not `sqrt` and
+        # `arctan2` of the raw grid, so a grid point exactly on the centre gets a zero deflection
+        # with a finite JAX gradient (as `vmapped_deflections_from` already does).
+        radius, radius_safe = self._safe_radial_grid_from(grid=grid, xp=xp)
 
         deflection_grid = (
             4.0
             * self.kappa_s
             * self.scale_radius
-            * radial_deflection_func_sph_from(grid_radius=eta, tau=self.tau, xp=xp)
+            * radial_deflection_func_sph_from(
+                grid_radius=radius / self.scale_radius, tau=self.tau, xp=xp
+            )
         )
 
-        return self._cartesian_grid_via_radial_from(
-            grid=grid, radius=deflection_grid, xp=xp
+        return self._cartesian_grid_via_radial_safe_from(
+            grid=grid, radius=deflection_grid, radius_safe=radius_safe, xp=xp
         )
 
     def deflection_func_sph(self, grid_radius, xp=np):

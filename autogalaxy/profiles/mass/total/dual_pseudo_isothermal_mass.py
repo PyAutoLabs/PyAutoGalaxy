@@ -990,6 +990,11 @@ class dPIEMassB0Sph(dPIEMassB0):
         deflection_y = \\alpha * grid[:, 0] / R
                      = grid[:, 0] * b0 * s / (s - a) * (\\sqrt{R^2 + a^2} - a - \\sqrt{R^2 + s^2} + s) / R^2
 
+        The last factor is evaluated in the stable form 1 / (\\sqrt{R^2 + a^2} + a) - 1 / (\\sqrt{R^2 + s^2} + s),
+        so the deflection of a cored profile (a > 0) goes continuously to 0 at the centre. For a = 0 the
+        profile is singular and the deflection at exactly R = 0 is 0 by convention (the symmetric average of
+        the direction-dependent limit), with a finite JAX gradient there.
+
         Parameters
         ----------
         grid
@@ -997,11 +1002,29 @@ class dPIEMassB0Sph(dPIEMassB0):
         """
         a = self.ra
         s = self.rs
-        # radii = self.radial_grid_from(grid=grid, xp=xp, **kwargs)
-        # R2 = radii * radii
         R2 = grid.array[:, 1] * grid.array[:, 1] + grid.array[:, 0] * grid.array[:, 0]
-        factor = xp.sqrt(R2 + a * a) - a - xp.sqrt(R2 + s * s) + s
-        factor *= self.b0 * s / (s - a) / R2
+
+        # Evaluated as written, (\\sqrt{R^2 + a^2} - a - \\sqrt{R^2 + s^2} + s) / R^2 is 0/0 at R = 0 and
+        # cancels to zero for R below ~1e-8 a. Each difference is rewritten as
+        # \\sqrt{R^2 + a^2} - a = R^2 / (\\sqrt{R^2 + a^2} + a), so the R^2 cancels analytically:
+        #
+        #     factor = 1 / (\\sqrt{R^2 + a^2} + a) - 1 / (\\sqrt{R^2 + s^2} + s),
+        #
+        # which is finite at R = 0 for a core (a > 0), where it tends to 1 / (2a) - 1 / (2s), so the
+        # deflection goes continuously to 0 there.
+        #
+        # With no core (a = 0) the profile is singular: |alpha| tends to b0 at R -> 0 along a
+        # direction-dependent limit, and by convention (PyAutoGalaxy#769) the deflection at R = 0 is
+        # exactly 0, the symmetric average of that limit. This is a double-`where`: the point
+        # R^2 + a^2 = 0 is swapped for a safe value before the square root, so the value and the
+        # JAX gradient are both finite there.
+        is_singular_centre = (R2 + a * a) == 0.0
+        R2_safe = xp.where(is_singular_centre, 1.0, R2)
+        factor = 1.0 / (xp.sqrt(R2_safe + a * a) + a) - 1.0 / (
+            xp.sqrt(R2_safe + s * s) + s
+        )
+        factor = xp.where(is_singular_centre, 0.0, factor)
+        factor *= self.b0 * s / (s - a)
 
         # This is in axes aligned to the major/minor axis
         deflection_x = grid.array[:, 1] * factor

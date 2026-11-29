@@ -7,6 +7,7 @@ from autogalaxy.profiles.mass.dark.gnfw import gNFW
 from autogalaxy.profiles.mass.abstract.cse import MassProfileCSE
 
 from autogalaxy.profiles.mass.dark import nfw_hk24_util
+from autogalaxy.profiles.mass.dark.abstract import nfw_h_over_x_from
 
 
 class NFW(gNFW, MassProfileCSE):
@@ -105,14 +106,22 @@ class NFW(gNFW, MassProfileCSE):
         x2 = grid.array[:, 0] / self.scale_radius
 
         # The deflection at the exact centre is zero by symmetry, but the closed form divides
-        # by the radius there. The centre's inputs are masked to a harmless point on the unit
-        # ellipse before anything is evaluated (so no branch sees a zero radius) and its
-        # deflection is zeroed through the prefactor afterwards.
+        # by the radius there. Only the exact centre (r = 0) is masked: its inputs are moved to a
+        # harmless point on the unit ellipse before anything is evaluated (so no branch sees a
+        # zero radius) and its deflection is zeroed through the prefactor afterwards. Next to the
+        # centre the closed form goes continuously to 0, like r ln(1 / r) (PyAutoGalaxy#769).
 
-        mask = x1**2 + x2**2 > 1e-24
+        mask = x1**2 + x2**2 > 0.0
 
         x1 = xp.where(mask, x1, 1.0)
         x2 = xp.where(mask, x2, 0.0)
+
+        # For a circular profile (e = 0) the closed form below reduces to the spherical
+        # 4 kappa_s h(r) / r with h(r) = F(r) + ln(r / 2), which cancels at small r (wrong by 2x
+        # at r = 1e-8 r_s). There the stable spherical form `nfw_h_over_x_from` is used instead,
+        # and the closed form is evaluated at a safe e so its unused branch stays finite.
+        is_circular = e_hk24 == 0.0
+        e_hk24 = xp.where(is_circular, 0.5, e_hk24)
 
         x1_sq = x1**2
         x2_sq = x2**2
@@ -143,6 +152,13 @@ class NFW(gNFW, MassProfileCSE):
             + x2 * (r_sq + e_sq) * f2
             + x1 * (r_sq - e_sq) * f3
         )
+
+        radius = xp.sqrt(r_sq)
+        circular_factor = xp.where(
+            mask, 4 * self.kappa_s * nfw_h_over_x_from(radius, xp=xp) / radius, 0.0
+        )
+        deflection_x = xp.where(is_circular, circular_factor * x1, deflection_x)
+        deflection_y = xp.where(is_circular, circular_factor * x2, deflection_y)
 
         return xp.multiply(self.scale_radius, xp.vstack((deflection_y, deflection_x)).T)
 
@@ -373,39 +389,32 @@ class NFWSph(NFW):
         """
         Calculate the deflection angles at a given set of arc-second gridded coordinates.
 
+        The radial deflection is :math:`\\alpha(r) = 4 \\kappa_s r_s h(x) / x` with :math:`x = r / r_s`,
+        evaluated by ``nfw_h_over_x_from`` without cancellation down to the centre, where it goes
+        continuously to 0 (like :math:`x \\ln(2/x)`) and is exactly 0 at :math:`r = 0`. The value and
+        its JAX gradient are finite at the centre.
+
         Parameters
         ----------
         grid
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
         """
+        radius, radius_safe = self._safe_radial_grid_from(grid=grid, xp=xp)
 
-        eta = xp.multiply(
-            1.0 / self.scale_radius,
-            self.radial_grid_from(grid=grid, xp=xp, **kwargs).array,
+        deflection_grid = (
+            4.0
+            * self.kappa_s
+            * self.scale_radius
+            * nfw_h_over_x_from(radius / self.scale_radius, xp=xp)
         )
 
-        # Guard r=0: the deflection at the centre of a spherical profile is exactly
-        # zero by symmetry, but the analytic form here divides by eta and calls
-        # arccosh(1/r) which both blow up at the origin.
-        eta_safe = xp.where(eta < 1e-6, 1e-6, eta)
-
-        deflection_grid = xp.where(
-            eta < 1e-6,
-            0.0,
-            xp.multiply(
-                (4.0 * self.kappa_s * self.scale_radius / eta_safe),
-                self.deflection_func_sph(grid_radius=eta_safe, xp=xp),
-            ),
-        )
-
-        return self._cartesian_grid_via_radial_from(
-            grid=grid, radius=deflection_grid, xp=xp
+        return self._cartesian_grid_via_radial_safe_from(
+            grid=grid, radius=deflection_grid, radius_safe=radius_safe, xp=xp
         )
 
     def deflection_func_sph(self, grid_radius, xp=np):
-        # `coord_func_h` is real for a real radius: `coord_func_f_from` evaluates each of its
-        # branches on masked real inputs, so there is no complex promotion to take the real
-        # part of.
+        # `coord_func_h` is real for a real radius and evaluated without cancellation at small
+        # radii (`nfw_h_over_x_from`).
         return self.coord_func_h(grid_radius=grid_radius, xp=xp)
 
     @aa.over_sample

@@ -35,12 +35,21 @@ def capital_F_from(chi, xp=np):
     Returns
     -------
     F(chi)
+
+    Inside the scale radius F = arctanh(s) / s with s = sqrt(1 - chi^2). For chi below ~1e-8,
+    1 - chi^2 rounds to 1 and arctanh(1) = inf, which made the elliptical NFW deflections inf
+    next to the centre (PyAutoGalaxy#769). Below chi = 1/2 the identity
+    arctanh(s) = arccosh(1/chi) = ln((1 + s) / chi) is used instead, with s formed as
+    sqrt((1 - chi)(1 + chi)); it is finite and accurate down to the smallest positive chi, and
+    agrees with the arctanh form to round-off at the switch. At chi = 0, F is +inf (the NFW
+    convergence diverges there), so callers keep chi > 0.
     """
     chi = xp.asarray(chi)
     eps = 1e-12
 
     less = chi < 1 - eps
     greater = chi > 1 + eps
+    small = chi < 0.5
 
     if xp is np:
         # Each branch is evaluated on its own subset of the grid only: the arctanh branch
@@ -49,9 +58,15 @@ def capital_F_from(chi, xp=np):
         # the whole grid, and no masked-out input reaches a function it is invalid for.
         F = np.ones(chi.shape, dtype=np.result_type(chi, 1.0))
 
-        chi_less = chi[less]
+        less_mid = less & ~small
+        chi_less = chi[less_mid]
         root_min = np.sqrt(1.0 - chi_less**2)
-        F[less] = np.arctanh(root_min) / root_min
+        F[less_mid] = np.arctanh(root_min) / root_min
+
+        chi_small = chi[small]
+        root_small = np.sqrt((1.0 - chi_small) * (1.0 + chi_small))
+        with np.errstate(divide="ignore"):
+            F[small] = np.log((1.0 + root_small) / chi_small) / root_small
 
         chi_greater = chi[greater]
         root_plus = np.sqrt(chi_greater**2 - 1.0)
@@ -59,10 +74,16 @@ def capital_F_from(chi, xp=np):
 
         return F
 
-    root_min_arg = xp.where(less, 1 - chi**2, 0.0)
+    less_mid = less & ~small
+    root_min_arg = xp.where(less_mid, 1 - chi**2, 0.25)
     root_min = xp.sqrt(root_min_arg)
-    root_min_safe = xp.where(less, root_min, 1.0)
-    F_less = xp.where(less, xp.arctanh(root_min) / root_min_safe, 0.0)
+    F_less = xp.arctanh(root_min) / root_min
+
+    chi_small = xp.where(small, chi, 0.25)
+    root_small = xp.sqrt((1.0 - chi_small) * (1.0 + chi_small))
+    F_small = xp.log((1.0 + root_small) / chi_small) / root_small
+
+    F_less = xp.where(small, F_small, F_less)
 
     root_plus_arg = xp.where(greater, chi**2 - 1, 0.0)
     root_plus = xp.sqrt(root_plus_arg)
