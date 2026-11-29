@@ -1,6 +1,15 @@
+import importlib.util
+
+import numpy as np
 import pytest
 
 import autogalaxy as ag
+from autogalaxy.profiles.mass.total import dual_pseudo_isothermal_mass as dpie
+
+requires_jax = pytest.mark.skipif(
+    importlib.util.find_spec("jax") is None,
+    reason="requires jax",
+)
 
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
@@ -37,13 +46,111 @@ def test__deflections_yx_2d_from__elliptical():
 
 
 def test__deflections_yx_2d_from__elliptical_vs_spherical():
+    # |e| ~ 1e-6 moves the deflections by O(1e-6) relative to the spherical profile; before
+    # PyAutoGalaxy#777 ellipticities below 1e-5 were clamped to 1e-5, so this could only be loose.
     elliptical = ag.mp.dPIEMassB0(
         centre=(1.1, 1.1), ell_comps=(0.000001, 0.0000001), b0=12.0, ra=2.0, rs=3.0
     )
     spherical = ag.mp.dPIEMassB0Sph(centre=(1.1, 1.1), b0=12.0, ra=2.0, rs=3.0)
 
     assert elliptical.deflections_yx_2d_from(grid=grid).array == pytest.approx(
-        spherical.deflections_yx_2d_from(grid=grid).array, 1e-1
+        spherical.deflections_yx_2d_from(grid=grid).array, 1e-5
+    )
+
+
+def _kk_eq_4_1_2(x, y, eps, rcore):
+    """
+    Kassiola & Kovner (1993) Eq. 4.1.2 as written, zci * log(znum / zden): the expression `_ci05`
+    evaluated before PyAutoGalaxy#777, accurate away from the centre for eps >= 1e-5.
+    """
+    sqe = np.sqrt(eps)
+    q = (1.0 - eps) / (1.0 + eps)
+    rem2 = x**2 / (1.0 + eps) ** 2 + y**2 / (1.0 - eps) ** 2
+    znum = q * x + 1j * (2.0 * sqe * np.sqrt(rcore**2 + rem2) - y / q)
+    zden = x + 1j * (2.0 * rcore * sqe - y)
+    return -0.5j * (1.0 - eps**2) / sqe * np.log(znum / zden)
+
+
+def _kk_eq_4_1_2_cut(x, y, eps, rcore, rcut):
+    """The dPIE difference of `_kk_eq_4_1_2`, as one logarithm of the ratio (Lenstool ci05f)."""
+    sqe = np.sqrt(eps)
+    q = (1.0 - eps) / (1.0 + eps)
+    rem2 = x**2 / (1.0 + eps) ** 2 + y**2 / (1.0 - eps) ** 2
+
+    def zis(r):
+        znum = q * x + 1j * (2.0 * sqe * np.sqrt(r**2 + rem2) - y / q)
+        zden = x + 1j * (2.0 * r * sqe - y)
+        return znum / zden
+
+    return -0.5j * (1.0 - eps**2) / sqe * np.log(zis(rcore) / zis(rcut))
+
+
+@pytest.mark.parametrize("eps", [1.0e-5, 1.0e-3, 0.1, 0.5, 0.9])
+def test__ci05__unchanged_from_eq_4_1_2_above_former_clamp(eps):
+    """
+    The eps = 0 regular form of `_ci05` / `_ci05f` (PyAutoGalaxy#777) is the same function as
+    Eq. 4.1.2 where the latter is accurate (eps >= 1e-5, away from the centre).
+    """
+    rng = np.random.default_rng(1)
+    y, x = rng.uniform(-3.0, 3.0, (2, 200))
+    y = np.concatenate([y, [0.0, 0.3, -2.0]])
+    x = np.concatenate([x, [0.3, 0.0, 0.0]])
+
+    assert dpie._ci05(x, y, eps, 0.05) == pytest.approx(
+        _kk_eq_4_1_2(x, y, eps, 0.05), rel=1.0e-10, abs=0.0
+    )
+    assert dpie._ci05f(x, y, eps, 0.05, 5.0) == pytest.approx(
+        _kk_eq_4_1_2_cut(x, y, eps, 0.05, 5.0), rel=1.0e-10, abs=0.0
+    )
+
+
+def _circular_grid():
+    return ag.Grid2DIrregular(
+        [(0.0, 0.0), (1.0e-9, 0.0), (0.3, 0.7), (-0.5, 0.2), (2.0, -1.0), (0.0, 4.0)]
+    )
+
+
+def _backends():
+    return [
+        pytest.param("numpy", id="numpy"),
+        pytest.param("jax", id="jax", marks=requires_jax),
+    ]
+
+
+def _deflections(profile, grid, backend):
+    if backend == "numpy":
+        return np.asarray(profile.deflections_yx_2d_from(grid=grid))
+
+    import jax
+    import jax.numpy as jnp
+
+    with jax.enable_x64(True):
+        return np.asarray(profile.deflections_yx_2d_from(grid=grid, xp=jnp).array)
+
+
+@pytest.mark.parametrize("backend", _backends())
+def test__deflections_yx_2d_from__zero_ellipticity_is_exactly_spherical(backend):
+    """
+    At ell_comps = (0, 0) the elliptical profiles are the circular ones, with no 1e-5 clamp
+    (PyAutoGalaxy#777): dPIEMassB0 equals dPIEMassB0Sph, PIEMass the circular PIE
+    b0 (sqrt(r^2 + ra^2) - ra) / r^2 (x, y), and both are 0 at the centre.
+    """
+    grid = _circular_grid()
+
+    elliptical = ag.mp.dPIEMassB0(ell_comps=(0.0, 0.0), ra=0.05, rs=5.0, b0=0.3)
+    spherical = ag.mp.dPIEMassB0Sph(ra=0.05, rs=5.0, b0=0.3)
+
+    assert _deflections(elliptical, grid, backend) == pytest.approx(
+        _deflections(spherical, grid, backend), rel=1.0e-13, abs=1.0e-300
+    )
+
+    y, x = np.asarray(grid.array).T
+    r2 = x**2 + y**2
+    factor = 0.3 / (np.sqrt(np.where(r2 == 0, 1.0, r2) + 0.05**2) + 0.05)
+    pie = ag.mp.PIEMass(ell_comps=(0.0, 0.0), ra=0.05, b0=0.3)
+
+    assert _deflections(pie, grid, backend) == pytest.approx(
+        np.stack([factor * y, factor * x], axis=1), rel=1.0e-13, abs=1.0e-300
     )
 
 
