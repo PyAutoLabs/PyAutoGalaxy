@@ -1241,9 +1241,10 @@ def test__ell_comps_gradient_finite_at_zero_and_matches_finite_difference(profil
     """
     d(sum alpha) / d(ell_comps) at an off-centre point: finite at ell_comps = (0, 0), where
     sqrt(e1^2 + e2^2) has a 0/0 derivative (nudged off the origin, `convert._nudge_off_origin`),
-    and equal to a central finite difference at small e. (At exactly e = 0 the gradient is a
-    one-sided value: the elliptical NFW has a |e| term, so it is not differentiable there, and
-    PIEMass / dPIEMassB0 clamp |e| at 1e-5, Lenstool's guard against their e = 0 degeneracy.)
+    and equal to a central finite difference at small e. (At exactly e = 0 the elliptical NFW's
+    gradient is a one-sided value, as it has a |e| term and is not differentiable there.
+    PIEMass / dPIEMassB0 are smooth through e = 0, with no 1e-5 clamp since PyAutoGalaxy#777;
+    their gradient at e = 0 is checked against the finite-difference limit in the next test.)
     """
     import jax
     import jax.numpy as jnp
@@ -1270,3 +1271,63 @@ def test__ell_comps_gradient_finite_at_zero_and_matches_finite_difference(profil
     ]
 
     assert at_small_e == pytest.approx(finite_difference, rel=1.0e-6, abs=1.0e-9)
+
+
+DPIE_SMOOTH_GRADIENT_PROFILES = [
+    pytest.param(lambda e: ag.mp.PIEMass(ell_comps=e, ra=0.05, b0=0.3), id="PIEMass"),
+    pytest.param(
+        lambda e: ag.mp.dPIEMassB0(ell_comps=e, ra=0.05, rs=5.0, b0=0.3),
+        id="dPIEMassB0",
+    ),
+]
+
+
+@requires_jax
+@pytest.mark.parametrize("profile_fn", DPIE_SMOOTH_GRADIENT_PROFILES)
+def test__dpie_ell_comps_gradient_at_and_near_zero_matches_finite_difference_limit(
+    profile_fn,
+):
+    """
+    PIEMass / dPIEMassB0 are smooth in ell_comps through e = 0 (PyAutoGalaxy#777; previously |e|
+    was clamped at 1e-5, so the gradient at e = 0 was that of a fixed 1e-5 ellipse turning with
+    the angle, ~(-20, 0) for PIEMass against a true ~(-0.02, -0.23)). The JAX gradient at e = 0
+    and at |e| = 1e-7, 1e-6 must match central finite differences taken only at |e| >= 1e-4
+    (steps h = 1e-4 and 2e-4, Richardson-extrapolated to h -> 0).
+
+    At e = 0 the gradient is evaluated at the nudged |e| = 1e-8, which moves it by ~1e-8; the
+    angle derivative also loses ~1e-16 / |e| absolute through the coordinate rotation.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    grid = ag.Grid2DIrregular(values=[(0.3, 0.7), (-0.5, 0.2)])
+
+    def summed(ell_comps, xp):
+        profile = profile_fn((ell_comps[0], ell_comps[1]))
+        deflections = profile.deflections_yx_2d_from(grid=grid, xp=xp)
+        return xp.sum(xp.asarray(deflections.array if xp is jnp else deflections))
+
+    def finite_difference_limit(e, h=1.0e-4):
+        def central(step):
+            return np.array(
+                [
+                    (summed(e + step * d, np) - summed(e - step * d, np)) / (2.0 * step)
+                    for d in np.eye(2)
+                ]
+            )
+
+        return (4.0 * central(h) - central(2.0 * h)) / 3.0
+
+    with jax.enable_x64(True):
+        gradient = jax.grad(lambda e: summed(e, jnp))
+
+        for e in [
+            np.zeros(2),
+            np.array([0.6e-7, 0.8e-7]),
+            np.array([-1.0e-7, 0.0]),
+            np.array([0.6e-6, -0.8e-6]),
+        ]:
+            jax_gradient = np.asarray(gradient(jnp.asarray(e)))
+            reference = finite_difference_limit(e)
+
+            assert jax_gradient == pytest.approx(reference, rel=1.0e-6, abs=1.0e-7)
