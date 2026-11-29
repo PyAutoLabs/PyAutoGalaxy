@@ -142,23 +142,27 @@ class MassProfileCSE(ABC):
             r_samples[:, None], core_radius_list[None, :], xp=xp
         ) / (y_samples_func[:, None] * error_sigma)
 
+        # Solve the least-squares problem by QR factorisation with both
+        # backends, so NumPy and JAX give the same fit. (Their QR routines
+        # differ, so on this conditioning the amplitudes agree to about 1e-6
+        # of the largest one; the deflections agree to 1e-7 or better at
+        # r >= 1e-3.)
+        #
+        # Do not use an SVD-based ``lstsq`` here. The matrix is very
+        # ill-conditioned (condition number 1e16 or more), and SciPy's
+        # ``lstsq`` (gelsd) drops its small singular values, returning a
+        # rank-deficient fit that misses the core: the central convergence
+        # was wrong by up to a factor of ~40. Under JAX the SVD's reverse-mode
+        # derivative is also NaN on this matrix, so ``jax.grad`` of the
+        # deflections was NaN. The QR solve keeps every column, gives the
+        # accurate amplitudes and has a finite derivative.
         if xp is np:
-            from scipy.linalg import lstsq
-
-            amplitude_list = lstsq(coefficient_matrix, y_samples.T)[0]
+            from scipy.linalg import solve_triangular
         else:
-            # Solve the least-squares problem by QR factorisation, not
-            # ``jnp.linalg.lstsq``. ``lstsq`` is SVD-based, and the SVD's
-            # reverse-mode derivative is NaN on this ill-conditioned matrix,
-            # so ``jax.grad`` of the deflections with respect to every
-            # parameter entering ``func`` (mass-to-light ratio, intensity,
-            # effective radius, Sersic index, ellipticity) was NaN. The matrix
-            # has full column rank, so the QR solve gives the same
-            # least-squares amplitudes and its derivative is finite.
             from jax.scipy.linalg import solve_triangular
 
-            q_matrix, r_matrix = xp.linalg.qr(coefficient_matrix)
-            amplitude_list = solve_triangular(r_matrix, q_matrix.T @ y_samples)
+        q_matrix, r_matrix = xp.linalg.qr(coefficient_matrix)
+        amplitude_list = solve_triangular(r_matrix, q_matrix.T @ y_samples)
 
         return amplitude_list, core_radius_list
 
