@@ -3,9 +3,11 @@ from typing import Tuple
 
 import numpy as np
 
-from autogalaxy.profiles.mass.dark import mcr_util
-from autogalaxy.profiles.mass.dark.yang24 import YangSIDMSph
+from autoarray.validate import is_concrete_scalar
 
+from autogalaxy.profiles.mass.dark import mcr_util
+from autogalaxy.profiles.mass.dark.kaplinghat import _scalar_from, _xp_from
+from autogalaxy.profiles.mass.dark.yang24 import YangSIDMSph
 
 MSUN_G = 1.98847e33
 KPC_CM = 3.0856775814913673e21
@@ -20,7 +22,7 @@ NFW_X_AT_V_MAX = 2.1625815870646098
 COLLAPSE_CALIBRATION_C = 0.75
 
 
-def _nu_eff_km_s_from(rho_s, scale_radius_kpc):
+def _nu_eff_km_s_from(rho_s, scale_radius_kpc, xp=np):
     """
     The effective velocity dispersion nu_eff = 0.64 * V_max of the halo's CDM
     baseline NFW profile (Yang et al. 2024; Outmezguine et al. 2023), in km/s.
@@ -29,19 +31,15 @@ def _nu_eff_km_s_from(rho_s, scale_radius_kpc):
     """
     x = NFW_X_AT_V_MAX
     mass_factor = np.log1p(x) - x / (1.0 + x)
-    v_max_km_s = np.sqrt(
-        4.0
-        * np.pi
-        * G_KPC_KM2_S2_MSUN
-        * rho_s
-        * scale_radius_kpc**2
-        * mass_factor
-        / x
+    v_max_km_s = xp.sqrt(
+        4.0 * np.pi * G_KPC_KM2_S2_MSUN * rho_s * scale_radius_kpc**2 * mass_factor / x
     )
     return 0.64 * v_max_km_s
 
 
-def _sigma_eff_over_m_from(sigma_over_m, velocity_exponent, velocity_ref, nu_eff_km_s):
+def _sigma_eff_over_m_from(
+    sigma_over_m, velocity_exponent, velocity_ref, nu_eff_km_s, xp=np
+):
     """
     The effective cross section per unit mass <sigma v^5> / <v^5> of
     Outmezguine et al. (2023), for a power-law velocity dependence
@@ -55,27 +53,39 @@ def _sigma_eff_over_m_from(sigma_over_m, velocity_exponent, velocity_ref, nu_eff
 
     and requires ``velocity_exponent < 8`` for the average to converge. At
     ``velocity_exponent = 0`` this reduces to the constant cross section.
+
+    A concrete ``velocity_exponent`` >= 8 raises; a traced one cannot be checked (the result is
+    then NaN or meaningless), and a traced 0 returns ``sigma_over_m`` exactly through a ``where``.
     """
-    a = float(velocity_exponent)
+    if xp is np or is_concrete_scalar(velocity_exponent):
+        a = float(velocity_exponent)
 
-    if a == 0.0:
-        return sigma_over_m
+        if a == 0.0:
+            return sigma_over_m
 
-    if a >= 8.0:
-        raise ValueError(
-            "The <sigma v^5> Maxwell-Boltzmann average diverges for a "
-            f"velocity_exponent >= 8 (input value {a})."
-        )
+        if a >= 8.0:
+            raise ValueError(
+                "The <sigma v^5> Maxwell-Boltzmann average diverges for a "
+                f"velocity_exponent >= 8 (input value {a})."
+            )
 
-    return (
-        sigma_over_m
-        * (velocity_ref / (2.0 * nu_eff_km_s)) ** a
-        * math.gamma(4.0 - a / 2.0)
-        / 6.0
-    )
+    if xp is np:
+        gamma = math.gamma(4.0 - a / 2.0)
+    else:
+        import jax.scipy.special
+
+        a = velocity_exponent
+        gamma = jax.scipy.special.gamma(4.0 - a / 2.0)
+
+    sigma_eff = sigma_over_m * (velocity_ref / (2.0 * nu_eff_km_s)) ** a * gamma / 6.0
+
+    if xp is np:
+        return sigma_eff
+
+    return xp.where(a == 0.0, sigma_over_m, sigma_eff)
 
 
-def _tau_from(sigma_eff_over_m, t_age, rho_s, scale_radius_kpc):
+def _tau_from(sigma_eff_over_m, t_age, rho_s, scale_radius_kpc, xp=np):
     """
     The dimensionless gravothermal time tau = t_age / t_c, via the Yang et al.
     (2024) collapse timescale of the CDM baseline halo:
@@ -83,10 +93,10 @@ def _tau_from(sigma_eff_over_m, t_age, rho_s, scale_radius_kpc):
         t_c = (150 / C) / [ (sigma_eff/m) rho_s r_s sqrt(4 pi G rho_s) ]
 
     with C = 0.75. ``sigma_eff_over_m`` is in cm^2/g, ``t_age`` in Gyr,
-    ``rho_s`` in Msun / kpc^3 and ``scale_radius_kpc`` in kpc.
+    ``rho_s`` in Msun / kpc^3 and ``scale_radius_kpc`` in kpc. It is 0 for a non-positive cross
+    section or age.
     """
-    if sigma_eff_over_m <= 0.0 or t_age <= 0.0:
-        return 0.0
+    is_active = (sigma_eff_over_m > 0.0) & (t_age > 0.0)
 
     rho_s_g_cm3 = rho_s * MSUN_G / KPC_CM**3
     scale_radius_cm = scale_radius_kpc * KPC_CM
@@ -95,11 +105,14 @@ def _tau_from(sigma_eff_over_m, t_age, rho_s, scale_radius_kpc):
         sigma_eff_over_m
         * rho_s_g_cm3
         * scale_radius_cm
-        * np.sqrt(4.0 * np.pi * G_CGS * rho_s_g_cm3)
+        * xp.sqrt(4.0 * np.pi * G_CGS * rho_s_g_cm3)
     )
-    t_c_seconds = (150.0 / COLLAPSE_CALIBRATION_C) / collapse_rate
 
-    return float(t_age * GYR_S / t_c_seconds)
+    # t_age / t_c = t_age * collapse_rate * C / 150, linear in the cross section, so no division
+    # by a zero rate.
+    tau = t_age * GYR_S * collapse_rate * COLLAPSE_CALIBRATION_C / 150.0
+
+    return _scalar_from(xp.where(is_active, tau, 0.0))
 
 
 class YangSIDMMCRLudlowSph(YangSIDMSph):
@@ -169,6 +182,16 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
 
+        xp = _xp_from(
+            mass_at_200,
+            sigma_over_m,
+            velocity_exponent,
+            velocity_ref,
+            t_age,
+            redshift_object,
+            redshift_source,
+        )
+
         (
             concentration,
             cosmic_average_density,
@@ -178,7 +201,7 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
             mass_at_200=mass_at_200,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
-            xp=np,
+            xp=xp,
         )
 
         radius_at_200 = (
@@ -191,23 +214,22 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
             / 3.0
             * (
                 concentration**3
-                / (np.log(1.0 + concentration) - concentration / (1.0 + concentration))
+                / (xp.log(1.0 + concentration) - concentration / (1.0 + concentration))
             )
         )
         rho_s = cosmic_average_density * de_c
         kappa_s = rho_s * scale_radius_kpc / critical_surface_density
         scale_radius = scale_radius_kpc / kpc_per_arcsec
 
-        self.nu_eff = float(
-            _nu_eff_km_s_from(rho_s=rho_s, scale_radius_kpc=scale_radius_kpc)
+        self.nu_eff = _nu_eff_km_s_from(
+            rho_s=rho_s, scale_radius_kpc=scale_radius_kpc, xp=xp
         )
-        self.sigma_eff_over_m = float(
-            _sigma_eff_over_m_from(
-                sigma_over_m=sigma_over_m,
-                velocity_exponent=velocity_exponent,
-                velocity_ref=velocity_ref,
-                nu_eff_km_s=self.nu_eff,
-            )
+        self.sigma_eff_over_m = _sigma_eff_over_m_from(
+            sigma_over_m=sigma_over_m,
+            velocity_exponent=velocity_exponent,
+            velocity_ref=velocity_ref,
+            nu_eff_km_s=self.nu_eff,
+            xp=xp,
         )
 
         # The un-truncated tau (the base class truncates into the fitted
@@ -217,6 +239,7 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
             t_age=t_age,
             rho_s=rho_s,
             scale_radius_kpc=scale_radius_kpc,
+            xp=xp,
         )
         tau = self.tau_physical
 
