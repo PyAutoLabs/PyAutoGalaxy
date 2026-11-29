@@ -284,8 +284,25 @@ class PowerLawCoreSph(PowerLawCore):
     @aa.decorators.to_vector_yx
     @aa.decorators.transform
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        """
+        r"""
         Calculate the deflection angles on a grid of (y,x) arc-second coordinates.
+
+        The radial deflection is :math:`\alpha(r) = 2 E [(s^2 + r^2)^p - s^{2p}] / ((3 - \gamma) r)` with
+        :math:`p = (3 - \gamma) / 2`, :math:`s` the core radius and :math:`E` the rescaled Einstein radius, so the
+        deflection vector is the grid times
+
+        .. math::
+
+            \frac{\alpha(r)}{r} = \frac{2 E}{3 - \gamma} (s^2 + r^2)^p \,
+                \frac{-{\rm expm1}\left(-p \, {\rm log1p}(r^2 / s^2)\right)}{r^2}.
+
+        Written as a difference, the numerator cancels catastrophically for :math:`r \ll s` (it was exactly 0
+        below r ~ 1e-10 s); the ``expm1`` / ``log1p`` form is exact to round-off for every :math:`r`, and also holds
+        for :math:`s = 0`. The profile is cored, so :math:`\alpha(r) / r` tends to the central convergence
+        :math:`2 E p s^{2p - 2} / (3 - \gamma)` at the centre, which is used there exactly (a double-`where` on
+        the radius, so value and JAX gradient are finite and the deflection is 0 at the centre, PyAutoGalaxy#769).
+        With :math:`s = 0` the profile is the singular power law and the deflection at the centre is 0 by
+        convention.
 
         Parameters
         ----------
@@ -293,18 +310,31 @@ class PowerLawCoreSph(PowerLawCore):
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
 
         """
-        eta = self.radial_grid_from(grid=grid, xp=xp, **kwargs)
-        deflection = xp.multiply(
-            2.0 * self.einstein_radius_rescaled(xp),
-            xp.divide(
-                xp.add(
-                    xp.power(
-                        xp.add(self.core_radius**2, xp.square(eta.array)),
-                        (3.0 - self.slope) / 2.0,
-                    ),
-                    -self.core_radius ** (3 - self.slope),
-                ),
-                xp.multiply((3.0 - self.slope), eta.array),
-            ),
+        radius_squared = grid.array[:, 0] ** 2 + grid.array[:, 1] ** 2
+        is_centre = radius_squared == 0.0
+        radius_safe_squared = xp.where(is_centre, 1.0, radius_squared)
+
+        power = (3.0 - self.slope) / 2.0
+        core_radius_squared = self.core_radius**2
+
+        # [(s^2 + r^2)^p - s^{2p}] / r^2, on the safe radius (1 at the centre).
+        with np.errstate(divide="ignore"):
+            ratio = radius_safe_squared / core_radius_squared
+        factor = (
+            xp.power(core_radius_squared + radius_safe_squared, power)
+            * -xp.expm1(-power * xp.log1p(ratio))
+            / radius_safe_squared
         )
-        return self._cartesian_grid_via_radial_from(grid=grid, radius=deflection, xp=xp)
+
+        # Its limit at the centre, p s^{2p - 2}, which is infinite for s = 0 (the singular power law, whose
+        # deflection is 0 at the centre by convention).
+        is_singular = core_radius_squared == 0.0
+        core_radius_squared_safe = xp.where(is_singular, 1.0, core_radius_squared)
+        factor_centre = xp.where(
+            is_singular, 0.0, power * xp.power(core_radius_squared_safe, power - 1.0)
+        )
+        factor = xp.where(is_centre, factor_centre, factor)
+
+        factor = 2.0 * self.einstein_radius_rescaled(xp) * factor / (3.0 - self.slope)
+
+        return xp.multiply(factor[:, None], grid.array)

@@ -8,7 +8,9 @@ a separate test so a fix shows up as one ``xfail`` turning into a pass:
 - ``deflections_yx_2d_from`` is finite at r = 0, in NumPy and in JAX float64;
 - it is finite at radii 1e-12" to 1e-3" along the x axis and the diagonal, in NumPy and JAX;
 - ``jax.grad`` of the summed deflections with respect to the profile centre (the same as with
-  respect to the grid point) is finite at r = 0.
+  respect to the grid point) is finite at r = 0;
+- ``potential_2d_from`` is finite at r = 0, in NumPy (profiles whose potential is not implemented
+  are skipped).
 
 Profiles that fail a check on ``main`` today are listed in ``KNOWN_FAILURES`` and run as
 ``xfail(strict=True)``: the test suite stays green, and fixing a profile without removing it from
@@ -38,62 +40,46 @@ requires_jax = pytest.mark.skipif(
 CLASSES = profile_classes()
 
 # (profile, check) pairs that fail on main at 5a2968f (PyAutoGalaxy#769 phase 1 audit), less those
-# fixed in phase 2 (cored dPIE, NFW / cNFW / tNFW spherical families, elliptical NFW).
+# fixed in phase 2 (cored dPIE, NFW / cNFW / tNFW spherical families, elliptical NFW) and phase 3
+# PR 1 (power-law family, isothermal, sheets, point mass, dPIEPotential; PyAutoGalaxy#771).
 KNOWN_FAILURES = {
-    "centre_np": {
-        "IsothermalCoreSph",
-        "PowerLawBroken",
-        "PowerLawBrokenSph",
-        "PowerLawCoreSph",
-        "PowerLawSph",
-        "dPIEPotential",
-        "dPIEPotentialSph",
-    },
-    "centre_jax": {
-        "IsothermalCoreSph",
-        "PowerLawBroken",
-        "PowerLawBrokenSph",
-        "PowerLawCoreSph",
-        "PowerLawSph",
-        "dPIEPotential",
-        "dPIEPotentialSph",
-    },
+    "centre_np": set(),
+    "centre_jax": set(),
     "small_radii_np": {
-        "IsothermalCoreSph",
         "KaplinghatCoredNFWMCRLudlowSph",
         "KaplinghatCoredNFWSph",
-        "PowerLawBroken",
-        "PowerLawCoreSph",
         "YangSIDMMCRLudlowSph",
         "YangSIDMSph",
     },
     "small_radii_jax": {
-        "IsothermalCoreSph",
         "KaplinghatCoredNFWMCRLudlowSph",
         "KaplinghatCoredNFWSph",
-        "PowerLawCoreSph",
         "YangSIDMMCRLudlowSph",
         "YangSIDMSph",
     },
     "grad_centre": {
-        "ExternalPotential",
         "IsothermalCore",
-        "IsothermalCoreSph",
-        "IsothermalSph",
         "KaplinghatCoredNFWMCRLudlowSph",
         "KaplinghatCoredNFWSph",
-        "MassSheet",
-        "PowerLawBroken",
-        "PowerLawBrokenSph",
         "PowerLawCore",
-        "PowerLawCoreSph",
-        "PowerLawMultipole",
-        "PowerLawSph",
-        "SMBHBinary",
         "YangSIDMMCRLudlowSph",
         "YangSIDMSph",
-        "dPIEPotential",
-        "dPIEPotentialSph",
+    },
+    # The potential at r = 0 (NumPy), which must be finite for every profile (PyAutoGalaxy#771).
+    "psi_centre_np": {
+        "IsothermalCore",
+        "IsothermalCoreSph",
+        "NFWMCRDuffySph",
+        "NFWMCRLudlowSph",
+        "NFWMCRScatterLudlowSph",
+        "NFWSph",
+        "NFWVirialMassConcSph",
+        "PowerLawCore",
+        "PowerLawCoreSph",
+        "dPIEMass",
+        "dPIEMassB0",
+        "dPIEMassB0Sph",
+        "dPIEMassSph",
     },
 }
 
@@ -187,3 +173,16 @@ def test__jax_grad_wrt_centre_finite_at_centre(name, cls):
         gradient = np.asarray(jax.grad(summed)(jnp.zeros(2, dtype=jnp.float64)))
 
     assert np.all(np.isfinite(gradient))
+
+
+@pytest.mark.parametrize("name, cls", _params("psi_centre_np"))
+def test__potential_finite_at_centre__numpy(name, cls):
+    profile = cls(**kwargs_for(name, cls))
+    grid = ag.Grid2DIrregular(values=[(0.0, 0.0)])
+
+    try:
+        potential = np.asarray(profile.potential_2d_from(grid=grid))
+    except NotImplementedError:
+        pytest.skip("potential_2d_from is not implemented for this profile")
+
+    assert np.all(np.isfinite(potential))

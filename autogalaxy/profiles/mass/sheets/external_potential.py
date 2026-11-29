@@ -195,21 +195,23 @@ class ExternalPotential(MassProfile):
         r"""
         Returns the lensing potential of the external potential at each grid point, following
         Powell et al. 2022 Eq. 4.
+
+        Each term is a polynomial in the (y,x) coordinates relative to ``centre``
+        (:math:`r^2 \cos 2\theta = x^2 - y^2`, :math:`r^2 \sin 2\theta = 2 x y`,
+        :math:`r^3 \cos\theta = r^2 x`, :math:`r^3 \sin\theta = r^2 y`,
+        :math:`r^3 \cos 3\theta = x^3 - 3 x y^2`, :math:`r^3 \sin 3\theta = 3 x^2 y - y^3`), so it is
+        written directly in (y,x), with no polar step whose ``sqrt`` and ``arctan2`` have NaN JAX gradients
+        at the centre (PyAutoGalaxy#769).
         """
         y = grid.array[:, 0]
         x = grid.array[:, 1]
         r2 = x * x + y * y
-        r = xp.sqrt(r2)
-        theta = xp.arctan2(y, x)
 
-        gamma_term = 0.5 * r2 * (
-            self.gamma_1 * xp.cos(2.0 * theta) + self.gamma_2 * xp.sin(2.0 * theta)
-        )
-        tau_term = 0.25 * r2 * r * (
-            self.tau_1 * xp.cos(theta) + self.tau_2 * xp.sin(theta)
-        )
-        delta_term = (1.0 / 6.0) * r2 * r * (
-            self.delta_1 * xp.cos(3.0 * theta) + self.delta_2 * xp.sin(3.0 * theta)
+        gamma_term = 0.5 * self.gamma_1 * (x * x - y * y) + self.gamma_2 * x * y
+        tau_term = 0.25 * r2 * (self.tau_1 * x + self.tau_2 * y)
+        delta_term = (1.0 / 6.0) * (
+            self.delta_1 * (x * x * x - 3.0 * x * y * y)
+            + self.delta_2 * (3.0 * x * x * y - y * y * y)
         )
 
         return gamma_term + tau_term + delta_term
@@ -220,33 +222,42 @@ class ExternalPotential(MassProfile):
         r"""
         Returns the deflection vector :math:`\boldsymbol{\alpha} = \nabla \psi` at each grid point.
 
-        Computed in polar form (`alpha_r = d\psi/dr`, `alpha_theta = (1/r)\,d\psi/d\theta`) and
-        then projected back to ``(y, x)`` Cartesian components. ``centre`` enters through the
-        ``@transform`` decorator, which shifts the grid before the function body runs.
+        The potential is a polynomial in the (y,x) coordinates relative to ``centre`` (see
+        ``potential_2d_from``), so its gradient is too:
+
+        .. math::
+
+            \alpha_x = \gamma_1 x + \gamma_2 y + \tfrac{1}{4} \tau_1 (3 x^2 + y^2) + \tfrac{1}{2} \tau_2 x y
+                + \tfrac{1}{2} \delta_1 (x^2 - y^2) + \delta_2 x y
+
+            \alpha_y = \gamma_2 x - \gamma_1 y + \tfrac{1}{2} \tau_1 x y + \tfrac{1}{4} \tau_2 (x^2 + 3 y^2)
+                - \delta_1 x y + \tfrac{1}{2} \delta_2 (x^2 - y^2)
+
+        Written directly in (y,x), with no polar step, so value and JAX gradient are exact everywhere,
+        including the centre (PyAutoGalaxy#769). ``centre`` enters through the ``@transform`` decorator,
+        which shifts the grid before the function body runs.
         """
         y = grid.array[:, 0]
         x = grid.array[:, 1]
-        r = xp.sqrt(x * x + y * y)
-        theta = xp.arctan2(y, x)
-        cos_t = xp.cos(theta)
-        sin_t = xp.sin(theta)
-        cos_2t = xp.cos(2.0 * theta)
-        sin_2t = xp.sin(2.0 * theta)
-        cos_3t = xp.cos(3.0 * theta)
-        sin_3t = xp.sin(3.0 * theta)
+        xx = x * x
+        yy = y * y
+        xy = x * y
 
-        alpha_r = (
-            r * (self.gamma_1 * cos_2t + self.gamma_2 * sin_2t)
-            + 0.75 * r * r * (self.tau_1 * cos_t + self.tau_2 * sin_t)
-            + 0.5 * r * r * (self.delta_1 * cos_3t + self.delta_2 * sin_3t)
+        alpha_x = (
+            self.gamma_1 * x
+            + self.gamma_2 * y
+            + 0.25 * self.tau_1 * (3.0 * xx + yy)
+            + 0.5 * self.tau_2 * xy
+            + 0.5 * self.delta_1 * (xx - yy)
+            + self.delta_2 * xy
         )
-        alpha_theta = (
-            r * (-self.gamma_1 * sin_2t + self.gamma_2 * cos_2t)
-            + 0.25 * r * r * (-self.tau_1 * sin_t + self.tau_2 * cos_t)
-            + 0.5 * r * r * (-self.delta_1 * sin_3t + self.delta_2 * cos_3t)
+        alpha_y = (
+            self.gamma_2 * x
+            - self.gamma_1 * y
+            + 0.5 * self.tau_1 * xy
+            + 0.25 * self.tau_2 * (xx + 3.0 * yy)
+            - self.delta_1 * xy
+            + 0.5 * self.delta_2 * (xx - yy)
         )
-
-        alpha_y = sin_t * alpha_r + cos_t * alpha_theta
-        alpha_x = cos_t * alpha_r - sin_t * alpha_theta
 
         return xp.vstack((alpha_y, alpha_x)).T

@@ -100,21 +100,39 @@ class dPIEPotential(MassProfile):
         MAX_ELLIP = 0.99999
         return xp.min(xp.array([ellip, MAX_ELLIP]))
 
-    def _deflection_angle(self, radii, xp=np):
-        """
-        For a circularly symmetric dPIEPotential profile, computes the magnitude of the deflection at each radius.
+    def _deflection_over_radius(self, radii_squared, xp=np):
+        r"""
+        For a circularly symmetric dPIEPotential profile, the magnitude of the deflection divided by the radius,
+        as a function of the squared radius (c.f. Eliasdottir '07 eq. A23):
+
+        .. math::
+
+            \frac{\alpha(R)}{R} = b_0 \frac{s}{s - a}
+                \left[\frac{1}{a + \sqrt{a^2 + R^2}} - \frac{1}{s + \sqrt{s^2 + R^2}}\right].
+
+        This closed form has no 0/0 and needs no square root of :math:`R^2` alone, so for a core (a > 0) it is
+        smooth at the centre, where it tends to the central convergence :math:`b_0 / (2a) - b_0 / (2s)` scaled by
+        :math:`s / (s - a)`, and the deflection goes continuously to 0. With no core (a = 0) the profile is
+        singular and the deflection at exactly R = 0 is 0 by convention (the symmetric average of its
+        direction-dependent limit, PyAutoGalaxy#769): the point :math:`R^2 + a^2 = 0` is swapped for a safe value
+        before the square root and the result selected afterwards (a double-`where`), so the value and the JAX
+        gradient are finite there.
         """
         a, s = self.ra, self.rs
-        radii = xp.maximum(radii, 1e-8)
-        f = radii / (a + xp.sqrt(a**2 + radii**2)) - radii / (
-            s + xp.sqrt(s**2 + radii**2)
+        is_singular_centre = (radii_squared + a * a) == 0.0
+        radii_squared_safe = xp.where(is_singular_centre, 1.0, radii_squared)
+        factor = 1.0 / (a + xp.sqrt(a * a + radii_squared_safe)) - 1.0 / (
+            s + xp.sqrt(s * s + radii_squared_safe)
         )
+        factor = xp.where(is_singular_centre, 0.0, factor)
+        return self.b0 * s / (s - a) * factor
 
-        # c.f. Eliasdottir '07 eq. A23
-        # magnitude of deflection
-        # alpha = self.E0 * (s + a) / s * f
-        alpha = self.b0 * s / (s - a) * f
-        return alpha
+    def _deflection_angle(self, radii, xp=np):
+        """
+        For a circularly symmetric dPIEPotential profile, computes the magnitude of the deflection at each radius
+        (c.f. Eliasdottir '07 eq. A23), as the radius times ``_deflection_over_radius``.
+        """
+        return radii * self._deflection_over_radius(radii * radii, xp=xp)
 
     def _convergence(self, radii, xp=np):
 
@@ -135,25 +153,30 @@ class dPIEPotential(MassProfile):
     @aa.decorators.to_vector_yx
     @aa.decorators.transform(rotate_back=True)
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        """
+        r"""
         Calculate the deflection angles on a grid of (y,x) arc-second coordinates.
 
         Parameters
         ----------
         grid
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
+
+        The deflection is :math:`\alpha(R) / R` of the circular profile (``_deflection_over_radius``, a function
+        of :math:`R^2` only) times :math:`(\sqrt{1 + \epsilon} \, y, \sqrt{1 - \epsilon} \, x)`, with
+        :math:`R^2 = x^2 (1 - \epsilon) + y^2 (1 + \epsilon)`. There is no 0/0 and no clamp on the radius, so
+        the deflection goes continuously to 0 at the centre (PyAutoGalaxy#769).
         """
         ellip = self._ellip(xp)
-        grid_radii = xp.sqrt(
-            grid.array[:, 1] ** 2 * (1 - ellip) + grid.array[:, 0] ** 2 * (1 + ellip)
-        )
+        grid_radii_squared = grid.array[:, 1] ** 2 * (1 - ellip) + grid.array[
+            :, 0
+        ] ** 2 * (1 + ellip)
 
-        # Compute the deflection magnitude of a *non-elliptical* profile
-        alpha_circ = self._deflection_angle(grid_radii, xp)
+        # The deflection magnitude of a *non-elliptical* profile, divided by the radius
+        alpha_over_radius = self._deflection_over_radius(grid_radii_squared, xp)
 
         # This is in axes aligned to the major/minor axis
-        deflection_y = alpha_circ * xp.sqrt(1 + ellip) * (grid.array[:, 0] / grid_radii)
-        deflection_x = alpha_circ * xp.sqrt(1 - ellip) * (grid.array[:, 1] / grid_radii)
+        deflection_y = alpha_over_radius * xp.sqrt(1 + ellip) * grid.array[:, 0]
+        deflection_x = alpha_over_radius * xp.sqrt(1 - ellip) * grid.array[:, 1]
 
         return xp.vstack((deflection_y, deflection_x)).T
 
@@ -176,9 +199,9 @@ class dPIEPotential(MassProfile):
             grid.array[:, 1] ** 2 * (1 - ellip) + grid.array[:, 0] ** 2 * (1 + ellip)
         )
 
-        # Compute the convergence and deflection of a *circular* profile
+        # Compute the convergence and deflection (divided by the radius) of a *circular* profile
         kappa_circ = self._convergence(grid_radii, xp)
-        alpha_circ = self._deflection_angle(grid_radii, xp)
+        alpha_over_radius = self._deflection_over_radius(grid_radii**2, xp)
 
         asymm_term = (
             ellip * (1 - ellip) * grid.array[:, 1] ** 2
@@ -188,7 +211,7 @@ class dPIEPotential(MassProfile):
         # convergence = 1/2 \nabla \alpha = 1/2 \nabla^2 potential
         # The "asymm_term" is asymmetric on x and y, so averages out to
         # zero over all space
-        return kappa_circ * (1 - asymm_term) + (alpha_circ / grid_radii) * asymm_term
+        return kappa_circ * (1 - asymm_term) + alpha_over_radius * asymm_term
 
     @aa.over_sample
     @aa.decorators.to_array
@@ -294,23 +317,27 @@ class dPIEPotentialSph(dPIEPotential):
     @aa.decorators.to_vector_yx
     @aa.decorators.transform
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        """
+        r"""
         Calculate the deflection angles on a grid of (y,x) arc-second coordinates.
 
         Parameters
         ----------
         grid
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
-        """
-        radii = self.radial_grid_from(grid=grid, xp=xp, **kwargs)
 
-        alpha = self._deflection_angle(radii.array, xp)
+        The deflection is the grid times :math:`\alpha(R) / R` (``_deflection_over_radius``, a function of
+        :math:`R^2` only), so there is no 0/0 and no clamp on the radius, and the deflection goes continuously to
+        0 at the centre (PyAutoGalaxy#769).
+        """
+        radii_squared = grid.array[:, 0] ** 2 + grid.array[:, 1] ** 2
+
+        alpha_over_radius = self._deflection_over_radius(radii_squared, xp)
 
         # now we decompose the deflection into y/x components
-        defl_y = alpha * grid.array[:, 0] / radii.array
-        defl_x = alpha * grid.array[:, 1] / radii.array
+        defl_y = alpha_over_radius * grid.array[:, 0]
+        defl_x = alpha_over_radius * grid.array[:, 1]
 
-        return aa.Grid2DIrregular.from_yx_1d(defl_y, defl_x)
+        return xp.stack((defl_y, defl_x), axis=-1)
 
     @aa.decorators.to_array
     @aa.decorators.transform

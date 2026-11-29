@@ -10,9 +10,11 @@ from autogalaxy.profiles.mass.total.power_law import PowerLaw
 def psi_from(grid, axis_ratio, core_radius, xp=np):
     r"""
     Returns the $\Psi$ term in expressions for the calculation of the deflection of an elliptical isothermal mass
-    distribution. This is used in the `Chameleon` `MassProfile`, whose core radii keep it positive. The `1e-16`
-    added under the square root makes a false core about 1e-8" wide when the core radius is 0, so `Isothermal`
-    forms :math:`\Psi` itself without it and guards only the exact centre (PyAutoGalaxy#769).
+    distribution. This is used in the `Chameleon` `MassProfile`. It is evaluated without softening (a `1e-16` added
+    under the square root used to make a false core about 1e-8" wide when the core radius is 0); where it is exactly 0,
+    which happens only at the centre when the core radius is 0, it returns 1 instead, so the ratios y / Psi and
+    x / Psi formed by its callers (whose numerators are 0 there) are 0 with a finite JAX gradient
+    (PyAutoGalaxy#769).
 
     The expression for Psi is:
 
@@ -33,11 +35,15 @@ def psi_from(grid, axis_ratio, core_radius, xp=np):
         The value of the Psi term.
 
     """
-    return xp.sqrt(
-        (axis_ratio**2.0 * (grid.array[:, 1] ** 2.0 + core_radius**2.0))
+    psi_squared = (
+        axis_ratio**2.0 * (grid.array[:, 1] ** 2.0 + core_radius**2.0)
         + grid.array[:, 0] ** 2.0
-        + 1e-16
     )
+    # Double-`where`: Psi is 0 only at the centre of a profile with core radius 0, where the
+    # ratios y / Psi and x / Psi of its callers have vanishing numerators. Psi is replaced by 1
+    # there (before the square root, so the JAX gradient is finite too), which sets those ratios
+    # to 0; everywhere else it is exact, with no softening and so no false core.
+    return xp.sqrt(xp.where(psi_squared == 0.0, 1.0, psi_squared))
 
 
 class Isothermal(PowerLaw):
@@ -307,14 +313,22 @@ class IsothermalSph(Isothermal):
         """
         Calculate the deflection angles on a grid of (y,x) arc-second coordinates.
 
+        The deflection has constant magnitude :math:`2 E` (the rescaled Einstein radius) and points away from the
+        centre, so its limit at the centre depends on direction. By convention it is 0 at exactly the centre (the
+        symmetric average of that limit, PyAutoGalaxy#769). The direction is formed as ``grid / r_safe`` and the
+        magnitude selected afterwards (a double-`where`), so value and JAX gradient are finite there.
+
         Parameters
         ----------
         grid
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
         """
-        return self._cartesian_grid_via_radial_from(
-            grid=grid,
-            xp=xp,
-            radius=xp.full(grid.shape[0], 2.0 * self.einstein_radius_rescaled(xp)),
-            **kwargs,
+        radius, radius_safe = self._safe_radial_grid_from(grid=grid, xp=xp)
+
+        deflection_r = xp.where(
+            radius == 0.0, 0.0, 2.0 * self.einstein_radius_rescaled(xp)
+        )
+
+        return self._cartesian_grid_via_radial_safe_from(
+            grid=grid, radius=deflection_r, radius_safe=radius_safe, xp=xp
         )

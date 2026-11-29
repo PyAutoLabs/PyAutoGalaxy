@@ -33,6 +33,11 @@ class PointMass(MassProfile):
     This profile is used to represent compact objects such as black holes or stars.
     In practice the convergence grid value at the centre pixel is set to zero; the
     point-mass nature is captured entirely through the deflection and potential.
+
+    The deflection and potential are evaluated without softening. At exactly the centre,
+    where the deflection diverges along a direction-dependent limit and the potential tends
+    to :math:`-\infty`, both are 0 by convention (PyAutoGalaxy#769), and the JAX gradient
+    there is finite (a double-`where` on :math:`r^2`).
     """
 
     def __init__(
@@ -55,17 +60,34 @@ class PointMass(MassProfile):
     @aa.decorators.to_array
     @aa.decorators.transform
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        r"""
+        The potential :math:`\theta_E^2 \ln r`, with no softening. Its true limit at the centre is
+        :math:`-\infty`; by convention it is 0 at exactly r = 0 (PyAutoGalaxy#769), where r^2 is replaced by 1
+        before the logarithm and the value selected afterwards, so the JAX gradient is finite there.
+        """
         y = xp.asarray(grid.array[:, 0])
         x = xp.asarray(grid.array[:, 1])
-        r = xp.sqrt(y**2 + x**2 + 1e-20)
-        return self.einstein_radius**2 * xp.log(r)
+        radius_squared = y**2 + x**2
+        is_centre = radius_squared == 0.0
+        radius_squared_safe = xp.where(is_centre, 1.0, radius_squared)
+        potential = 0.5 * self.einstein_radius**2 * xp.log(radius_squared_safe)
+        return xp.where(is_centre, 0.0, potential)
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        r"""
+        The deflections :math:`\theta_E^2 \boldsymbol{\theta} / r^2`, with no softening. At exactly r = 0,
+        where they diverge along a direction-dependent limit, they are 0 by convention (the symmetric average,
+        PyAutoGalaxy#769); r^2 is replaced by 1 there before the division and the value selected afterwards
+        (a double-`where`), so the JAX gradient is finite.
+        """
         y = xp.asarray(grid.array[:, 0])
         x = xp.asarray(grid.array[:, 1])
-        alpha = self.einstein_radius**2 / (y**2 + x**2 + 1e-20)
+        radius_squared = y**2 + x**2
+        is_centre = radius_squared == 0.0
+        radius_squared_safe = xp.where(is_centre, 1.0, radius_squared)
+        alpha = xp.where(is_centre, 0.0, self.einstein_radius**2 / radius_squared_safe)
         return xp.stack((alpha * y, alpha * x), axis=-1)
 
     @property

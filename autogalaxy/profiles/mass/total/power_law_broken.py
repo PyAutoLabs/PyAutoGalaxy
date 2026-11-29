@@ -107,9 +107,7 @@ class PowerLawBroken(MassProfile):
         # Outside break radius
         kappa_outer = self.kB * (self.break_radius / radii) ** self.outer_slope
 
-        return kappa_inner * (radii <= self.break_radius) + kappa_outer * (
-            radii > self.break_radius
-        )
+        return xp.where(radii <= self.break_radius, kappa_inner, kappa_outer)
 
     def convergence_func(self, grid_radius, xp=np):
         # Unwrap `aa.ArrayIrregular` -> plain array so `_convergence` returns a plain array
@@ -159,64 +157,100 @@ class PowerLawBroken(MassProfile):
     def deflections_yx_2d_from(self, grid, xp=np, max_terms=20, **kwargs):
         """
         Returns the complex deflection angle from eq. 18 and 19
+
+        Each branch is evaluated only where it is used, on a safe input elsewhere, and the result
+        selected with ``where`` (a double-`where`, PyAutoGalaxy#769):
+
+        - eq. 19 (outside the break radius) contains the series in ``break_radius / z``, which
+          overflows to inf for ``|z| << break_radius`` (it gave NaN for every r <~ 1e-5" when it was
+          multiplied by a zero mask), so inside the break radius it is evaluated at the safe point
+          ``z = 2 i break_radius`` instead;
+        - eq. 18 (inside the break radius) divides by ``z``, so at the exact centre it is evaluated at
+          ``z = 1`` instead. Inside the break radius the deflection scales as ``R ** (1 - inner_slope)``:
+          it goes to 0 at the centre for an inner slope below 1, and otherwise tends to a
+          direction-dependent limit or diverges. By convention it is 0 at exactly the centre (the
+          symmetric average of that limit), with a finite JAX gradient.
         """
 
+        axis_ratio = self.axis_ratio(xp)
+
+        y = grid.array[:, 0]
+        x = grid.array[:, 1]
+
         # Rotate coordinates
-        z = grid.array[:, 1] + 1j * grid.array[:, 0]
+        z = x + 1j * y
 
-        # Ell radius
-        R = xp.hypot(z.real * self.axis_ratio(xp), z.imag)
+        # Ell radius, on a safe input at the centre (where `hypot` has a NaN JAX gradient)
+        R_squared = (x * axis_ratio) ** 2 + y**2
+        is_centre = R_squared == 0.0
+        R = xp.sqrt(xp.where(is_centre, 1.0, R_squared))
 
-        # Factors common to eq. 18 and 19
-        factors = (
-            2
-            * self.kB
-            * (self.break_radius**2)
-            / (self.axis_ratio(xp) * z * (2 - self.inner_slope))
+        is_outer = R_squared > self.break_radius**2
+
+        # theta < break radius (eq. 18), on a safe z at the centre (z = 1, where R = q)
+        z_inner = xp.where(is_centre, 1.0 + 0j, z)
+        R_inner = xp.where(is_centre, axis_ratio, R)
+
+        F1 = self.hyp2f1_series(
+            self.inner_slope, axis_ratio, R_inner, z_inner, max_terms=max_terms, xp=xp
         )
+
+        inner_part = (
+            self._deflection_factors_from(z_inner, axis_ratio)
+            * F1
+            * (self.break_radius / R_inner) ** (self.inner_slope - 2)
+        )
+
+        # theta > break radius (eq. 19), on a safe z inside the break radius
+        z_outer = xp.where(is_outer, z, 2j * self.break_radius)
+        R_outer = xp.where(is_outer, R, 2.0 * self.break_radius)
 
         # Hypergeometric functions
         # (in order of appearance in eq. 18 and 19)
         # These can also be computed with scipy.special.hyp2f1(), it's
         # much slower can be a useful test
-        F1 = self.hyp2f1_series(
-            self.inner_slope, self.axis_ratio(xp), R, z, max_terms=max_terms, xp=xp
-        )
         F2 = self.hyp2f1_series(
             self.inner_slope,
-            self.axis_ratio(xp),
+            axis_ratio,
             self.break_radius,
-            z,
+            z_outer,
             max_terms=max_terms,
             xp=xp,
         )
         F3 = self.hyp2f1_series(
-            self.outer_slope, self.axis_ratio(xp), R, z, max_terms=max_terms, xp=xp
+            self.outer_slope, axis_ratio, R_outer, z_outer, max_terms=max_terms, xp=xp
         )
         F4 = self.hyp2f1_series(
             self.outer_slope,
-            self.axis_ratio(xp),
+            axis_ratio,
             self.break_radius,
-            z,
+            z_outer,
             max_terms=max_terms,
             xp=xp,
         )
 
-        # theta < break radius (eq. 18)
-        inner_part = factors * F1 * (self.break_radius / R) ** (self.inner_slope - 2)
-
-        # theta > break radius (eq. 19)
-        outer_part = factors * (
+        outer_part = self._deflection_factors_from(z_outer, axis_ratio) * (
             F2
-            + self.dt * (((self.break_radius / R) ** (self.outer_slope - 2)) * F3 - F4)
+            + self.dt
+            * (((self.break_radius / R_outer) ** (self.outer_slope - 2)) * F3 - F4)
         )
 
         # Combine and take the conjugate
-        deflections = (
-            inner_part * (R <= self.break_radius) + outer_part * (R > self.break_radius)
-        ).conjugate()
+        deflections = xp.where(is_outer, outer_part, inner_part)
+        deflections = xp.where(is_centre, 0.0 + 0j, deflections).conjugate()
 
         return xp.vstack((xp.imag(deflections), xp.real(deflections))).T
+
+    def _deflection_factors_from(self, z, axis_ratio):
+        """
+        The factor common to eq. 18 and 19.
+        """
+        return (
+            2
+            * self.kB
+            * (self.break_radius**2)
+            / (axis_ratio * z * (2 - self.inner_slope))
+        )
 
     @staticmethod
     def hyp2f1_series(t, q, r, z, max_terms=20, xp=np):
@@ -232,8 +266,9 @@ class PowerLawBroken(MassProfile):
         # First coefficient
         a_n = 1.0
 
-        # Storage for sum
-        F = xp.zeros_like(z, dtype="complex64")
+        # Storage for sum, in the precision of z (complex128 in float64; it was complex64, which
+        # rounded the deflections to single precision)
+        F = xp.zeros_like(z)
 
         for n in range(max_terms):
             F += a_n * (u**n)
