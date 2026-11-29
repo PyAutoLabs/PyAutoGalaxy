@@ -374,7 +374,7 @@ class Sersic(AbstractSersic, MassProfileCSE):
     pass
 
 
-class SersicSph(Sersic):
+class SersicSph(Sersic, fixed={"ell_comps": (0.0, 0.0)}):
     r"""
     Spherical Sérsic stellar mass profile.
 
@@ -392,35 +392,3 @@ class SersicSph(Sersic):
     - Sérsic 1963, Boletin de la Asociacion Argentina de Astronomia, 6, 41
     """
 
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        effective_radius: float = 0.6,
-        sersic_index: float = 0.6,
-        mass_to_light_ratio: float = 1.0,
-    ):
-        r"""
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        intensity
-            Overall intensity normalisation :math:`I_e` at the effective radius
-            (electrons per second).
-        effective_radius
-            The effective (half-light) radius :math:`R_e` in arcseconds.
-        sersic_index
-            The Sérsic index :math:`n` controlling profile concentration
-            (lower -> less concentrated, higher -> more concentrated).
-        mass_to_light_ratio
-            The mass-to-light ratio :math:`\Upsilon` in solar units.
-        """
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            intensity=intensity,
-            effective_radius=effective_radius,
-            sersic_index=sersic_index,
-            mass_to_light_ratio=mass_to_light_ratio,
-        )

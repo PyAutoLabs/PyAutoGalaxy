@@ -338,7 +338,7 @@ class NFW(gNFW, MassProfileCSE):
         return nfw_hk24_util.kappa_from(k_s=self.kappa_s, a=a, xp=xp)
 
 
-class NFWSph(NFW):
+class NFWSph(NFW, fixed={"ell_comps": (0.0, 0.0)}):
     r"""
     Spherical Navarro-Frenk-White (NFW) dark matter halo profile.
 
@@ -364,31 +364,6 @@ class NFWSph(NFW):
     - Navarro, Frenk & White 1997, ApJ, 490, 493
     - Wright & Brainerd 2000, ApJ, 534, 34
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        kappa_s: float = 0.05,
-        scale_radius: float = 1.0,
-    ):
-        r"""
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        kappa_s
-            The overall normalization of the dark matter halo
-            (:math:`\kappa_s = \rho_s r_s / \Sigma_{\rm crit}`).
-        scale_radius
-            The NFW scale radius :math:`r_s`, as an angle on the sky in arcseconds.
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            kappa_s=kappa_s,
-            scale_radius=scale_radius,
-        )
 
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         return self.deflections_2d_via_analytic_from(grid=grid, xp=xp, **kwargs)

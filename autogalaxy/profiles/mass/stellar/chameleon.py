@@ -273,7 +273,7 @@ class Chameleon(MassProfile, StellarProfile):
         return xp.where(axis_ratio < 0.99999, axis_ratio, 0.99999)
 
 
-class ChameleonSph(Chameleon):
+class ChameleonSph(Chameleon, fixed={"ell_comps": (0.0, 0.0)}):
     r"""
     Spherical Chameleon stellar mass profile.
 
@@ -292,35 +292,3 @@ class ChameleonSph(Chameleon):
     - Dutton, Brewer, Marshall et al. 2011, MNRAS, 417, 1621
     """
 
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        core_radius_0: float = 0.01,
-        core_radius_1: float = 0.02,
-        mass_to_light_ratio: float = 1.0,
-    ):
-        r"""
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        intensity
-            Overall intensity normalisation :math:`I` (electrons per second).
-        core_radius_0
-            Core radius :math:`s_0` of the first cored isothermal component (arcseconds).
-        core_radius_1
-            Core radius :math:`s_1` of the second cored isothermal component (arcseconds),
-            which is subtracted from the first.
-        mass_to_light_ratio
-            The mass-to-light ratio :math:`\Upsilon` in solar units.
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            intensity=intensity,
-            core_radius_0=core_radius_0,
-            core_radius_1=core_radius_1,
-            mass_to_light_ratio=mass_to_light_ratio,
-        )

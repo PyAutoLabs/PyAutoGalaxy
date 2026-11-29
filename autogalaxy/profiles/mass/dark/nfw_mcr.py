@@ -66,18 +66,9 @@ class NFWMCRLudlow(NFW):
         )
 
 
-class NFWMCRLudlowSph(NFWMCRScatterLudlowSph):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        mass_at_200: float = 1e9,
-        redshift_object: float = 0.5,
-        redshift_source: float = 1.0,
-    ):
-        super().__init__(
-            centre=centre,
-            mass_at_200=mass_at_200,
-            scatter_sigma=0.0,
-            redshift_object=redshift_object,
-            redshift_source=redshift_source,
-        )
+class NFWMCRLudlowSph(NFWMCRScatterLudlowSph, fixed={"scatter_sigma": 0.0}):
+    """
+    The spherical NFW profile parameterised by its mass at 200 times the critical density, with its
+    concentration given by the Ludlow mass-concentration relation without scatter.
+    """
+

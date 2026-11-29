@@ -930,8 +930,11 @@ class dPIEMassB0(MassProfile):
         return factor * (pot_core - pot_cut)
 
 
-class dPIEMassB0Sph(dPIEMassB0):
-    r"""Spherical dual pseudo-isothermal mass distribution in the internal
+class dPIEMassB0Sph(
+    dPIEMassB0, fixed={"ell_comps": (0.0, 0.0)}, defaults={"ra": 0.1, "b0": 1.0}
+):
+    r"""
+    Spherical dual pseudo-isothermal mass distribution in the internal
     (``ra``, ``rs``, ``b0``) parameterisation.
 
     **This is the non-standard parameterisation** — the default spherical dPIE is
@@ -969,55 +972,31 @@ class dPIEMassB0Sph(dPIEMassB0):
     Kassiola & Kovner (1993), ApJ, 417, 450.
     Eliasdottir et al. (2007), arXiv:0710.5636.
     Limousin et al. (2005), A&A, 461, 881.
+
+    The dual Pseudo Isothermal Elliptical Mass Distribution(dPIEMass) profiles without ellipticity, which is a *two component PIEMass* with both a core radius and a truncation radius,
+    see Eliasdottir (2007): https://arxiv.org/abs/0710.5636
+    This profile is ported from Lenstool's C code, which has the same formulation.
+
+    This proflie describes an spherical isothermal mass distribution with a finite core, \rho r^{-2} while in the transition region (ra<=R<=rs),
+    and \rho r^{-4} in the outer parts:
+    \rho \propto [(ra^2 + R^2) (rs^2 + R^2)]^{-1}
+
+    The convergence is given by two PIEMass with core radius ra and rs:
+    \kappa(r_{em}) = rs / (rs - ra) * (\kappa_{PIEMass,ra} - \kappa_{PIEMass,rs})
+                    = b_0 / 2 * rs / (rs - ra) * ( \frac{1}{\sqrt{ ra^2 + r_{em}^2}} - \frac{1}{\sqrt{ rs^2 + r_{em}^2}} )
+    where r_{em}^2 = x^2 / (1 + \epsilon)^2 + y^2 / (1 - \epsilon)^2.
+    Note in Eliasdottir (2007), E0 = 6\pi * \sigma_{dPIEPotential}^2 / c^2 * (D_{LS} / D_{S}). Eliasdottir's E0 is not the same as E0 in Kassiola & Kovner(1993) which is also b0.
+    There is \frac{\sigma_{dPIEPotential}^2}{\sigma_0^2} = \frac{2}{3} 
+    rac{rs^2}{rs^2-ra^2},
+    thus E0(Kassiola & Kovner(1993)) = b0 = E0(Eliasdottir (2007)) * (rs^2 - ra^2) / rs^2. So when s->\infty and a->0, they are equivalent.
+
+    In this implementation:
+    - `ra` is the core radius in unit of arcseconds.
+    - `rs` is the truncation radius in unit of arcseconds.
+    - `b0` is the lens strength in unit of arcseconds, when ra->0 & rs->\infty & q->1, b0 is the Einstein radius.
+      `b0` is related to the central velocity dispersion \sigma_0: b_0 = 4\pi * \sigma_0^2 / c^2 * (D_{LS} / D_{S})
+      `b0` is not in the Intermediate-Axis-Convention for its r_{em}^2 = x^2 / (1 + \epsilon)^2 + y^2 / (1 - \epsilon)^2
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        ra: float = 0.1,
-        rs: float = 2.0,
-        b0: float = 1.0,
-    ):
-        """
-        The dual Pseudo Isothermal Elliptical Mass Distribution(dPIEMass) profiles without ellipticity, which is a *two component PIEMass* with both a core radius and a truncation radius,
-        see Eliasdottir (2007): https://arxiv.org/abs/0710.5636
-        This profile is ported from Lenstool's C code, which has the same formulation.
-
-        This proflie describes an spherical isothermal mass distribution with a finite core, \\rho r^{-2} while in the transition region (ra<=R<=rs),
-        and \\rho r^{-4} in the outer parts:
-        \\rho \\propto [(ra^2 + R^2) (rs^2 + R^2)]^{-1}
-
-        The convergence is given by two PIEMass with core radius ra and rs:
-        \\kappa(r_{em}) = rs / (rs - ra) * (\\kappa_{PIEMass,ra} - \\kappa_{PIEMass,rs})
-                        = b_0 / 2 * rs / (rs - ra) * ( \\frac{1}{\\sqrt{ ra^2 + r_{em}^2}} - \\frac{1}{\\sqrt{ rs^2 + r_{em}^2}} )
-        where r_{em}^2 = x^2 / (1 + \\epsilon)^2 + y^2 / (1 - \\epsilon)^2.
-        Note in Eliasdottir (2007), E0 = 6\\pi * \\sigma_{dPIEPotential}^2 / c^2 * (D_{LS} / D_{S}). Eliasdottir's E0 is not the same as E0 in Kassiola & Kovner(1993) which is also b0.
-        There is \\frac{\\sigma_{dPIEPotential}^2}{\\sigma_0^2} = \\frac{2}{3} \frac{rs^2}{rs^2-ra^2},
-        thus E0(Kassiola & Kovner(1993)) = b0 = E0(Eliasdottir (2007)) * (rs^2 - ra^2) / rs^2. So when s->\\infty and a->0, they are equivalent.
-
-        In this implementation:
-        - `ra` is the core radius in unit of arcseconds.
-        - `rs` is the truncation radius in unit of arcseconds.
-        - `b0` is the lens strength in unit of arcseconds, when ra->0 & rs->\\infty & q->1, b0 is the Einstein radius.
-          `b0` is related to the central velocity dispersion \\sigma_0: b_0 = 4\\pi * \\sigma_0^2 / c^2 * (D_{LS} / D_{S})
-          `b0` is not in the Intermediate-Axis-Convention for its r_{em}^2 = x^2 / (1 + \\epsilon)^2 + y^2 / (1 - \\epsilon)^2
-
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        ra
-            The inner core radius in arcseconds.
-        rs
-            The outer truncation radius in arcseconds.
-        b0
-            The lens strength in arcseconds.
-        """
-        super().__init__(centre=centre, ell_comps=(0.0, 0.0))
-
-        self.ra = ra
-        self.rs = rs
-        self.b0 = b0
 
     @classmethod
     def from_lenstool(

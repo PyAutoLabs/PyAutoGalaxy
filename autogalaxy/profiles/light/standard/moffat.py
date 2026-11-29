@@ -103,34 +103,11 @@ class Moffat(LightProfile):
         )
 
 
-class MoffatSph(Moffat):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        alpha: float = 0.5,
-        beta: float = 2.0,
-    ):
-        """
-        The spherical Moffat light profile:
+class MoffatSph(Moffat, fixed={"ell_comps": (0.0, 0.0)}):
+    """
+    The spherical Moffat light profile:
 
-        This form of the MOffat profile is a reparameterizaiton of the original formalism given by
-        https://ui.adsabs.harvard.edu/abs/1969A%26A.....3..455M/abstract. The actual profile itself is identical.
+    This form of the MOffat profile is a reparameterizaiton of the original formalism given by
+    https://ui.adsabs.harvard.edu/abs/1969A%26A.....3..455M/abstract. The actual profile itself is identical.
+    """
 
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        ell_comps
-            The first and second ellipticity components of the elliptical coordinate system.
-        intensity
-            Overall intensity normalisation of the light profile (units are dimensionless and derived from the data
-            the light profile's image is compared too, which is expected to be electrons per second).
-        alpha
-            Scales the overall size of the Moffat profile and for a PSF typically corresponds to the FWHM / 2.
-        beta
-            Scales the wings at the outskirts of the Moffat profile, where smaller values imply heavier wings and it
-            tends to a Gaussian as beta goes to infinity.
-        """
-
-        super().__init__(centre=centre, intensity=intensity, alpha=alpha, beta=beta)

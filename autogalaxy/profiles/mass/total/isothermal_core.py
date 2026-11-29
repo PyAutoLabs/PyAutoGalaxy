@@ -1,10 +1,9 @@
-from typing import Tuple
 
 from autogalaxy.profiles.mass.total.power_law_core import PowerLawCore
 from autogalaxy.profiles.mass.total.power_law_core import PowerLawCoreSph
 
 
-class IsothermalCore(PowerLawCore):
+class IsothermalCore(PowerLawCore, fixed={"slope": 2.0}):
     r"""Cored elliptical isothermal (SIE with core) mass profile.
 
     The convergence of the cored isothermal ellipsoid is:
@@ -41,38 +40,8 @@ class IsothermalCore(PowerLawCore):
     Keeton (2001), arXiv:astro-ph/0102341.
     """
 
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        ell_comps: Tuple[float, float] = (0.0, 0.0),
-        einstein_radius: float = 1.0,
-        core_radius: float = 0.01,
-    ):
-        """
-        Represents a cored elliptical isothermal density distribution, which is equivalent to the elliptical power-law
-        density distribution for the value slope: float = 2.0
 
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        ell_comps
-            The first and second ellipticity components of the elliptical coordinate system.
-        einstein_radius
-            The arc-second Einstein radius.
-        core_radius
-            The arc-second radius of the inner core.
-        """
-        super().__init__(
-            centre=centre,
-            ell_comps=ell_comps,
-            einstein_radius=einstein_radius,
-            slope=2.0,
-            core_radius=core_radius,
-        )
-
-
-class IsothermalCoreSph(PowerLawCoreSph):
+class IsothermalCoreSph(PowerLawCoreSph, fixed={"slope": 2.0}):
     r"""Cored spherical isothermal (SIS with core) mass profile.
 
     The convergence of the cored spherical isothermal is:
@@ -100,28 +69,3 @@ class IsothermalCoreSph(PowerLawCoreSph):
     Keeton (2001), arXiv:astro-ph/0102341.
     """
 
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        einstein_radius: float = 1.0,
-        core_radius: float = 0.01,
-    ):
-        """
-        Represents a cored spherical isothermal density distribution, which is equivalent to the elliptical power-law
-        density distribution for the value slope: float = 2.0
-
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        einstein_radius
-            The arc-second Einstein radius.
-        core_radius
-            The arc-second radius of the inner core.
-        """
-        super().__init__(
-            centre=centre,
-            einstein_radius=einstein_radius,
-            slope=2.0,
-            core_radius=core_radius,
-        )

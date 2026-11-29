@@ -1,7 +1,5 @@
 import numpy as np
 
-from typing import Tuple
-
 import autoarray as aa
 
 from autogalaxy.profiles.mass.total.power_law import PowerLaw
@@ -46,7 +44,7 @@ def psi_from(grid, axis_ratio, core_radius, xp=np):
     return xp.sqrt(xp.where(psi_squared == 0.0, 1.0, psi_squared))
 
 
-class Isothermal(PowerLaw):
+class Isothermal(PowerLaw, fixed={"slope": 2.0}):
     r"""Singular isothermal ellipsoid (SIE) mass profile.
 
     The convergence of the SIE is:
@@ -74,33 +72,6 @@ class Isothermal(PowerLaw):
     Kormann, Schneider & Bartelmann (1994), A&A, 284, 285.
     Tessore & Metcalf (2015), A&A, 580, A79.
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        ell_comps: Tuple[float, float] = (0.0, 0.0),
-        einstein_radius: float = 1.0,
-    ):
-        """
-        Represents an elliptical isothermal density distribution, which is equivalent to the elliptical power-law
-        density distribution for the value slope = 2.0.
-
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        ell_comps
-            The first and second ellipticity components of the elliptical coordinate system.
-        einstein_radius
-            The arc-second Einstein radius.
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=ell_comps,
-            einstein_radius=einstein_radius,
-            slope=2.0,
-        )
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform(rotate_back=True)
@@ -246,7 +217,7 @@ class Isothermal(PowerLaw):
         return self.einstein_radius_rescaled(xp) / grid_radius.array
 
 
-class IsothermalSph(Isothermal):
+class IsothermalSph(Isothermal, fixed={"ell_comps": (0.0, 0.0)}):
     r"""Singular isothermal sphere (SIS) mass profile.
 
     The spherical limit of the SIE.  The convergence is:
@@ -270,24 +241,6 @@ class IsothermalSph(Isothermal):
     Kormann, Schneider & Bartelmann (1994), A&A, 284, 285.
     Tessore & Metcalf (2015), A&A, 580, A79.
     """
-
-    def __init__(
-        self, centre: Tuple[float, float] = (0.0, 0.0), einstein_radius: float = 1.0
-    ):
-        """
-        Represents a spherical isothermal density distribution, which is equivalent to the spherical power-law
-        density distribution for the value slope: float = 2.0
-
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        einstein_radius
-            The arc-second Einstein radius.
-        """
-        super().__init__(
-            centre=centre, ell_comps=(0.0, 0.0), einstein_radius=einstein_radius
-        )
 
     def axis_ratio(self, xp=np):
         return 1.0

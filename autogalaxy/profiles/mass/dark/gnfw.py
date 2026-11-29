@@ -1,5 +1,4 @@
 import numpy as np
-from typing import Tuple
 
 import autoarray as aa
 
@@ -373,7 +372,7 @@ class gNFW(AbstractgNFW):
         )[0]
 
 
-class gNFWSph(gNFW):
+class gNFWSph(gNFW, fixed={"ell_comps": (0.0, 0.0)}):
     r"""
     Spherical generalised NFW (gNFW) dark matter halo profile with a free inner slope.
 
@@ -389,34 +388,5 @@ class gNFWSph(gNFW):
     ----------
     - Wyithe, Turner & Spergel 2001, ApJ, 555, 504
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        kappa_s: float = 0.05,
-        inner_slope: float = 1.0,
-        scale_radius: float = 1.0,
-    ):
-        r"""
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        kappa_s
-            The overall normalization of the dark matter halo
-            (:math:`\kappa_s = \rho_s r_s / \Sigma_{\rm crit}`).
-        inner_slope
-            The inner logarithmic slope :math:`\gamma` of the dark matter density profile.
-        scale_radius
-            The NFW scale radius :math:`r_s`, as an angle on the sky in arcseconds.
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            kappa_s=kappa_s,
-            inner_slope=inner_slope,
-            scale_radius=scale_radius,
-        )
 
     pass

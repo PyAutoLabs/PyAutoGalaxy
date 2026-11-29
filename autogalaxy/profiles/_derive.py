@@ -91,33 +91,46 @@ def _parameters_of(cls: type):
     return parameters
 
 
-def _parameter_docs_from(doc: Optional[str]) -> Dict[str, str]:
+def _sections_from(doc: Optional[str]) -> Tuple[str, Dict[str, str], str]:
     """
-    The entries of the numpy-style `Parameters` section of a docstring, keyed by
-    parameter name, each with its description lines indented by four spaces.
+    Split a numpy-style docstring around its `Parameters` section.
+
+    Returns the text before the section, its entries keyed by parameter name (each
+    with its description lines indented by four spaces), and the text of any sections
+    after it (for example `References`). A docstring without a `Parameters` section
+    is returned whole as the text before it.
     """
     if not doc:
-        return {}
+        return "", {}, ""
 
     lines = inspect.cleandoc(doc).splitlines()
+
+    def is_section_header(i):
+        return (
+            i + 1 < len(lines)
+            and lines[i]
+            and not lines[i][0].isspace()
+            and set(lines[i + 1].strip()) == {"-"}
+        )
 
     try:
         start = next(
             i
-            for i, line in enumerate(lines[:-1])
-            if line.strip() == "Parameters" and set(lines[i + 1].strip()) == {"-"}
+            for i in range(len(lines))
+            if lines[i].strip() == "Parameters" and is_section_header(i)
         )
     except StopIteration:
-        return {}
+        return "\n".join(lines).strip(), {}, ""
 
     entries = {}
     name = None
+    end = len(lines)
 
     for i in range(start + 2, len(lines)):
         line = lines[i]
 
-        next_line = lines[i + 1] if i + 1 < len(lines) else ""
-        if line and not line[0].isspace() and set(next_line.strip()) == {"-"}:
+        if is_section_header(i):
+            end = i
             break
 
         if line and not line[0].isspace():
@@ -126,9 +139,21 @@ def _parameter_docs_from(doc: Optional[str]) -> Dict[str, str]:
         elif name is not None:
             entries[name].append(line)
 
-    return {
+    before = "\n".join(lines[:start]).strip()
+    after = "\n".join(lines[end:]).strip()
+    entries = {
         name: "\n".join(description).rstrip() for name, description in entries.items()
     }
+
+    return before, entries, after
+
+
+def _parameter_docs_from(doc: Optional[str]) -> Dict[str, str]:
+    """
+    The entries of the numpy-style `Parameters` section of a docstring, keyed by
+    parameter name, each with its description lines indented by four spaces.
+    """
+    return _sections_from(doc)[1]
 
 
 def _docstring_from(
@@ -137,33 +162,46 @@ def _docstring_from(
     after_init: Optional[type],
 ) -> str:
     """
-    The docstring of a derived constructor: the class's own docstring, or else the first
-    paragraph of its first parent's, followed by a `Parameters` section built from the
-    first entry for each parameter found in the documentation of `after_init` and then
-    of the classes of the MRO.
+    The docstring of a derived constructor.
+
+    It is the class's own docstring (or else the first paragraph of its first parent's
+    constructor docstring) with a single `Parameters` section for the parameters of
+    the signature, placed before any later sections of the class docstring such as
+    `References`. Each parameter's entry is the first one found in the class
+    docstring's own `Parameters` section, then in the documentation of `after_init`,
+    then in the constructors of the classes of the MRO.
     """
     if cls.__doc__:
-        summary = inspect.cleandoc(cls.__doc__)
+        summary, own_entries, after = _sections_from(cls.__doc__)
     else:
         parent_doc = cls.__mro__[1].__init__.__doc__ or ""
-        summary = inspect.cleandoc(parent_doc).split("\n\n")[0]
+        summary, own_entries, after = (
+            inspect.cleandoc(parent_doc).split("\n\n")[0],
+            {},
+            "",
+        )
 
     sources = ([after_init] if after_init is not None else []) + list(cls.__mro__[1:])
 
     entries = []
 
     for name in names:
-        description = None
+        description = own_entries.get(name)
         for source in sources:
-            description = _parameter_docs_from(source.__init__.__doc__).get(name)
             if description is not None:
                 break
+            description = _parameter_docs_from(source.__init__.__doc__).get(name)
         entries.append(f"{name}\n{description}" if description else name)
 
-    if not entries:
-        return summary
+    doc = summary
 
-    return summary + "\n\nParameters\n----------\n" + "\n".join(entries)
+    if entries:
+        doc += "\n\nParameters\n----------\n" + "\n".join(entries)
+
+    if after:
+        doc += "\n\n" + after
+
+    return doc
 
 
 def derived_init_from(

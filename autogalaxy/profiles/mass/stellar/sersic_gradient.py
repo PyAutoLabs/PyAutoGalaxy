@@ -170,42 +170,8 @@ class SersicGradient(AbstractSersic):
         )
 
 
-class SersicGradientSph(SersicGradient):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        effective_radius: float = 0.6,
-        sersic_index: float = 0.6,
-        mass_to_light_ratio: float = 1.0,
-        mass_to_light_gradient: float = 0.0,
-    ):
-        """
-        Setup a Sersic mass and light profiles.
+class SersicGradientSph(SersicGradient, fixed={"ell_comps": (0.0, 0.0)}):
+    """
+    Setup a Sersic mass and light profiles.
+    """
 
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        intensity
-            Overall flux intensity normalisation in the light profiles (electrons per second).
-        effective_radius
-            The circular radius containing half the light of this profile.
-        sersic_index
-            Controls the concentration of the profile (lower -> less concentrated, higher -> more concentrated).
-        mass_to_light_ratio
-            The mass-to-light ratio of the light profile.
-        mass_to_light_gradient
-            The power-law slope of the mass-to-light ratio with radius, M/L proportional to
-            `(R / effective_radius) ** -mass_to_light_gradient`: positive values mean the mass-to-light ratio
-            falls outward.
-        """
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            intensity=intensity,
-            effective_radius=effective_radius,
-            sersic_index=sersic_index,
-            mass_to_light_ratio=mass_to_light_ratio,
-            mass_to_light_gradient=mass_to_light_gradient,
-        )

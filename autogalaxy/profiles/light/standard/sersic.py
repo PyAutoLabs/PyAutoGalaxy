@@ -243,33 +243,8 @@ class Sersic(AbstractSersic, LightProfile):
         return self.image_2d_via_radii_from(grid_radii=grid_radii, xp=xp, **kwargs)
 
 
-class SersicSph(Sersic):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        effective_radius: float = 0.6,
-        sersic_index: float = 4.0,
-    ):
-        """
-        The spherical Sersic light profile.
+class SersicSph(Sersic, fixed={"ell_comps": (0.0, 0.0)}):
+    """
+    The spherical Sersic light profile.
+    """
 
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        intensity
-            Overall intensity normalisation of the light profile (units are dimensionless and derived from the data
-            the light profile's image is compared too, which is expected to be electrons per second).
-        effective_radius
-            The circular radius containing half the light of this profile.
-        sersic_index
-            Controls the concentration of the of the light profile.
-        """
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            intensity=intensity,
-            effective_radius=effective_radius,
-            sersic_index=sersic_index,
-        )

@@ -249,8 +249,9 @@ class dPIEPotential(MassProfile):
         )
 
 
-class dPIEPotentialSph(dPIEPotential):
-    r"""Spherical dual pseudo-isothermal mass profile (dPIE, potential parameterisation).
+class dPIEPotentialSph(dPIEPotential, fixed={"ell_comps": (0.0, 0.0)}):
+    r"""
+    Spherical dual pseudo-isothermal mass profile (dPIE, potential parameterisation).
 
     The spherical limit of :class:`dPIEPotential`.  The convergence is:
 
@@ -280,59 +281,33 @@ class dPIEPotentialSph(dPIEPotential):
     References
     ----------
     Eliasdottir et al. (2007), arXiv:0710.5636.
+
+    The dual Pseudo-Isothermal mass profile (dPIEPotential) without ellipticity, based on the
+    formulation from Eliasdottir (2007): https://arxiv.org/abs/0710.5636.
+
+    This profile describes a circularly symmetric (non-elliptical) projected mass
+    distribution with two scale radii (`ra` and `rs`) and a normalization factor
+    `kappa_scale`. Although originally called the dPIEPotential (Elliptical), this version
+    lacks ellipticity, so the "E" may be a misnomer.
+
+    The projected surface mass density is given by:
+
+    .. math::
+
+        \Sigma(R) = \Sigma_0 (ra * rs) / (rs - ra) *
+                      (1 / \sqrt(ra^2 + R^2) - 1 / \sqrt(rs^2 + R^2))
+
+    (See Eliasdottir 2007, Eq. A3.)
+
+    In this implementation:
+    - `ra` is the core radius in unit of arcseconds.
+    - `b0` is the lens strength in unit of arcseconds, when ra->0 & rs->\infty & q->1, b0 is the Einstein radius.
+      `b0` is related to the central velocity dispersion \sigma_0: b_0 = 4\pi * \sigma_0^2 / c^2 * (D_{LS} / D_{S})
+      `b0` is not in the Intermediate-Axis-Convention for its r_{em}^2 = x^2 / (1 + \epsilon)^2 + y^2 / (1 - \epsilon)^2
+
+    Credit: Jackson O'Donnell for implementing this profile in PyAutoLens.
+    Note: This dPIEPotentialSph should be the same with dPIEMassB0Sph for their same mathamatical formulations.
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        ra: float = 0.1,
-        rs: float = 2.0,
-        b0: float = 1.0,
-    ):
-        """
-        The dual Pseudo-Isothermal mass profile (dPIEPotential) without ellipticity, based on the
-        formulation from Eliasdottir (2007): https://arxiv.org/abs/0710.5636.
-
-        This profile describes a circularly symmetric (non-elliptical) projected mass
-        distribution with two scale radii (`ra` and `rs`) and a normalization factor
-        `kappa_scale`. Although originally called the dPIEPotential (Elliptical), this version
-        lacks ellipticity, so the "E" may be a misnomer.
-
-        The projected surface mass density is given by:
-
-        .. math::
-
-            \\Sigma(R) = \\Sigma_0 (ra * rs) / (rs - ra) *
-                          (1 / \\sqrt(ra^2 + R^2) - 1 / \\sqrt(rs^2 + R^2))
-
-        (See Eliasdottir 2007, Eq. A3.)
-
-        In this implementation:
-        - `ra` is the core radius in unit of arcseconds.
-        - `b0` is the lens strength in unit of arcseconds, when ra->0 & rs->\\infty & q->1, b0 is the Einstein radius.
-          `b0` is related to the central velocity dispersion \\sigma_0: b_0 = 4\\pi * \\sigma_0^2 / c^2 * (D_{LS} / D_{S})
-          `b0` is not in the Intermediate-Axis-Convention for its r_{em}^2 = x^2 / (1 + \\epsilon)^2 + y^2 / (1 - \\epsilon)^2
-
-        Credit: Jackson O'Donnell for implementing this profile in PyAutoLens.
-        Note: This dPIEPotentialSph should be the same with dPIEMassB0Sph for their same mathamatical formulations.
-
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        ra
-            The inner core scale radius in arcseconds.
-        rs
-            The outer truncation scale radius in arcseconds.
-        b0
-            The lens strength in arcseconds.
-        """
-
-        super().__init__(centre=centre, ell_comps=(0.0, 0.0))
-
-        self.ra = ra
-        self.rs = rs
-        self.b0 = b0
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform
