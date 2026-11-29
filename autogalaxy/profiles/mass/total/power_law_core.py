@@ -35,6 +35,13 @@ class PowerLawCore(MassProfile):
     core_radius : float
         Core radius :math:`s` in arcseconds.
 
+    Notes
+    -----
+    ``PowerLawCore`` is NumPy-only: its deflections and potential are computed by ``scipy`` quadrature
+    and cannot be traced by JAX (``jax.jit`` / ``jax.grad``), whatever ``xp`` is passed. (The
+    spherical form's deflections are closed-form and JAX-traceable; its potential is the same
+    NumPy-only quadrature.) At the centre the deflection and the potential are 0.
+
     References
     ----------
     Keeton (2001), arXiv:astro-ph/0102341.
@@ -193,16 +200,45 @@ class PowerLawCore(MassProfile):
 
     @staticmethod
     def potential_func(u, y, x, axis_ratio, slope, core_radius):
-        eta = np.sqrt((u * ((x**2) + (y**2 / (1 - (1 - axis_ratio**2) * u)))))
-        return (
-            (eta / u)
-            * ((3.0 - slope) * eta) ** -1.0
-            * (
-                (core_radius**2.0 + eta**2.0) ** ((3.0 - slope) / 2.0)
-                - core_radius ** (3 - slope)
-            )
-            / ((1 - (1 - axis_ratio**2) * u) ** 0.5)
-        )
+        r"""
+        The integrand of the potential over ``u`` in [0, 1] (Keeton 2001):
+
+        .. math::
+
+            \frac{m \, F(u m)}{(3 - \gamma) \sqrt{1 - (1 - q^2) u}}, \qquad
+            m = x^2 + \frac{y^2}{1 - (1 - q^2) u}, \qquad
+            F(t) = \frac{(s^2 + t)^p - s^{2p}}{t},
+
+        with :math:`p = (3 - \gamma) / 2`. This is the original
+        :math:`(\eta / u) [(s^2 + \eta^2)^p - s^{2p}] / ((3 - \gamma) \eta \sqrt{\dots})` with
+        :math:`\eta^2 = u m` divided through by :math:`\eta`, which was 0 * inf (NaN) at the centre,
+        where :math:`\eta = 0` for every ``u``. :math:`F` is evaluated as
+        :math:`s^{2p} {\rm expm1}(p \, {\rm log1p}(t / s^2)) / t`, without the cancellation of the
+        difference at :math:`t \ll s^2`, and the integrand is 0 at the centre (:math:`m = 0`), so
+        the potential is 0 there (PyAutoGalaxy#774).
+        """
+        shrink = 1.0 - (1.0 - axis_ratio**2) * u
+        m = x**2 + y**2 / shrink
+
+        if m == 0.0:
+            return 0.0
+
+        power = (3.0 - slope) / 2.0
+        eta_squared = u * m
+
+        if core_radius > 0.0:
+            if eta_squared == 0.0:
+                f = power * core_radius ** (2.0 * power - 2.0)
+            else:
+                f = (
+                    core_radius ** (2.0 * power)
+                    * np.expm1(power * np.log1p(eta_squared / core_radius**2))
+                    / eta_squared
+                )
+        else:
+            f = eta_squared ** (power - 1.0)
+
+        return m * f / ((3.0 - slope) * shrink**0.5)
 
     @staticmethod
     def deflection_func(u, y, x, npow, axis_ratio, slope, core_radius):

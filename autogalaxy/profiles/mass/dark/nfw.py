@@ -3,6 +3,7 @@ from typing import Tuple
 
 import autoarray as aa
 
+from autogalaxy import convert
 from autogalaxy.profiles.mass.dark.gnfw import gNFW
 from autogalaxy.profiles.mass.abstract.cse import MassProfileCSE
 
@@ -77,6 +78,17 @@ class NFW(gNFW, MassProfileCSE):
         )
         super(MassProfileCSE, self).__init__()
 
+    def _e_autolens(self, xp=np):
+        """
+        The ellipticity magnitude sqrt(e1^2 + e2^2). `sqrt` has a NaN JAX gradient at
+        ell_comps = (0, 0), so traced components are nudged off the origin there
+        (`convert._nudge_off_origin`, PyAutoGalaxy#774); values are unchanged.
+        """
+        ell_comps_1 = convert._nudge_off_origin(
+            self.ell_comps[0], self.ell_comps[1], xp=xp
+        )
+        return xp.sqrt(ell_comps_1**2 + self.ell_comps[0] ** 2)
+
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         return self.deflections_2d_via_analytic_from(grid=grid, xp=xp, **kwargs)
 
@@ -97,7 +109,7 @@ class NFW(gNFW, MassProfileCSE):
         # Convert e definitions:
         # from q = (1-e)/(1+e) to q = sqrt(1-e**2)
 
-        e_autolens = xp.sqrt(self.ell_comps[1] ** 2 + self.ell_comps[0] ** 2)
+        e_autolens = self._e_autolens(xp=xp)
         e_hk24 = 2 * xp.sqrt(e_autolens) / (1 + e_autolens)
 
         # Define dimensionless length coords
@@ -261,7 +273,7 @@ class NFW(gNFW, MassProfileCSE):
         # Convert e definitions:
         # from q = (1-e)/(1+e) to q = sqrt(1-e**2)
 
-        e_autolens = xp.sqrt(self.ell_comps[1] ** 2 + self.ell_comps[0] ** 2)
+        e_autolens = self._e_autolens(xp=xp)
         e_hk24 = 2 * xp.sqrt(e_autolens) / (1 + e_autolens)
 
         # Define dimensionless length coords
@@ -307,7 +319,7 @@ class NFW(gNFW, MassProfileCSE):
         # Convert e definitions:
         # from q = (1-e)/(1+e) to q = sqrt(1-e**2)
 
-        e_autolens = xp.sqrt(self.ell_comps[1] ** 2 + self.ell_comps[0] ** 2)
+        e_autolens = self._e_autolens(xp=xp)
         e_hk24 = 2 * xp.sqrt(e_autolens) / (1 + e_autolens)
 
         # Define dimensionless length coords
@@ -424,29 +436,65 @@ class NFWSph(NFW):
         """
         Calculate the potential at a given set of arc-second gridded coordinates.
 
+        The potential is :math:`\\psi(r) = 2 \\kappa_s r_s^2 g(x)` with :math:`x = r / r_s`
+        (``potential_func_sph``). It is finite everywhere, exactly 0 at the centre, and its JAX
+        gradient is finite there.
+
         Parameters
         ----------
         grid
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
 
         """
-        eta = (1.0 / self.scale_radius) * self.radial_grid_from(
-            grid=grid, **kwargs
-        ) + 0j
-        return np.real(
+        radius, _ = self._safe_radial_grid_from(grid=grid, xp=xp)
+
+        return (
             2.0
             * self.scale_radius**2
             * self.kappa_s
-            * self.potential_func_sph(eta, xp=xp)
+            * self.potential_func_sph(radius / self.scale_radius, xp=xp)
         )
 
     @staticmethod
     def potential_func_sph(eta, xp=np):
-        # Spherical NFW lensing potential psi(x) = 2 kappa_s r_s^2 g(x), with
-        # g(x) = ln^2(x/2) - arctanh^2(sqrt(1 - x^2)), obtained by integrating
-        # the deflection field radially. The previous prefactor used a single
-        # factor of r_s instead of r_s^2, so grad(psi) came out a factor 1/r_s
-        # too small relative to deflections_yx_2d_from.
-        return ((xp.log(eta.array / 2.0)) ** 2) - (
-            xp.arctanh(xp.sqrt(1 - eta.array**2))
-        ) ** 2
+        """
+        The dimensionless spherical NFW potential g(x), with psi(r) = 2 kappa_s r_s^2 g(r / r_s),
+        obtained by integrating the deflection field radially:
+
+            g(x) = ln^2(x / 2) - arctanh^2(sqrt(1 - x^2))      (x < 1)
+            g(x) = ln^2(x / 2) + arctan^2(sqrt(x^2 - 1))       (x > 1)
+
+        with g(1) = ln^2(2). For x < 1 both squares diverge as x -> 0 (inf - inf at x = 0), so the
+        difference is factorised with arctanh(s) = ln((1 + s) / x), s = sqrt(1 - x^2):
+
+            g(x) = ln((1 + s) / 2) * ln(x^2 / (2 (1 + s))),
+
+        where ln((1 + s) / 2) = log1p(-x^2 / (2 (1 + s))) has no cancellation. g goes to 0 like
+        (x^2 / 2) ln(x) and is exactly 0 at x = 0 (PyAutoGalaxy#774). Each branch is evaluated on a
+        safe input and then selected (a double-``where``), so the JAX gradient is finite at x = 0
+        and at x = 1.
+
+        Parameters
+        ----------
+        eta
+            The radial distance in units of the scale radius, x = r / r_s.
+        """
+        eta = eta.array if hasattr(eta, "array") else eta
+
+        below = (eta > 0.0) & (eta < 1.0)
+        above = eta > 1.0
+
+        x_below = xp.where(below, eta, 0.5)
+        s = xp.sqrt(1.0 - x_below**2)
+        g_below = xp.log1p(-(x_below**2) / (2.0 * (1.0 + s))) * xp.log(
+            x_below**2 / (2.0 * (1.0 + s))
+        )
+
+        x_above = xp.where(above, eta, 2.0)
+        g_above = (
+            xp.log(x_above / 2.0) ** 2 + xp.arctan(xp.sqrt(x_above**2 - 1.0)) ** 2
+        )
+
+        g_at_one = xp.where(eta == 0.0, 0.0, np.log(2.0) ** 2)
+
+        return xp.where(below, g_below, xp.where(above, g_above, g_at_one))
