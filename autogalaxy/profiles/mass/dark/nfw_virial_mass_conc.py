@@ -5,6 +5,7 @@ import numpy as np
 from autogalaxy.profiles.mass.dark.nfw import NFWSph
 from autogalaxy.profiles.mass.dark.gnfw_virial_mass_conc import is_jax
 from autogalaxy.cosmology.model import Planck15
+from autogalaxy.profiles.mass.dark import mcr_util
 
 
 def kappa_s_and_scale_radius(
@@ -33,24 +34,14 @@ def kappa_s_and_scale_radius(
     else:
         xp = np
 
-    cosmology = Planck15()
-
-    # Msun / kpc^3
-    cosmic_average_density = cosmology.critical_density(redshift_object, xp=xp)
-
-    # Msun / kpc^2
-    critical_surface_density = (
-        cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
-            redshift_0=redshift_object,
-            redshift_1=redshift_source,
+    # Msun / kpc^3, Msun / kpc^2, kpc / arcsec
+    cosmic_average_density, critical_surface_density, kpc_per_arcsec = (
+        mcr_util.lensing_units_from(
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=Planck15(),
             xp=xp,
         )
-    )
-
-    # kpc / arcsec
-    kpc_per_arcsec = cosmology.kpc_per_arcsec_from(
-        redshift=redshift_object,
-        xp=xp,
     )
 
     # Virial radius r_vir in kpc

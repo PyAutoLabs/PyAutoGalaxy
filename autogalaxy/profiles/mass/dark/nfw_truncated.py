@@ -5,6 +5,7 @@ import autoarray as aa
 
 from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.mass.dark.abstract import AbstractgNFW, coord_func_f_from
+from autogalaxy.profiles.mass.dark import mcr_util
 
 
 def coord_func_k_from(grid_radius, tau, xp=np):
@@ -472,16 +473,13 @@ class NFWTruncatedSph(AbstractgNFW):
             Overdensity threshold defining the truncation radius.  The default
             value of 100 sets the truncation at r_100.
         """
-        from autogalaxy.cosmology.model import Planck15
 
-        if cosmology is None:
-            cosmology = Planck15()
-
-        critical_density = cosmology.critical_density(redshift_halo)
-        kpc_per_arcsec = cosmology.kpc_per_arcsec_from(redshift=redshift_halo)
-        critical_surface_density = cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
-            redshift_0=redshift_halo,
-            redshift_1=redshift_source,
+        critical_density, critical_surface_density, kpc_per_arcsec = (
+            mcr_util.lensing_units_from(
+                redshift_object=redshift_halo,
+                redshift_source=redshift_source,
+                cosmology=cosmology,
+            )
         )
 
         r200_kpc = (
@@ -541,16 +539,13 @@ class NFWTruncatedSph(AbstractgNFW):
             ``(m200_solar_mass, concentration)``.
         """
         from scipy.optimize import fsolve
-        from autogalaxy.cosmology.model import Planck15
 
-        if cosmology is None:
-            cosmology = Planck15()
-
-        critical_density = cosmology.critical_density(redshift_halo)
-        kpc_per_arcsec = cosmology.kpc_per_arcsec_from(redshift=redshift_halo)
-        critical_surface_density = cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
-            redshift_0=redshift_halo,
-            redshift_1=redshift_source,
+        critical_density, critical_surface_density, kpc_per_arcsec = (
+            mcr_util.lensing_units_from(
+                redshift_object=redshift_halo,
+                redshift_source=redshift_source,
+                cosmology=cosmology,
+            )
         )
 
         rs_kpc = scale_radius * kpc_per_arcsec

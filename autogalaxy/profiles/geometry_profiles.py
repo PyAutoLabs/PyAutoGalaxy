@@ -37,6 +37,7 @@ class GeometryProfile:
         init_from: Optional[Tuple[type, ...]] = None,
         signature_from: Optional[type] = None,
         after_init: Optional[type] = None,
+        native_from=None,
         **kwargs,
     ):
         """
@@ -45,9 +46,28 @@ class GeometryProfile:
         For example `class SersicSph(Sersic, fixed={"ell_comps": (0.0, 0.0)})` gets a
         constructor with the signature of `Sersic` less `ell_comps`, which calls
         `Sersic.__init__` with `ell_comps=(0.0, 0.0)`. A class declared without any of
-        these keywords is left unchanged. See `autogalaxy.profiles._derive`.
+        these keywords is left unchanged. A profile parameterised by physical parameters
+        declares `native_from`, the function converting them to its shape's native
+        parameters (see `autogalaxy.profiles._derive.parameterised_init_from`).
+        See `autogalaxy.profiles._derive`.
         """
         super().__init_subclass__(**kwargs)
+
+        if native_from is not None:
+            if any(
+                keyword is not None
+                for keyword in (fixed, defaults, init_from, signature_from, after_init)
+            ):
+                raise TypeError(
+                    f"{cls.__qualname__} declares native_from with other derivation keywords."
+                )
+
+            from autogalaxy.profiles._derive import parameterised_init_from
+
+            cls.__init__, cls.__derivation__ = parameterised_init_from(
+                cls=cls, native_from=native_from
+            )
+            return
 
         if (
             fixed is None

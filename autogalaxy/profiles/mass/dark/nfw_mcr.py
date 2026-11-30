@@ -1,5 +1,3 @@
-from typing import Tuple
-
 from autogalaxy.profiles.mass.dark.nfw import NFWSph
 from autogalaxy.profiles.mass.dark.nfw import NFW
 from autogalaxy.profiles.mass.dark.nfw_mcr_scatter import (
@@ -9,61 +7,75 @@ from autogalaxy.profiles.mass.dark.nfw_mcr_scatter import (
 from autogalaxy.profiles.mass.dark import mcr_util
 
 
-class NFWMCRDuffySph(NFWSph):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        mass_at_200: float = 1e9,
-        redshift_object: float = 0.5,
-        redshift_source: float = 1.0,
-    ):
-        self.mass_at_200 = mass_at_200
-        self.redshift_object = redshift_object
-        self.redshift_source = redshift_source
+def _nfw_duffy_native_from(
+    mass_at_200: float = 1e9,
+    redshift_object: float = 0.5,
+    redshift_source: float = 1.0,
+):
+    """
+    The NFW `kappa_s` and `scale_radius` of a halo of mass `mass_at_200`, with its concentration from
+    the Duffy et al. (2008) mass-concentration relation.
 
-        (
-            kappa_s,
-            scale_radius,
-            radius_at_200,
-        ) = mcr_util.kappa_s_and_scale_radius_for_duffy(
-            mass_at_200=mass_at_200,
-            redshift_object=redshift_object,
-            redshift_source=redshift_source,
-        )
+    Parameters
+    ----------
+    mass_at_200
+        The mass of the halo within the radius enclosing 200 times the critical density of the Universe
+        at its redshift, in solar masses.
+    redshift_object
+        The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+    redshift_source
+        The redshift of the source, used to compute the critical surface density.
+    """
+    kappa_s, scale_radius, radius_at_200 = mcr_util.kappa_s_and_scale_radius_for_duffy(
+        mass_at_200=mass_at_200,
+        redshift_object=redshift_object,
+        redshift_source=redshift_source,
+    )
 
-        super().__init__(centre=centre, kappa_s=kappa_s, scale_radius=scale_radius)
+    return {"kappa_s": kappa_s, "scale_radius": scale_radius}
 
 
-class NFWMCRLudlow(NFW):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        ell_comps: Tuple[float, float] = (0.0, 0.0),
-        mass_at_200: float = 1e9,
-        redshift_object: float = 0.5,
-        redshift_source: float = 1.0,
-    ):
-        self.mass_at_200 = mass_at_200
-        self.redshift_object = redshift_object
-        self.redshift_source = redshift_source
+def _nfw_ludlow_without_scatter_native_from(
+    mass_at_200: float = 1e9,
+    redshift_object: float = 0.5,
+    redshift_source: float = 1.0,
+):
+    """
+    The NFW `kappa_s` and `scale_radius` of a halo of mass `mass_at_200`, with its concentration from
+    the Ludlow mass-concentration relation without scatter.
 
-        (
-            kappa_s,
-            scale_radius,
-            radius_at_200,
-        ) = mcr_util.kappa_s_and_scale_radius_for_ludlow(
-            mass_at_200=mass_at_200,
-            scatter_sigma=0.0,
-            redshift_object=redshift_object,
-            redshift_source=redshift_source,
-        )
+    Parameters
+    ----------
+    mass_at_200
+        The mass of the halo within the radius enclosing 200 times the critical density of the Universe
+        at its redshift, in solar masses.
+    redshift_object
+        The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+    redshift_source
+        The redshift of the source, used to compute the critical surface density.
+    """
+    kappa_s, scale_radius, radius_at_200 = mcr_util.kappa_s_and_scale_radius_for_ludlow(
+        mass_at_200=mass_at_200,
+        scatter_sigma=0.0,
+        redshift_object=redshift_object,
+        redshift_source=redshift_source,
+    )
 
-        super().__init__(
-            centre=centre,
-            ell_comps=ell_comps,
-            kappa_s=kappa_s,
-            scale_radius=scale_radius,
-        )
+    return {"kappa_s": kappa_s, "scale_radius": scale_radius}
+
+
+class NFWMCRDuffySph(NFWSph, native_from=_nfw_duffy_native_from):
+    """
+    The spherical NFW profile parameterised by its mass at 200 times the critical density, with its
+    concentration given by the Duffy et al. (2008) mass-concentration relation.
+    """
+
+
+class NFWMCRLudlow(NFW, native_from=_nfw_ludlow_without_scatter_native_from):
+    """
+    The elliptical NFW profile parameterised by its mass at 200 times the critical density, with its
+    concentration given by the Ludlow mass-concentration relation without scatter.
+    """
 
 
 class NFWMCRLudlowSph(NFWMCRScatterLudlowSph, fixed={"scatter_sigma": 0.0}):
@@ -71,4 +83,3 @@ class NFWMCRLudlowSph(NFWMCRScatterLudlowSph, fixed={"scatter_sigma": 0.0}):
     The spherical NFW profile parameterised by its mass at 200 times the critical density, with its
     concentration given by the Ludlow mass-concentration relation without scatter.
     """
-
