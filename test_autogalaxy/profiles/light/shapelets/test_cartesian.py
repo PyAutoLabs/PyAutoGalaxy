@@ -5,41 +5,27 @@ import pytest
 import autogalaxy as ag
 
 
-def test__image_2d_from__spherical__centred_at_origin__correct_values():
-    shapelet = ag.lp_linear.ShapeletCartesianSph(
-        n_y=2, n_x=3, centre=(0.0, 0.0), beta=1.0
-    )
+# fmt: off
+# profile_cls, kwargs, expected, rel
+@pytest.mark.parametrize(
+    "profile_cls, kwargs, expected, rel",
+    [
+        (ag.lp_linear.ShapeletCartesianSph, dict(centre=(0.0, 0.0)), np.array([0.1397, 0.0708009]), 1e-4),
+        (ag.lp_linear.ShapeletCartesianSph, dict(centre=(0.2, 0.4)), np.array([0.23733, -0.07913]), 1e-4),
+        (ag.lp_linear.ShapeletCartesian, dict(centre=(0.0, 0.0), ell_comps=(0.1, 0.2)), np.array([0.1066423886714124, 0.014346163370]), 1e-4),
+        (ag.lp_linear.ShapeletCartesian, dict(centre=(0.0, 0.0), ell_comps=(0.2, 0.3)), np.array([0.0322749900, -0.075487038]), 1e-4),
+    ],
+    ids=[
+        "spherical__centred_at_origin",
+        "spherical__offset_centre",
+        "elliptical__ell_comps_0p1_0p2",
+        "elliptical__ell_comps_0p2_0p3",
+    ],
+)
+# fmt: on
+def test__image_2d_from(profile_cls, kwargs, expected, rel):
+    shapelet = profile_cls(n_y=2, n_x=3, beta=1.0, **kwargs)
 
     image = shapelet.image_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0], [0.5, 0.25]]))
 
-    assert image == pytest.approx(np.array([0.1397, 0.0708009]), 1e-4)
-
-
-def test__image_2d_from__spherical__offset_centre__correct_values():
-    shapelet = ag.lp_linear.ShapeletCartesianSph(
-        n_y=2, n_x=3, centre=(0.2, 0.4), beta=1.0
-    )
-
-    image = shapelet.image_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0], [0.5, 0.25]]))
-
-    assert image == pytest.approx(np.array([0.23733, -0.07913]), 1e-4)
-
-
-def test__image_2d_from__elliptical__ell_comps_0p1_0p2__correct_values():
-    shapelet = ag.lp_linear.ShapeletCartesian(
-        n_y=2, n_x=3, centre=(0.0, 0.0), ell_comps=(0.1, 0.2), beta=1.0
-    )
-
-    image = shapelet.image_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0], [0.5, 0.25]]))
-
-    assert image == pytest.approx(np.array([0.1066423886714124, 0.014346163370]), 1e-4)
-
-
-def test__image_2d_from__elliptical__ell_comps_0p2_0p3__correct_values():
-    shapelet = ag.lp_linear.ShapeletCartesian(
-        n_y=2, n_x=3, centre=(0.0, 0.0), ell_comps=(0.2, 0.3), beta=1.0
-    )
-
-    image = shapelet.image_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0], [0.5, 0.25]]))
-
-    assert image == pytest.approx(np.array([0.0322749900, -0.075487038]), 1e-4)
+    assert image == pytest.approx(expected, rel)

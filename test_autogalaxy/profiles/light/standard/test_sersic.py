@@ -6,43 +6,28 @@ import autogalaxy as ag
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__image_2d_from__sersic_index_4__intensity_1__correct_value():
-    lp = ag.lp.Sersic(
-        ell_comps=(0.0, 0.0),
-        intensity=1.0,
-        effective_radius=0.6,
-        sersic_index=4.0,
-    )
+# fmt: off
+# kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, point, expected, rel",
+    [
+        (dict(ell_comps=(0.0, 0.0), intensity=1.0, effective_radius=0.6, sersic_index=4.0), [1.0, 0.0], 0.351797, 1e-3),
+        (dict(ell_comps=(0.0, 0.0), intensity=3.0, effective_radius=2.0, sersic_index=2.0), [1.5, 0.0], 4.90657319276, 1e-3),
+        (dict(ell_comps=(0.0, 0.333333), intensity=3.0, effective_radius=2.0, sersic_index=2.0), [1.0, 0.0], 5.38066670129, 1e-3),
+    ],
+    ids=[
+        "sersic_index_4__intensity_1",
+        "sersic_index_2__intensity_3",
+        "elliptical__ell_comps_nonzero",
+    ],
+)
+# fmt: on
+def test__image_2d_from(kwargs, point, expected, rel):
+    lp = ag.lp.Sersic(**kwargs)
 
-    image = lp.image_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
+    image = lp.image_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert image == pytest.approx(0.351797, 1e-3)
-
-
-def test__image_2d_from__sersic_index_2__intensity_3__correct_value():
-    lp = ag.lp.Sersic(
-        ell_comps=(0.0, 0.0),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-    )
-
-    image = lp.image_2d_from(grid=ag.Grid2DIrregular([[1.5, 0.0]]))
-
-    assert image == pytest.approx(4.90657319276, 1e-3)
-
-
-def test__image_2d_from__elliptical__ell_comps_nonzero__correct_value():
-    lp = ag.lp.Sersic(
-        ell_comps=(0.0, 0.333333),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-    )
-
-    image = lp.image_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-
-    assert image == pytest.approx(5.38066670129, 1e-3)
+    assert image == pytest.approx(expected, rel)
 
 
 def test__image_2d_from__spherical_profile__matches_elliptical_with_zero_ellipticity():
@@ -88,4 +73,3 @@ def test__image_2d_from__cartesian_radii_match_transformed_reference_frame(
     assert image.array == pytest.approx(
         image_via_transformed_grid.array, rel=2.0e-12, abs=2.0e-12
     )
-
