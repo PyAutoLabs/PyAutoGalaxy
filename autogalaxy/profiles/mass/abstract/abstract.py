@@ -39,6 +39,75 @@ class MassProfile(EllProfile):
         """
         super().__init__(centre=centre, ell_comps=ell_comps)
 
+    def mge_spec(self, quantity: str, xp=np):
+        """
+        How this profile's `quantity` is computed via a multi-Gaussian expansion (MGE): an
+        `MGESpec` giving the Gaussian widths, their ellipticity convention and whether the
+        3D density is decomposed.
+
+        A profile that computes a quantity via the MGE overrides this method, and its
+        public method (for example `potential_2d_from`) calls `_potential_2d_via_mge_from`.
+
+        Parameters
+        ----------
+        quantity
+            `"deflections"`, `"convergence"` or `"potential"`.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not compute its {quantity} via an MGE decomposition."
+        )
+
+    def _mge_decomposer(self):
+        from autogalaxy.profiles.mass.abstract.mge import MGEDecomposer
+
+        return MGEDecomposer(mass_profile=self)
+
+    def deflections_2d_via_mge_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        """
+        The deflection angles of this profile via its MGE decomposition (see `mge_spec`).
+        """
+        spec = self.mge_spec("deflections", xp=xp)
+
+        return self._mge_decomposer().deflections_2d_via_mge_from(
+            grid=grid,
+            xp=xp,
+            sigma_log_list=spec.sigmas_from(xp=xp),
+            ellipticity_convention=spec.ellipticity_convention,
+            three_D=spec.three_D,
+        )
+
+    def _convergence_2d_via_mge_from(self, grid: aa.type.Grid2DLike, xp=np):
+        """
+        The convergence of this profile via its MGE decomposition (see `mge_spec`).
+
+        Undecorated: the profile's public `convergence_2d_from` carries the decorators.
+        """
+        spec = self.mge_spec("convergence", xp=xp)
+
+        return self._mge_decomposer().convergence_2d_via_mge_from(
+            grid=grid,
+            xp=xp,
+            sigma_log_list=spec.sigmas_from(xp=xp),
+            ellipticity_convention=spec.ellipticity_convention,
+            three_D=spec.three_D,
+        )
+
+    def _potential_2d_via_mge_from(self, grid: aa.type.Grid2DLike, xp=np):
+        """
+        The lensing potential of this profile via its MGE decomposition (see `mge_spec`).
+
+        Undecorated: the profile's public `potential_2d_from` carries the decorators.
+        """
+        spec = self.mge_spec("potential", xp=xp)
+
+        return self._mge_decomposer().potential_2d_via_mge_from(
+            grid=grid,
+            xp=xp,
+            sigma_log_list=spec.sigmas_from(xp=xp),
+            ellipticity_convention=spec.ellipticity_convention,
+            three_D=spec.three_D,
+        )
+
     @staticmethod
     def radial_deflection_from(r, params, xp):
         raise NotImplementedError(

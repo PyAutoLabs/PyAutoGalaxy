@@ -208,6 +208,51 @@ def _spherical_mge_deflections_from(grid, amps, sigmas, xp=np):
     return xp.vstack((factor * y, factor * x)).T
 
 
+class MGESpec:
+    def __init__(
+        self,
+        radii_min: float,
+        radii_max: float,
+        total_gaussians: int,
+        ellipticity_convention: str,
+        three_D: bool,
+    ):
+        """
+        How a mass profile is decomposed into Gaussians: the range and number of the
+        log-spaced Gaussian widths, the ellipticity convention of the widths and whether
+        the 3D density (rather than the projected convergence) is decomposed.
+
+        A mass profile returns one from `MassProfile.mge_spec` for each quantity it
+        computes via the MGE, and `MassProfile` builds the `MGEDecomposer` from it.
+
+        Parameters
+        ----------
+        radii_min
+            The width of the narrowest Gaussian.
+        radii_max
+            The width of the widest Gaussian.
+        total_gaussians
+            The number of Gaussians, log-spaced in width between `radii_min` and `radii_max`.
+        ellipticity_convention
+            The convention of the Gaussian widths: `"major"`, `"circularised"` or `"minor"`.
+        three_D
+            Whether the 3D density is decomposed (True) or the projected convergence (False).
+        """
+        self.radii_min = radii_min
+        self.radii_max = radii_max
+        self.total_gaussians = total_gaussians
+        self.ellipticity_convention = ellipticity_convention
+        self.three_D = three_D
+
+    def sigmas_from(self, xp=np):
+        """
+        The widths of the Gaussians, log-spaced from `radii_min` to `radii_max`.
+        """
+        return xp.exp(
+            xp.linspace(xp.log(self.radii_min), xp.log(self.radii_max), self.total_gaussians)
+        )
+
+
 class MGEDecomposer:
     r"""
     Multi-Gaussian Expansion (MGE) decomposer for arbitrary mass profiles.

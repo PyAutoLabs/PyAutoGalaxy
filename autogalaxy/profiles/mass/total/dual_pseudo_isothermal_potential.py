@@ -237,16 +237,25 @@ class dPIEPotential(MassProfile):
     @aa.decorators.to_array
     @aa.decorators.transform
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        from autogalaxy.profiles.mass.abstract.mge import MGEDecomposer
+        return self._potential_2d_via_mge_from(grid=grid, xp=xp)
 
-        radii_min = max(self.ra, 0.001) / 10.0
-        radii_max = self.rs * 20.0
-        sigmas = xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 30))
-        mge_decomp = MGEDecomposer(mass_profile=self)
-        return mge_decomp.potential_2d_via_mge_from(
-            grid=grid, xp=xp, sigma_log_list=sigmas,
-            ellipticity_convention="major", three_D=False,
-        )
+    def mge_spec(self, quantity: str, xp=np):
+        """
+        The potential is computed via an MGE of the projected convergence, with 30
+        Gaussians from `max(ra, 0.001) / 10` to `20 * rs`.
+        """
+        from autogalaxy.profiles.mass.abstract.mge import MGESpec
+
+        if quantity == "potential":
+            return MGESpec(
+                radii_min=max(self.ra, 0.001) / 10.0,
+                radii_max=self.rs * 20.0,
+                total_gaussians=30,
+                ellipticity_convention="major",
+                three_D=False,
+            )
+
+        return super().mge_spec(quantity=quantity, xp=xp)
 
 
 class dPIEPotentialSph(dPIEPotential, fixed={"ell_comps": (0.0, 0.0)}):
@@ -353,17 +362,3 @@ class dPIEPotentialSph(dPIEPotential, fixed={"ell_comps": (0.0, 0.0)}):
 
         return self._convergence(xp.sqrt(radsq), xp)
 
-    @aa.over_sample
-    @aa.decorators.to_array
-    @aa.decorators.transform
-    def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        from autogalaxy.profiles.mass.abstract.mge import MGEDecomposer
-
-        radii_min = max(self.ra, 0.001) / 10.0
-        radii_max = self.rs * 20.0
-        sigmas = xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 30))
-        mge_decomp = MGEDecomposer(mass_profile=self)
-        return mge_decomp.potential_2d_via_mge_from(
-            grid=grid, xp=xp, sigma_log_list=sigmas,
-            ellipticity_convention="major", three_D=False,
-        )

@@ -3,7 +3,6 @@ import numpy as np
 import autoarray as aa
 
 from autogalaxy.profiles.mass.dark.abstract import AbstractgNFW
-from autogalaxy.profiles.mass import MGEDecomposer
 
 
 class gNFW(AbstractgNFW):
@@ -48,28 +47,33 @@ class gNFW(AbstractgNFW):
         the central point-like term for the mass inside the smallest Gaussian (see
         :meth:`_inner_mass_deficit_from`).
         """
-        mge_decomp = MGEDecomposer(mass_profile=self)
-
-        deflections_via_mge = mge_decomp.deflections_2d_via_mge_from(
-            grid=grid,
-            xp=xp,
-            sigma_log_list=self._mge_sigmas_from(xp=xp),
-            ellipticity_convention="major",
-            three_D=True,
-        )
+        deflections_via_mge = super().deflections_2d_via_mge_from(grid=grid, xp=xp)
 
         return deflections_via_mge + self._deflections_2d_inner_mass_from(
             grid=grid, xp=xp
         )
 
+    def mge_spec(self, quantity: str, xp=np):
+        """
+        Every quantity is computed via an MGE of the 3D density, with 30 Gaussians from
+        `scale_radius / 20000` to `200 * scale_radius`; the deflections and potential add
+        the term for the mass inside the narrowest Gaussian (see `_inner_mass_deficit_from`).
+        """
+        from autogalaxy.profiles.mass.abstract.mge import MGESpec
+
+        return MGESpec(
+            radii_min=self.scale_radius / 20000.0,
+            radii_max=self.scale_radius * 200.0,
+            total_gaussians=30,
+            ellipticity_convention="major",
+            three_D=True,
+        )
+
     def _mge_sigmas_from(self, xp=np):
         """
-        The widths of the 30 log-spaced Gaussians of the MGE decomposition of the 3D
-        density, from ``scale_radius / 20000`` to ``200 * scale_radius``.
+        The widths of the Gaussians of the MGE decomposition (see `mge_spec`).
         """
-        radii_min = self.scale_radius / 20000.0
-        radii_max = self.scale_radius * 200.0
-        return xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 30))
+        return self.mge_spec("deflections", xp=xp).sigmas_from(xp=xp)
 
     def _enclosed_mass_3d_from(self, radius, xp=np):
         r"""
@@ -137,7 +141,7 @@ class gNFW(AbstractgNFW):
         """
         sigmas = self._mge_sigmas_from(xp=xp)
 
-        amps, _ = MGEDecomposer(mass_profile=self).decompose_convergence_via_mge(
+        amps, _ = self._mge_decomposer().decompose_convergence_via_mge(
             sigma_log_list=sigmas, three_D=True, xp=xp
         )
 
@@ -222,15 +226,7 @@ class gNFW(AbstractgNFW):
         closed-form elliptical potential. The MGE decomposer expands the 3D density into a
         Gaussian sum and integrates each Gaussian's analytic potential.
         """
-        mge_decomp = MGEDecomposer(mass_profile=self)
-
-        potential_mge = mge_decomp.potential_2d_via_mge_from(
-            grid=grid,
-            xp=xp,
-            sigma_log_list=self._mge_sigmas_from(xp=xp),
-            ellipticity_convention="major",
-            three_D=True,
-        )
+        potential_mge = self._potential_2d_via_mge_from(grid=grid, xp=xp)
 
         return potential_mge + self._potential_2d_inner_mass_from(grid=grid, xp=xp)
 

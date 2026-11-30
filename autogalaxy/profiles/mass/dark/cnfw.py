@@ -3,7 +3,6 @@ import numpy as np
 from typing import Tuple
 
 from autogalaxy.profiles.mass.dark.abstract import AbstractgNFW
-from autogalaxy.profiles.mass.abstract.mge import MGEDecomposer
 
 import autoarray as aa
 from autogalaxy.profiles import validate
@@ -188,22 +187,20 @@ class cNFW(AbstractgNFW):
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         return self.deflections_2d_via_mge_from(grid=grid, xp=xp, **kwargs)
 
-    def deflections_2d_via_mge_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        radii_min = self.scale_radius / 1000.0
-        radii_max = self.scale_radius * 200.0
-        log_sigmas = xp.linspace(xp.log(radii_min), xp.log(radii_max), 20)
-        sigmas = xp.exp(log_sigmas)
+    def mge_spec(self, quantity: str, xp=np):
+        """
+        Every quantity is computed via an MGE of the 3D density, with 20 Gaussians from
+        `scale_radius / 1000` to `200 * scale_radius`.
+        """
+        from autogalaxy.profiles.mass.abstract.mge import MGESpec
 
-        mge_decomp = MGEDecomposer(mass_profile=self)
-
-        deflections_via_mge = mge_decomp.deflections_2d_via_mge_from(
-            grid=grid,
-            xp=xp,
-            sigma_log_list=sigmas,
+        return MGESpec(
+            radii_min=self.scale_radius / 1000.0,
+            radii_max=self.scale_radius * 200.0,
+            total_gaussians=20,
             ellipticity_convention="major",
             three_D=True,
         )
-        return deflections_via_mge
 
     def density_3d_func(self, r, xp=np):
 
@@ -244,15 +241,12 @@ class cNFW(AbstractgNFW):
         # array return would warn (and eventually error) on the array->scalar conversion.
         scalar_input = xp.ndim(radii) == 0
         radii = xp.atleast_1d(radii)
-        radii_min = self.scale_radius / 1000.0
-        radii_max = self.scale_radius * 200.0
-        sigmas = xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 20))
-        mge_decomp = MGEDecomposer(mass_profile=self)
-        convergence = mge_decomp._convergence_2d_via_mge_from(
+        spec = self.mge_spec("convergence", xp=xp)
+        convergence = self._mge_decomposer()._convergence_2d_via_mge_from(
             grid_radii=radii,
             xp=xp,
-            sigma_log_list=sigmas,
-            three_D=True,
+            sigma_log_list=spec.sigmas_from(xp=xp),
+            three_D=spec.three_D,
             sigmas_factor=1.0,
         )
         return convergence[0] if scalar_input else convergence
@@ -261,33 +255,13 @@ class cNFW(AbstractgNFW):
     @aa.decorators.to_array
     @aa.decorators.transform
     def convergence_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        radii_min = self.scale_radius / 1000.0
-        radii_max = self.scale_radius * 200.0
-        sigmas = xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 20))
-        mge_decomp = MGEDecomposer(mass_profile=self)
-        return mge_decomp.convergence_2d_via_mge_from(
-            grid=grid,
-            xp=xp,
-            sigma_log_list=sigmas,
-            ellipticity_convention="major",
-            three_D=True,
-        )
+        return self._convergence_2d_via_mge_from(grid=grid, xp=xp)
 
     @aa.over_sample
     @aa.decorators.to_array
     @aa.decorators.transform
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        radii_min = self.scale_radius / 1000.0
-        radii_max = self.scale_radius * 200.0
-        sigmas = xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 20))
-        mge_decomp = MGEDecomposer(mass_profile=self)
-        return mge_decomp.potential_2d_via_mge_from(
-            grid=grid,
-            xp=xp,
-            sigma_log_list=sigmas,
-            ellipticity_convention="major",
-            three_D=True,
-        )
+        return self._potential_2d_via_mge_from(grid=grid, xp=xp)
 
 
 class cNFWSph(cNFW, fixed={"ell_comps": (0.0, 0.0)}):
@@ -390,34 +364,3 @@ class cNFWSph(cNFW, fixed={"ell_comps": (0.0, 0.0)}):
         """
         return r * cNFWSph.deflection_over_radius_from(r, params, xp)
 
-    @aa.over_sample
-    @aa.decorators.to_array
-    @aa.decorators.transform
-    def convergence_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        radii_min = self.scale_radius / 1000.0
-        radii_max = self.scale_radius * 200.0
-        sigmas = xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 20))
-        mge_decomp = MGEDecomposer(mass_profile=self)
-        return mge_decomp.convergence_2d_via_mge_from(
-            grid=grid,
-            xp=xp,
-            sigma_log_list=sigmas,
-            ellipticity_convention="major",
-            three_D=True,
-        )
-
-    @aa.over_sample
-    @aa.decorators.to_array
-    @aa.decorators.transform
-    def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        radii_min = self.scale_radius / 1000.0
-        radii_max = self.scale_radius * 200.0
-        sigmas = xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 20))
-        mge_decomp = MGEDecomposer(mass_profile=self)
-        return mge_decomp.potential_2d_via_mge_from(
-            grid=grid,
-            xp=xp,
-            sigma_log_list=sigmas,
-            ellipticity_convention="major",
-            three_D=True,
-        )
