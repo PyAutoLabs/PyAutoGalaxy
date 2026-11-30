@@ -30,7 +30,7 @@ identifier of a model built from it are those of the hand-written class it repla
 
 import inspect
 import re
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 _EMPTY = inspect.Parameter.empty
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
@@ -44,6 +44,7 @@ class Derivation:
         fixed: Dict[str, object],
         defaults: Dict[str, object],
         after_init: Optional[type],
+        native_from: Optional[Callable] = None,
     ):
         """
         The record of how a profile class's constructor was derived, stored on the
@@ -63,12 +64,16 @@ class Derivation:
         after_init
             A class whose constructor is called after the parents', with its parameters
             placed at the front of the derived signature.
+        native_from
+            For a parameterised profile, the function converting its own parameters to the
+            native parameters of its shape (see `parameterised_init_from`).
         """
         self.init_from = init_from
         self.signature_from = signature_from
         self.fixed = fixed
         self.defaults = defaults
         self.after_init = after_init
+        self.native_from = native_from
 
     def __repr__(self):
         parents = ", ".join(cls.__qualname__ for cls in self.init_from)
@@ -160,6 +165,7 @@ def _docstring_from(
     cls: type,
     names: Tuple[str, ...],
     after_init: Optional[type],
+    extra_docs: Tuple[str, ...] = (),
 ) -> str:
     """
     The docstring of a derived constructor.
@@ -168,8 +174,9 @@ def _docstring_from(
     constructor docstring) with a single `Parameters` section for the parameters of
     the signature, placed before any later sections of the class docstring such as
     `References`. Each parameter's entry is the first one found in the class
-    docstring's own `Parameters` section, then in the documentation of `after_init`,
-    then in the constructors of the classes of the MRO.
+    docstring's own `Parameters` section, then in `extra_docs` (for example the
+    docstring of a parameterised profile's `native_from` function), then in the
+    documentation of `after_init`, then in the constructors of the classes of the MRO.
     """
     if cls.__doc__:
         summary, own_entries, after = _sections_from(cls.__doc__)
@@ -182,15 +189,16 @@ def _docstring_from(
         )
 
     sources = ([after_init] if after_init is not None else []) + list(cls.__mro__[1:])
+    docs = list(extra_docs) + [source.__init__.__doc__ for source in sources]
 
     entries = []
 
     for name in names:
         description = own_entries.get(name)
-        for source in sources:
+        for doc in docs:
             if description is not None:
                 break
-            description = _parameter_docs_from(source.__init__.__doc__).get(name)
+            description = _parameter_docs_from(doc).get(name)
         entries.append(f"{name}\n{description}" if description else name)
 
     doc = summary
@@ -316,6 +324,121 @@ def derived_init_from(
         fixed=fixed,
         defaults=defaults,
         after_init=after_init,
+    )
+
+    return init, derivation
+
+
+_GEOMETRY_PARAMETERS = ("centre", "ell_comps")
+
+
+def parameterised_init_from(cls: type, native_from: Callable):
+    """
+    The constructor of a profile parameterised by physical parameters that a function
+    converts to the native parameters of its shape, and the record of the derivation.
+
+    For example the NFW profile parameterised by its mass at 200 times the critical
+    density declares its shape and one pure function::
+
+        def native_from(mass_at_200: float = 1e9, redshift_object: float = 0.5, ...):
+            kappa_s, scale_radius, _ = mcr_util.kappa_s_and_scale_radius_for_duffy(...)
+            return {"kappa_s": kappa_s, "scale_radius": scale_radius}
+
+        class NFWMCRDuffySph(NFWSph, native_from=native_from):
+            ...
+
+    The signature is the shape's leading geometry parameters (`centre`, and `ell_comps`
+    for an elliptical shape) followed by the function's parameters, with their defaults
+    and annotations. The constructor stores the function's parameters that the shape
+    does not take, in their declared order, then calls the shape with the geometry and
+    the native parameters the function returns. A parameter the shape also takes (for
+    example a gNFW's `inner_slope`) is passed to the shape through the returned dict,
+    which stores it.
+
+    Parameters
+    ----------
+    cls
+        The class being declared. Its first base class is the shape.
+    native_from
+        The function converting the class's own parameters to a dict of the shape's native
+        parameters.
+    """
+    shape = cls.__bases__[0]
+
+    shape_parameters = _parameters_of(shape)
+    shape_names = {parameter.name for parameter in shape_parameters}
+
+    geometry = []
+    for parameter in shape_parameters:
+        if parameter.name not in _GEOMETRY_PARAMETERS:
+            break
+        geometry.append(parameter)
+
+    own = list(inspect.signature(native_from).parameters.values())
+
+    for parameter in own:
+        if parameter.kind in _VARIADIC:
+            raise TypeError(
+                f"The native_from function of {cls.__qualname__} takes *args or **kwargs."
+            )
+        if parameter.name in _GEOMETRY_PARAMETERS:
+            raise TypeError(
+                f"The native_from function of {cls.__qualname__} takes {parameter.name}, "
+                f"which the shape's constructor receives directly."
+            )
+
+    signature = geometry + own
+    stored = [parameter.name for parameter in own if parameter.name not in shape_names]
+
+    namespace = {"_shape": shape, "_native_from": native_from}
+
+    arguments = []
+    for parameter in signature:
+        argument = parameter.name
+        if parameter.annotation is not _EMPTY:
+            namespace[f"_annotation_{parameter.name}"] = parameter.annotation
+            argument += f": _annotation_{parameter.name}"
+        if parameter.default is not _EMPTY:
+            namespace[f"_default_{parameter.name}"] = parameter.default
+            argument += f" = _default_{parameter.name}"
+        arguments.append(argument)
+
+    body = [f"    self.{name} = {name}" for name in stored]
+    body.append(
+        "    _native = _native_from("
+        + ", ".join(f"{p.name}={p.name}" for p in own)
+        + ")"
+    )
+    body.append(
+        "    _shape.__init__(self, "
+        + "".join(f"{p.name}={p.name}, " for p in geometry)
+        + "**_native)"
+    )
+
+    source = f"def __init__(self, {', '.join(arguments)}):\n" + "\n".join(body) + "\n"
+
+    exec(
+        compile(source, f"<derived {cls.__module__}.{cls.__qualname__}>", "exec"),
+        namespace,
+    )
+
+    init = namespace["__init__"]
+    init.__module__ = cls.__module__
+    init.__qualname__ = f"{cls.__qualname__}.__init__"
+    init.__doc__ = _docstring_from(
+        cls=cls,
+        names=tuple(parameter.name for parameter in signature),
+        after_init=None,
+        extra_docs=(native_from.__doc__,),
+    )
+
+    derivation = Derivation(
+        init_from=(shape,),
+        signature_from=shape,
+        fixed={},
+        defaults={},
+        after_init=None,
+        native_from=native_from,
     )
 
     return init, derivation

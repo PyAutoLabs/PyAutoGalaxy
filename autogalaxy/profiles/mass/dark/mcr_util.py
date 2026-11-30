@@ -1,6 +1,49 @@
 import numpy as np
 
 
+def lensing_units_from(redshift_object, redshift_source, cosmology=None, xp=np):
+    """
+    The cosmological quantities that convert a halo's physical parameters into lensing
+    units, for a halo at `redshift_object` lensing a source at `redshift_source`.
+
+    Parameters
+    ----------
+    redshift_object
+        The redshift of the halo.
+    redshift_source
+        The redshift of the source.
+    cosmology
+        The cosmology; `Planck15` if not given.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+
+    Returns
+    -------
+    critical_density
+        The critical density of the Universe at `redshift_object`, in solar masses per kpc^3.
+    critical_surface_density
+        The critical surface density for lensing between the two redshifts, in solar masses per kpc^2.
+    kpc_per_arcsec
+        The proper kpc per arcsecond at `redshift_object`.
+    """
+    if cosmology is None:
+        from autogalaxy.cosmology.model import Planck15
+
+        cosmology = Planck15()
+
+    critical_density = cosmology.critical_density(redshift_object, xp=xp)
+    critical_surface_density = (
+        cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
+            redshift_0=redshift_object,
+            redshift_1=redshift_source,
+            xp=xp,
+        )
+    )
+    kpc_per_arcsec = cosmology.kpc_per_arcsec_from(redshift=redshift_object, xp=xp)
+
+    return critical_density, critical_surface_density, kpc_per_arcsec
+
+
 def radius_at_200_arcsec_from(radius_at_200, redshift_object):
     """
     Converts ``radius_at_200`` as returned by the ``kappa_s_and_scale_radius_for_*`` helpers (kpc)
@@ -31,24 +74,12 @@ def kappa_s_and_scale_radius_for_duffy(mass_at_200, redshift_object, redshift_so
     Returns ``(kappa_s, scale_radius, radius_at_200)`` with ``scale_radius`` in arcseconds and
     ``radius_at_200`` in kpc.
     """
-    from autogalaxy.cosmology.model import Planck15
-
-    cosmology = Planck15()
-
-    # Msun / kpc^3  (no units conversion needed)
-    cosmic_average_density = cosmology.critical_density(redshift_object, xp=np)
-
-    # Msun / kpc^2
-    critical_surface_density = (
-        cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
-            redshift_0=redshift_object,
-            redshift_1=redshift_source,
-            xp=np,
+    # Msun / kpc^3, Msun / kpc^2, kpc / arcsec
+    cosmic_average_density, critical_surface_density, kpc_per_arcsec = (
+        lensing_units_from(
+            redshift_object=redshift_object, redshift_source=redshift_source, xp=np
         )
     )
-
-    # kpc / arcsec
-    kpc_per_arcsec = cosmology.kpc_per_arcsec_from(redshift=redshift_object, xp=np)
 
     # r200 in kpc
     radius_at_200 = (
@@ -117,15 +148,14 @@ def ludlow16_cosmology(mass_at_200, redshift_object, redshift_source, xp=np):
         **PLANCK15_COSMOLOGY,
     )
 
-    cosmic_average_density = cosmology.critical_density(redshift_object, xp=xp)
-    critical_surface_density = (
-        cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
-            redshift_0=redshift_object,
-            redshift_1=redshift_source,
+    cosmic_average_density, critical_surface_density, kpc_per_arcsec = (
+        lensing_units_from(
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
             xp=xp,
         )
     )
-    kpc_per_arcsec = cosmology.kpc_per_arcsec_from(redshift=redshift_object, xp=xp)
 
     return (
         concentration,

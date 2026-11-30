@@ -3,6 +3,7 @@ from typing import Tuple
 
 from autogalaxy.profiles.mass.dark.gnfw import gNFWSph
 from autogalaxy import cosmology as cosmo
+from autogalaxy.profiles.mass.dark import mcr_util
 
 
 def is_jax(x):
@@ -119,21 +120,15 @@ def kappa_s_and_scale_radius(
     gamma = inner_slope
     concentration = (2.0 - gamma) * c_2  # gNFW concentration (your definition)
 
-    critical_density = cosmology.critical_density(
-        redshift_object, xp=xp
-    )  # Msun / kpc^3
-
-    critical_surface_density = (
-        cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
-            redshift_0=redshift_object,
-            redshift_1=redshift_source,
+    # Msun / kpc^3, Msun / kpc^2, kpc / arcsec
+    critical_density, critical_surface_density, kpc_per_arcsec = (
+        mcr_util.lensing_units_from(
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
             xp=xp,
         )
-    )  # Msun / kpc^2
-
-    kpc_per_arcsec = cosmology.kpc_per_arcsec_from(
-        redshift=redshift_object, xp=xp
-    )  # kpc / arcsec
+    )
 
     # Bryan & Norman (1998) overdensity if overdens == 0
     x = cosmology.Om(redshift_object, xp=xp) - 1.0
