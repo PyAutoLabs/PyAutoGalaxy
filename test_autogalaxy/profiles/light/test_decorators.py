@@ -26,67 +26,51 @@ class MockLightProfileOperated(ag.lp_operated.LightProfileOperated):
         return np.ones(shape=(3, 3))
 
 
-def test__image_2d_from__standard_profile__operated_only_none__returns_image():
-    grid = ag.Grid2D.uniform(shape_native=(3, 3), pixel_scales=1.0)
-
-    lp = ag.lp.Gaussian()
-
-    lp_image_2d = lp.image_2d_from(grid=grid)
-    image_2d = lp.image_2d_from(grid=grid)
-
-    assert image_2d == pytest.approx(lp_image_2d.array, 1.0e-4)
-
-
-def test__image_2d_from__standard_profile__operated_only_true__returns_zeros():
-    grid = ag.Grid2D.uniform(shape_native=(3, 3), pixel_scales=1.0)
-
-    lp = ag.lp.Gaussian()
-
-    image_2d = lp.image_2d_from(grid=grid, operated_only=True)
-
-    assert image_2d == pytest.approx(np.zeros(shape=(9,)), 1.0e-4)
-
-
-def test__image_2d_from__standard_profile__operated_only_false__returns_image():
-    grid = ag.Grid2D.uniform(shape_native=(3, 3), pixel_scales=1.0)
-
-    lp = ag.lp.Gaussian()
-
-    lp_image_2d = lp.image_2d_from(grid=grid)
-    image_2d = lp.image_2d_from(grid=grid, operated_only=False)
-
-    assert image_2d == pytest.approx(lp_image_2d.array, 1.0e-4)
-
-
-def test__image_2d_from__operated_profile__operated_only_none__returns_image():
+# profile_cls, operated_only
+@pytest.mark.parametrize(
+    "profile_cls, operated_only",
+    [
+        (ag.lp.Gaussian, None),
+        (ag.lp.Gaussian, False),
+        (ag.lp_operated.Gaussian, None),
+        (ag.lp_operated.Gaussian, True),
+    ],
+    ids=[
+        "standard_profile__operated_only_none",
+        "standard_profile__operated_only_false",
+        "operated_profile__operated_only_none",
+        "operated_profile__operated_only_true",
+    ],
+)
+def test__image_2d_from__returns_image(profile_cls, operated_only):
     grid = ag.Grid2D.uniform(shape_native=(3, 3), pixel_scales=1.0)
 
     lp_standard = ag.lp.Gaussian()
     lp_image_2d = lp_standard.image_2d_from(grid=grid)
 
-    lp = ag.lp_operated.Gaussian()
-    image_2d = lp.image_2d_from(grid=grid)
+    lp = profile_cls()
+    image_2d = lp.image_2d_from(grid=grid, operated_only=operated_only)
 
     assert image_2d == pytest.approx(lp_image_2d.array, 1.0e-4)
 
 
-def test__image_2d_from__operated_profile__operated_only_true__returns_image():
+# profile_cls, operated_only
+@pytest.mark.parametrize(
+    "profile_cls, operated_only",
+    [
+        (ag.lp.Gaussian, True),
+        (ag.lp_operated.Gaussian, False),
+    ],
+    ids=[
+        "standard_profile__operated_only_true",
+        "operated_profile__operated_only_false",
+    ],
+)
+def test__image_2d_from__returns_zeros(profile_cls, operated_only):
     grid = ag.Grid2D.uniform(shape_native=(3, 3), pixel_scales=1.0)
 
-    lp_standard = ag.lp.Gaussian()
-    lp_image_2d = lp_standard.image_2d_from(grid=grid)
+    lp = profile_cls()
 
-    lp = ag.lp_operated.Gaussian()
-    image_2d = lp.image_2d_from(grid=grid, operated_only=True)
-
-    assert image_2d == pytest.approx(lp_image_2d.array, 1.0e-4)
-
-
-def test__image_2d_from__operated_profile__operated_only_false__returns_zeros():
-    grid = ag.Grid2D.uniform(shape_native=(3, 3), pixel_scales=1.0)
-
-    lp = ag.lp_operated.Gaussian()
-
-    image_2d = lp.image_2d_from(grid=grid, operated_only=False)
+    image_2d = lp.image_2d_from(grid=grid, operated_only=operated_only)
 
     assert image_2d == pytest.approx(np.zeros(shape=(9,)), 1.0e-4)

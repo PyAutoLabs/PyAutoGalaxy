@@ -7,43 +7,24 @@ import autogalaxy as ag
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__image_2d_from__circular__correct_value():
-    lp = ag.lp.Chameleon(
-        ell_comps=(0.0, 0.0),
-        intensity=1.0,
-        core_radius_0=0.1,
-        core_radius_1=0.3,
-    )
+# fmt: off
+# kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, point, expected, rel",
+    [
+        (dict(ell_comps=(0.0, 0.0), intensity=1.0, core_radius_0=0.1, core_radius_1=0.3), [0.0, 1.0], 0.018605, 1e-3),
+        (dict(ell_comps=(0.5, 0.0), intensity=3.0, core_radius_0=0.2, core_radius_1=0.4), [0.0, 1.5], 0.0078149, 1e-3),
+        (dict(ell_comps=(0.0, 0.333333), intensity=3.0, core_radius_0=0.2, core_radius_1=0.4), [1.0, 0.0], 0.024993, 1e-3),
+    ],
+    ids=["circular", "ell_comps_0p5_0__intensity_3", "ell_comps_0_333__intensity_3"],
+)
+# fmt: on
+def test__image_2d_from(kwargs, point, expected, rel):
+    lp = ag.lp.Chameleon(**kwargs)
 
-    image = lp.image_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
+    image = lp.image_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert image == pytest.approx(0.018605, 1e-3)
-
-
-def test__image_2d_from__ell_comps_0p5_0__intensity_3__correct_value():
-    lp = ag.lp.Chameleon(
-        ell_comps=(0.5, 0.0),
-        intensity=3.0,
-        core_radius_0=0.2,
-        core_radius_1=0.4,
-    )
-
-    image = lp.image_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.5]]))
-
-    assert image == pytest.approx(0.0078149, 1e-3)
-
-
-def test__image_2d_from__ell_comps_0_333__intensity_3__correct_value():
-    lp = ag.lp.Chameleon(
-        ell_comps=(0.0, 0.333333),
-        intensity=3.0,
-        core_radius_0=0.2,
-        core_radius_1=0.4,
-    )
-
-    image = lp.image_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-
-    assert image == pytest.approx(0.024993, 1e-3)
+    assert image == pytest.approx(expected, rel)
 
 
 def test__image_2d_from__spherical_profile__matches_elliptical_with_zero_ellipticity():

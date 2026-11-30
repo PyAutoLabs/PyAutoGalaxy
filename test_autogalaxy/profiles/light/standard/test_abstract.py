@@ -27,25 +27,45 @@ def luminosity_from_radius_and_profile(radius, profile):
     )
 
 
-def test__luminosity_within_circle__radius_0p5__matches_analytic_value():
+# radius, rel
+@pytest.mark.parametrize(
+    "radius, rel",
+    [
+        (0.5, 1e-3),
+        (1.0, 0.02),
+    ],
+    ids=["radius_0p5", "radius_1p0"],
+)
+def test__luminosity_within_circle__matches_analytic_value(radius, rel):
     sersic = ag.lp.SersicSph(intensity=3.0, effective_radius=2.0, sersic_index=2.0)
 
-    luminosity_analytic = luminosity_from_radius_and_profile(radius=0.5, profile=sersic)
-    luminosity_integral = sersic.luminosity_within_circle_from(radius=0.5)
+    luminosity_analytic = luminosity_from_radius_and_profile(
+        radius=radius, profile=sersic
+    )
+    luminosity_integral = sersic.luminosity_within_circle_from(radius=radius)
 
-    assert luminosity_analytic == pytest.approx(luminosity_integral, 1e-3)
-
-
-def test__luminosity_within_circle__radius_1p0__matches_gridded_calculation():
-    sersic = ag.lp.SersicSph(intensity=3.0, effective_radius=2.0, sersic_index=2.0)
-
-    luminosity_grid = luminosity_from_radius_and_profile(radius=1.0, profile=sersic)
-    luminosity_integral = sersic.luminosity_within_circle_from(radius=1.0)
-
-    assert luminosity_grid == pytest.approx(luminosity_integral, 0.02)
+    assert luminosity_analytic == pytest.approx(luminosity_integral, rel)
 
 
-def test__image_2d_from__over_sample_size_1__returns_expected_pixel_value():
+# kwargs, over_sample_size, expected
+@pytest.mark.parametrize(
+    "kwargs, over_sample_size, expected",
+    [
+        (dict(intensity=1.0), 1, [0.15987224303572964]),
+        (dict(intensity=1.0), 2, [0.17481917, 0.39116856]),
+        (dict(centre=(3.0, 3.0), intensity=1.0), 1, [0.006719704400094508]),
+        (dict(centre=(3.0, 3.0), intensity=1.0), 2, [0.00681791, 0.01332332]),
+    ],
+    ids=[
+        "over_sample_size_1",
+        "over_sample_size_2",
+        "over_sample_size_1__offset_centre",
+        "over_sample_size_2__offset_centre",
+    ],
+)
+def test__image_2d_from__returns_expected_pixel_values(
+    kwargs, over_sample_size, expected
+):
     mask = ag.Mask2D(
         mask=[
             [True, True, True, True, True],
@@ -57,86 +77,21 @@ def test__image_2d_from__over_sample_size_1__returns_expected_pixel_value():
         pixel_scales=(1.0, 1.0),
     )
 
-    lp = ag.lp.Sersic(intensity=1.0)
-    grid = ag.Grid2D.from_mask(mask=mask, over_sample_size=1)
+    lp = ag.lp.Sersic(**kwargs)
+    grid = ag.Grid2D.from_mask(mask=mask, over_sample_size=over_sample_size)
     image = lp.image_2d_from(grid=grid)
 
-    assert image[0] == pytest.approx(0.15987224303572964, 1.0e-6)
+    for index, value in enumerate(expected):
+        assert image[index] == pytest.approx(value, 1.0e-6)
 
 
-def test__image_2d_from__over_sample_size_2__returns_expected_pixel_values():
-    mask = ag.Mask2D(
-        mask=[
-            [True, True, True, True, True],
-            [True, False, False, True, True],
-            [True, True, True, True, True],
-            [True, True, True, True, True],
-            [True, True, True, True, True],
-        ],
-        pixel_scales=(1.0, 1.0),
-    )
-
-    lp = ag.lp.Sersic(intensity=1.0)
-    grid = ag.Grid2D.from_mask(mask=mask, over_sample_size=2)
-    image = lp.image_2d_from(grid=grid)
-
-    assert image[0] == pytest.approx(0.17481917, 1.0e-6)
-    assert image[1] == pytest.approx(0.39116856, 1.0e-6)
-
-
-def test__image_2d_from__over_sample_size_1__offset_centre__returns_expected_pixel_value():
-    mask = ag.Mask2D(
-        mask=[
-            [True, True, True, True, True],
-            [True, False, False, True, True],
-            [True, True, True, True, True],
-            [True, True, True, True, True],
-            [True, True, True, True, True],
-        ],
-        pixel_scales=(1.0, 1.0),
-    )
-
-    lp = ag.lp.Sersic(centre=(3.0, 3.0), intensity=1.0)
-    grid = ag.Grid2D.from_mask(mask=mask, over_sample_size=1)
-    image = lp.image_2d_from(grid=grid)
-
-    assert image[0] == pytest.approx(0.006719704400094508, 1.0e-6)
-
-
-def test__image_2d_from__over_sample_size_2__offset_centre__returns_expected_pixel_values():
-    mask = ag.Mask2D(
-        mask=[
-            [True, True, True, True, True],
-            [True, False, False, True, True],
-            [True, True, True, True, True],
-            [True, True, True, True, True],
-            [True, True, True, True, True],
-        ],
-        pixel_scales=(1.0, 1.0),
-    )
-
-    lp = ag.lp.Sersic(centre=(3.0, 3.0), intensity=1.0)
-    grid = ag.Grid2D.from_mask(mask=mask, over_sample_size=2)
-    image = lp.image_2d_from(grid=grid)
-
-    assert image[0] == pytest.approx(0.00681791, 1.0e-6)
-    assert image[1] == pytest.approx(0.01332332, 1.0e-6)
-
-
-def test__image_2d_from__sersic__peak_is_at_profile_centre():
+@pytest.mark.parametrize(
+    "profile_cls", [ag.lp.Sersic, ag.lp.SersicSph], ids=["sersic", "sersic_sph"]
+)
+def test__image_2d_from__peak_is_at_profile_centre(profile_cls):
     grid = ag.Grid2D.uniform(shape_native=(7, 7), pixel_scales=1.0)
 
-    lp = ag.lp.Sersic(centre=(2.0, 1.0), intensity=1.0)
-    image = lp.image_2d_from(grid=grid)
-    max_indexes = np.unravel_index(image.native.argmax(), image.shape_native)
-
-    assert max_indexes == (1, 4)
-
-
-def test__image_2d_from__sersic_sph__peak_is_at_profile_centre():
-    grid = ag.Grid2D.uniform(shape_native=(7, 7), pixel_scales=1.0)
-
-    lp = ag.lp.SersicSph(centre=(2.0, 1.0), intensity=1.0)
+    lp = profile_cls(centre=(2.0, 1.0), intensity=1.0)
     image = lp.image_2d_from(grid=grid)
     max_indexes = np.unravel_index(image.native.argmax(), image.shape_native)
 
