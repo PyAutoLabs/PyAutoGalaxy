@@ -2,6 +2,7 @@ import numpy as np
 from typing import Tuple
 
 from autogalaxy.profiles.light.standard.sersic import Sersic
+from autogalaxy.profiles import radial
 
 
 class SersicCore(Sersic):
@@ -59,17 +60,15 @@ class SersicCore(Sersic):
         Like the `intensity` parameter, the units of `intensity_prime` are dimensionless and derived from the data
         the light profile's image is compared too, which are expected to be electrons per second.
         """
-        return (
-            self._intensity
-            * (2.0 ** (-self.gamma / self.alpha))
-            * xp.exp(
-                self.sersic_constant
-                * xp.divide(
-                    (2.0 ** (1.0 / self.alpha)) * self.radius_break,
-                    self.effective_radius,
-                )
-                ** (1.0 / self.sersic_index)
-            )
+        return radial.sersic_core_intensity_prime(
+            intensity=self._intensity,
+            effective_radius=self.effective_radius,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
+            radius_break=self.radius_break,
+            alpha=self.alpha,
+            gamma=self.gamma,
+            xp=xp,
         )
 
     def image_2d_via_radii_from(
@@ -85,36 +84,16 @@ class SersicCore(Sersic):
             The radial distances from the centre of the profile, for each coordinate on the grid.
         """
 
-        return xp.multiply(
-            xp.multiply(
-                self.intensity_prime(xp),
-                xp.power(
-                    xp.add(
-                        1,
-                        xp.power(
-                            xp.divide(self.radius_break, grid_radii.array), self.alpha
-                        ),
-                    ),
-                    (self.gamma / self.alpha),
-                ),
-            ),
-            xp.exp(
-                xp.multiply(
-                    -self.sersic_constant,
-                    (
-                        xp.power(
-                            xp.divide(
-                                xp.add(
-                                    xp.power(grid_radii.array, self.alpha),
-                                    (self.radius_break**self.alpha),
-                                ),
-                                (self.effective_radius**self.alpha),
-                            ),
-                            (1.0 / (self.alpha * self.sersic_index)),
-                        )
-                    ),
-                )
-            ),
+        return radial.sersic_core(
+            radii=grid_radii.array,
+            intensity_prime=self.intensity_prime(xp),
+            effective_radius=self.effective_radius,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
+            radius_break=self.radius_break,
+            alpha=self.alpha,
+            gamma=self.gamma,
+            xp=xp,
         )
 
 

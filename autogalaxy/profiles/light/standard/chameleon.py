@@ -7,6 +7,7 @@ from autogalaxy.profiles.light.abstract import LightProfile
 from autogalaxy.profiles.light.decorators import (
     check_operated_only,
 )
+from autogalaxy.profiles import radial
 
 
 class Chameleon(LightProfile):
@@ -63,29 +64,14 @@ class Chameleon(LightProfile):
             The radial distances from the centre of the profile, for each coordinate on the grid.
         """
 
-        axis_ratio_factor = (1.0 + self.axis_ratio(xp)) ** 2.0
-
         return xp.multiply(
             self._intensity / (1 + self.axis_ratio(xp)),
-            xp.add(
-                xp.divide(
-                    1.0,
-                    xp.sqrt(
-                        xp.add(
-                            xp.square(grid_radii.array),
-                            (4.0 * self.core_radius_0**2.0) / axis_ratio_factor,
-                        )
-                    ),
-                ),
-                -xp.divide(
-                    1.0,
-                    xp.sqrt(
-                        xp.add(
-                            xp.square(grid_radii.array),
-                            (4.0 * self.core_radius_1**2.0) / axis_ratio_factor,
-                        )
-                    ),
-                ),
+            radial.chameleon(
+                radii=grid_radii.array,
+                core_radius_0=self.core_radius_0,
+                core_radius_1=self.core_radius_1,
+                axis_ratio=self.axis_ratio(xp),
+                xp=xp,
             ),
         )
 

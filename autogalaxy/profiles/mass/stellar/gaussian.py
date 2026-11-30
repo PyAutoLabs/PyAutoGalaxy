@@ -12,6 +12,7 @@ from autogalaxy.profiles.mass.abstract.mge import (
     _wofz_masked,
 )
 from autogalaxy.profiles.mass.stellar.abstract import StellarProfile
+from autogalaxy.profiles import radial
 
 
 class Gaussian(MassProfile, StellarProfile):
@@ -190,13 +191,11 @@ class Gaussian(MassProfile, StellarProfile):
         """
         return xp.multiply(
             self.intensity,
-            xp.exp(
-                -0.5
-                * xp.square(
-                    xp.divide(
-                        grid_radii.array, self.sigma / xp.sqrt(self.axis_ratio(xp))
-                    )
-                )
+            radial.gaussian(
+                radii=grid_radii.array,
+                sigma=self.sigma,
+                axis_ratio=self.axis_ratio(xp),
+                xp=xp,
             ),
         )
 

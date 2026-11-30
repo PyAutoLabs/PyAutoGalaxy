@@ -7,6 +7,7 @@ from autogalaxy.profiles.light.abstract import LightProfile
 from autogalaxy.profiles.light.decorators import (
     check_operated_only,
 )
+from autogalaxy.profiles import radial
 
 
 class Gaussian(LightProfile):
@@ -61,13 +62,11 @@ class Gaussian(LightProfile):
         """
         return xp.multiply(
             self._intensity,
-            xp.exp(
-                -0.5
-                * xp.square(
-                    xp.divide(
-                        grid_radii.array, self.sigma / xp.sqrt(self.axis_ratio(xp))
-                    )
-                )
+            radial.gaussian(
+                radii=grid_radii.array,
+                sigma=self.sigma,
+                axis_ratio=self.axis_ratio(xp),
+                xp=xp,
             ),
         )
 
