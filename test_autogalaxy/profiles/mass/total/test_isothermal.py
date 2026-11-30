@@ -10,97 +10,64 @@ from autogalaxy.operate.lens_calc import LensCalc
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__deflections_yx_2d_from__isothermal_sph_config_1():
-    mp = ag.mp.IsothermalSph(centre=(-0.7, 0.5), einstein_radius=1.3)
+# fmt: off
+# profile_cls, kwargs, point, deflection_y, deflection_x, rel
+@pytest.mark.parametrize(
+    "profile_cls, kwargs, point, deflection_y, deflection_x, rel",
+    [
+        (ag.mp.IsothermalSph, dict(centre=(-0.7, 0.5), einstein_radius=1.3), [0.1875, 0.1625], 1.21510, -0.46208, 1e-4),
+        (ag.mp.IsothermalSph, dict(centre=(-0.1, 0.1), einstein_radius=5.0), [0.1875, 0.1625], 4.88588, 1.06214, 1e-4),
+        (ag.mp.Isothermal, dict(centre=(0, 0), ell_comps=(0.0, 0.333333), einstein_radius=1.0), [0.1625, 0.1625], 0.79421, 0.50734, 1e-3),
+    ],
+    ids=["isothermal_sph_config_1", "isothermal_sph_config_2", "isothermal_ell_config_1"],
+)
+# fmt: on
+def test__deflections_yx_2d_from(
+    profile_cls, kwargs, point, deflection_y, deflection_x, rel
+):
+    mp = profile_cls(**kwargs)
 
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[0.1875, 0.1625]]))
+    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert deflections[0, 0] == pytest.approx(1.21510, 1e-4)
-    assert deflections[0, 1] == pytest.approx(-0.46208, 1e-4)
-
-
-def test__deflections_yx_2d_from__isothermal_sph_config_2():
-    mp = ag.mp.IsothermalSph(centre=(-0.1, 0.1), einstein_radius=5.0)
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[0.1875, 0.1625]]))
-
-    assert deflections[0, 0] == pytest.approx(4.88588, 1e-4)
-    assert deflections[0, 1] == pytest.approx(1.06214, 1e-4)
-
-
-def test__deflections_yx_2d_from__isothermal_ell_config_1():
-    mp = ag.mp.Isothermal(centre=(0, 0), ell_comps=(0.0, 0.333333), einstein_radius=1.0)
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[0.1625, 0.1625]]))
-
-    assert deflections[0, 0] == pytest.approx(0.79421, 1e-3)
-    assert deflections[0, 1] == pytest.approx(0.50734, 1e-3)
+    assert deflections[0, 0] == pytest.approx(deflection_y, rel)
+    assert deflections[0, 1] == pytest.approx(deflection_x, rel)
 
 
-def test__deflections_yx_2d_from__isothermal_ell_config_2():
-    mp = ag.mp.Isothermal(centre=(0, 0), ell_comps=(0.0, 0.333333), einstein_radius=1.0)
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[0.1625, 0.1625]]))
-
-    assert deflections[0, 0] == pytest.approx(0.79421, 1e-3)
-    assert deflections[0, 1] == pytest.approx(0.50734, 1e-3)
-
-
-def test__deflections_yx_2d_from__elliptical_vs_spherical():
+@pytest.mark.parametrize(
+    "func",
+    ["deflections_yx_2d_from", "convergence_2d_from", "potential_2d_from"],
+    ids=["deflections", "convergence", "potential"],
+)
+def test__elliptical_vs_spherical(func):
     elliptical = ag.mp.Isothermal(
         centre=(1.1, 1.1), ell_comps=(0.0, 0.0), einstein_radius=3.0
     )
     spherical = ag.mp.IsothermalSph(centre=(1.1, 1.1), einstein_radius=3.0)
 
-    assert elliptical.deflections_yx_2d_from(grid=grid) == pytest.approx(
-        spherical.deflections_yx_2d_from(grid=grid).array, 1e-4
+    assert getattr(elliptical, func)(grid=grid).array == pytest.approx(
+        getattr(spherical, func)(grid=grid).array, 1e-4
     )
 
 
-def test__convergence_2d_from__isothermal_sph():
-    mp = ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=2.0)
+# fmt: off
+# profile_cls, kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "profile_cls, kwargs, point, expected, rel",
+    [
+        (ag.mp.IsothermalSph, dict(centre=(0.0, 0.0), einstein_radius=2.0), [0.0, 1.0], 0.5 * 2.0, 1e-3),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), einstein_radius=1.0), [0.0, 1.0], 0.5, 1e-3),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), einstein_radius=2.0), [0.0, 1.0], 0.5 * 2.0, 1e-3),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.333333), einstein_radius=1.0), [0.0, 1.0], 0.66666, 1e-3),
+    ],
+    ids=["isothermal_sph", "isothermal_no_ell", "isothermal_einstein_radius_2", "isothermal_with_ell_comps"],
+)
+# fmt: on
+def test__convergence_2d_from(profile_cls, kwargs, point, expected, rel):
+    mp = profile_cls(**kwargs)
 
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
+    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert convergence == pytest.approx(0.5 * 2.0, 1e-3)
-
-
-def test__convergence_2d_from__isothermal_no_ell():
-    mp = ag.mp.Isothermal(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), einstein_radius=1.0)
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(0.5, 1e-3)
-
-
-def test__convergence_2d_from__isothermal_einstein_radius_2():
-    mp = ag.mp.Isothermal(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), einstein_radius=2.0)
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(0.5 * 2.0, 1e-3)
-
-
-def test__convergence_2d_from__isothermal_with_ell_comps():
-    mp = ag.mp.Isothermal(
-        centre=(0.0, 0.0), ell_comps=(0.0, 0.333333), einstein_radius=1.0
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(0.66666, 1e-3)
-
-
-def test__convergence_2d_from__elliptical_vs_spherical():
-    elliptical = ag.mp.Isothermal(
-        centre=(1.1, 1.1), ell_comps=(0.0, 0.0), einstein_radius=3.0
-    )
-    spherical = ag.mp.IsothermalSph(centre=(1.1, 1.1), einstein_radius=3.0)
-
-    assert elliptical.convergence_2d_from(grid=grid).array == pytest.approx(
-        spherical.convergence_2d_from(grid=grid).array, 1e-4
-    )
-
+    assert convergence == pytest.approx(expected, rel)
 
 
 def test__convergence_2d_from__forwards_xp_to_convergence_func(monkeypatch):
@@ -145,75 +112,53 @@ def test__convergence_2d_from__forwards_xp_to_convergence_func(monkeypatch):
     assert convergence == pytest.approx(0.66666, 1e-3)
 
 
-def test__potential_2d_from__isothermal_sph():
-    mp = ag.mp.IsothermalSph(centre=(-0.7, 0.5), einstein_radius=1.3)
+# fmt: off
+# profile_cls, kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "profile_cls, kwargs, point, expected, rel",
+    [
+        (ag.mp.IsothermalSph, dict(centre=(-0.7, 0.5), einstein_radius=1.3), [0.1875, 0.1625], 1.23435, 1e-3),
+        (ag.mp.Isothermal, dict(centre=(-0.7, 0.5), ell_comps=(0.152828, -0.088235), einstein_radius=1.3), [0.1625, 0.1625], 1.19268, 1e-3),
+    ],
+    ids=["isothermal_sph", "isothermal_elliptical"],
+)
+# fmt: on
+def test__potential_2d_from(profile_cls, kwargs, point, expected, rel):
+    mp = profile_cls(**kwargs)
 
-    potential = mp.potential_2d_from(grid=ag.Grid2DIrregular([[0.1875, 0.1625]]))
+    potential = mp.potential_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert potential == pytest.approx(1.23435, 1e-3)
+    assert potential == pytest.approx(expected, rel)
 
 
-def test__potential_2d_from__isothermal_elliptical():
-    mp = ag.mp.Isothermal(
-        centre=(-0.7, 0.5),
-        ell_comps=(0.152828, -0.088235),
-        einstein_radius=1.3,
+# The shear is checked as a multiple of the convergence at the same point.
+# fmt: off
+# profile_cls, kwargs, point, shear_y_per_convergence, shear_x_per_convergence
+@pytest.mark.parametrize(
+    "profile_cls, kwargs, point, shear_y_per_convergence, shear_x_per_convergence",
+    [
+        (ag.mp.IsothermalSph, dict(centre=(0.0, 0.0), einstein_radius=2.0), [0.0, 1.0], 0.0, -1.0),
+        (ag.mp.IsothermalSph, dict(centre=(0.0, 0.0), einstein_radius=2.0), [2.0, 1.0], -(4.0 / 5.0), (3.0 / 5.0)),
+        (ag.mp.IsothermalSph, dict(centre=(0.0, 0.0), einstein_radius=2.0), [3.0, 5.0], -(30.0 / 34.0), -(16.0 / 34.0)),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), einstein_radius=2.0), [0.0, 1.0], 0.0, -1.0),
+    ],
+    ids=["isothermal_sph_grid_1", "isothermal_sph_grid_2", "isothermal_sph_grid_3", "isothermal_no_ell"],
+)
+# fmt: on
+def test__shear_yx_2d_from__multiple_of_convergence(
+    profile_cls, kwargs, point, shear_y_per_convergence, shear_x_per_convergence
+):
+    mp = profile_cls(**kwargs)
+
+    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([point]))
+    shear = mp.shear_yx_2d_from(grid=ag.Grid2DIrregular([point]))
+
+    assert shear[0, 0] == pytest.approx(
+        shear_y_per_convergence * convergence.array[0], 1e-4
     )
-
-    potential = mp.potential_2d_from(grid=ag.Grid2DIrregular([[0.1625, 0.1625]]))
-
-    assert potential == pytest.approx(1.19268, 1e-3)
-
-
-def test__potential_2d_from__elliptical_vs_spherical():
-    elliptical = ag.mp.Isothermal(
-        centre=(1.1, 1.1), ell_comps=(0.0, 0.0), einstein_radius=3.0
+    assert shear[0, 1] == pytest.approx(
+        shear_x_per_convergence * convergence.array[0], 1e-4
     )
-    spherical = ag.mp.IsothermalSph(centre=(1.1, 1.1), einstein_radius=3.0)
-
-    assert elliptical.potential_2d_from(grid=grid) == pytest.approx(
-        spherical.potential_2d_from(grid=grid).array, 1e-4
-    )
-
-
-def test__shear_yx_2d_from__isothermal_sph_grid_1():
-    mp = ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=2.0)
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-    shear = mp.shear_yx_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert shear[0, 0] == pytest.approx(0.0, 1e-4)
-    assert shear[0, 1] == pytest.approx(-convergence.array[0], 1e-4)
-
-
-def test__shear_yx_2d_from__isothermal_sph_grid_2():
-    mp = ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=2.0)
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[2.0, 1.0]]))
-    shear = mp.shear_yx_2d_from(grid=ag.Grid2DIrregular([[2.0, 1.0]]))
-
-    assert shear[0, 0] == pytest.approx(-(4.0 / 5.0) * convergence.array[0], 1e-4)
-    assert shear[0, 1] == pytest.approx((3.0 / 5.0) * convergence.array[0], 1e-4)
-
-
-def test__shear_yx_2d_from__isothermal_sph_grid_3():
-    mp = ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=2.0)
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[3.0, 5.0]]))
-    shear = mp.shear_yx_2d_from(grid=ag.Grid2DIrregular([[3.0, 5.0]]))
-
-    assert shear[0, 0] == pytest.approx(-(30.0 / 34.0) * convergence.array[0], 1e-4)
-    assert shear[0, 1] == pytest.approx(-(16.0 / 34.0) * convergence.array[0], 1e-4)
-
-
-def test__shear_yx_2d_from__isothermal_no_ell():
-    mp = ag.mp.Isothermal(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), einstein_radius=2.0)
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-    shear = mp.shear_yx_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert shear[0, 0] == pytest.approx(0.0, 1e-4)
-    assert shear[0, 1] == pytest.approx(-convergence.array[0], 1e-4)
 
 
 def test__shear_yx_2d_from__isothermal_with_ell_comps():

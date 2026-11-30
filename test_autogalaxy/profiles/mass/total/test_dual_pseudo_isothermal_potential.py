@@ -18,96 +18,64 @@ def test__convergence_2d_from__returns_array2d_not_vector():
     assert isinstance(convergence, aa.ArrayIrregular)
 
 
-def test__deflections_yx_2d_from__sph_config_1():
-    mp = ag.mp.dPIEPotentialSph(centre=(-0.7, 0.5), b0=5.2, ra=2.0, rs=3.0)
+# fmt: off
+# profile_cls, kwargs, point, deflection_y, deflection_x, rel
+@pytest.mark.parametrize(
+    "profile_cls, kwargs, point, deflection_y, deflection_x, rel",
+    [
+        (ag.mp.dPIEPotentialSph, dict(centre=(-0.7, 0.5), b0=5.2, ra=2.0, rs=3.0), [0.1875, 0.1625], 1.033080741, -0.39286169026, 1e-4),
+        (ag.mp.dPIEPotentialSph, dict(centre=(-0.1, 0.1), b0=20.0, ra=2.0, rs=3.0), [0.1875, 0.1625], 1.4212977207, 0.308977765378, 1e-4),
+        (ag.mp.dPIEPotential, dict(centre=(0, 0), ell_comps=(0.0, 0.333333), b0=4.0, ra=2.0, rs=3.0), [0.1625, 0.1625], 0.186341843, 0.13176363087, 1e-3),
+    ],
+    ids=["sph_config_1", "sph_config_2", "elliptical"],
+)
+# fmt: on
+def test__deflections_yx_2d_from(
+    profile_cls, kwargs, point, deflection_y, deflection_x, rel
+):
+    mp = profile_cls(**kwargs)
 
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[0.1875, 0.1625]]))
+    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert deflections[0, 0] == pytest.approx(1.033080741, 1e-4)
-    assert deflections[0, 1] == pytest.approx(-0.39286169026, 1e-4)
-
-
-def test__deflections_yx_2d_from__sph_config_2():
-    mp = ag.mp.dPIEPotentialSph(centre=(-0.1, 0.1), b0=20.0, ra=2.0, rs=3.0)
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[0.1875, 0.1625]]))
-
-    assert deflections[0, 0] == pytest.approx(1.4212977207, 1e-4)
-    assert deflections[0, 1] == pytest.approx(0.308977765378, 1e-4)
-
-
-def test__deflections_yx_2d_from__elliptical():
-    mp = ag.mp.dPIEPotential(
-        centre=(0, 0), ell_comps=(0.0, 0.333333), b0=4.0, ra=2.0, rs=3.0
-    )
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[0.1625, 0.1625]]))
-
-    assert deflections[0, 0] == pytest.approx(0.186341843, 1e-3)
-    assert deflections[0, 1] == pytest.approx(0.13176363087, 1e-3)
+    assert deflections[0, 0] == pytest.approx(deflection_y, rel)
+    assert deflections[0, 1] == pytest.approx(deflection_x, rel)
 
 
-def test__deflections_yx_2d_from__elliptical_vs_spherical():
+@pytest.mark.parametrize(
+    "func",
+    ["deflections_yx_2d_from", "convergence_2d_from"],
+    ids=["deflections", "convergence"],
+)
+def test__elliptical_vs_spherical(func):
     elliptical = ag.mp.dPIEPotential(
         centre=(1.1, 1.1), ell_comps=(0.0, 0.0), b0=12.0, ra=2.0, rs=3.0
     )
     spherical = ag.mp.dPIEPotentialSph(centre=(1.1, 1.1), b0=12.0, ra=2.0, rs=3.0)
 
-    assert elliptical.deflections_yx_2d_from(grid=grid) == pytest.approx(
-        spherical.deflections_yx_2d_from(grid=grid), 1e-4
+    assert getattr(elliptical, func)(grid=grid).array == pytest.approx(
+        getattr(spherical, func)(grid=grid).array, 1e-4
     )
 
 
-def test__convergence_2d_from__sph():
-    # eta = 1.0
-    # kappa = 0.5 * 1.0 ** 1.0
-
-    mp = ag.mp.dPIEPotentialSph(centre=(0.0, 0.0), b0=8.0, ra=2.0, rs=3.0)
+# fmt: off
+# profile_cls, kwargs, expected, rel
+@pytest.mark.parametrize(
+    "profile_cls, kwargs, expected, rel",
+    [
+        (ag.mp.dPIEPotentialSph, dict(centre=(0.0, 0.0), b0=8.0, ra=2.0, rs=3.0), 1.57182995, 1e-3),
+        (ag.mp.dPIEPotential, dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), b0=4.0, ra=2.0, rs=3.0), 0.78591498, 1e-3),
+        (ag.mp.dPIEPotential, dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), b0=8.0, ra=2.0, rs=3.0), 1.57182995, 1e-3),
+        (ag.mp.dPIEPotential, dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.333333), b0=4.0, ra=2.0, rs=3.0), 0.87182837, 1e-3),
+    ],
+    ids=["sph", "elliptical_no_ell_comps_b0_4", "elliptical_no_ell_comps_b0_8", "elliptical_with_ell_comps"],
+)
+# fmt: on
+def test__convergence_2d_from(profile_cls, kwargs, expected, rel):
+    mp = profile_cls(**kwargs)
 
     convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
 
-    assert convergence == pytest.approx(1.57182995, 1e-3)
-
-
-def test__convergence_2d_from__elliptical_no_ell_comps_b0_4():
-    mp = ag.mp.dPIEPotential(
-        centre=(0.0, 0.0), ell_comps=(0.0, 0.0), b0=4.0, ra=2.0, rs=3.0
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(0.78591498, 1e-3)
-
-
-def test__convergence_2d_from__elliptical_no_ell_comps_b0_8():
-    mp = ag.mp.dPIEPotential(
-        centre=(0.0, 0.0), ell_comps=(0.0, 0.0), b0=8.0, ra=2.0, rs=3.0
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(1.57182995, 1e-3)
-
-
-def test__convergence_2d_from__elliptical_with_ell_comps():
-    mp = ag.mp.dPIEPotential(
-        centre=(0.0, 0.0), ell_comps=(0.0, 0.333333), b0=4.0, ra=2.0, rs=3.0
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(0.87182837, 1e-3)
-
-
-def test__convergence_2d_from__elliptical_vs_spherical():
-    elliptical = ag.mp.dPIEPotential(
-        centre=(1.1, 1.1), ell_comps=(0.0, 0.0), b0=12.0, ra=2.0, rs=3.0
-    )
-    spherical = ag.mp.dPIEPotentialSph(centre=(1.1, 1.1), b0=12.0, ra=2.0, rs=3.0)
-
-    assert elliptical.convergence_2d_from(grid=grid).array == pytest.approx(
-        spherical.convergence_2d_from(grid=grid).array, 1e-4
-    )
+    assert convergence == pytest.approx(expected, rel)
 
 
 def test__convergence_func__matches_private_helper():

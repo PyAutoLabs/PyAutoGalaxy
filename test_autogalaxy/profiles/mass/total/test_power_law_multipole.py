@@ -6,62 +6,43 @@ import autogalaxy as ag
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__deflections_yx_2d_from__config_1():
-    mp = ag.mp.PowerLawMultipole(
-        m=4,
-        centre=(0.1, 0.2),
-        einstein_radius=2.0,
-        slope=2.2,
-        multipole_comps=(0.1, 0.2),
-    )
+# fmt: off
+# kwargs, deflection_y, deflection_x, rel
+@pytest.mark.parametrize(
+    "kwargs, deflection_y, deflection_x, rel",
+    [
+        (dict(m=4, centre=(0.1, 0.2), einstein_radius=2.0, slope=2.2, multipole_comps=(0.1, 0.2)), -0.036120991, -0.0476260676, 1e-3),
+        (dict(m=4, centre=(0.2, 0.3), einstein_radius=3.0, slope=1.7, multipole_comps=(0.2, 0.3)), -0.096376665, -0.1298677210, 1e-3),
+    ],
+    ids=["config_1", "config_2"],
+)
+# fmt: on
+def test__deflections_yx_2d_from(kwargs, deflection_y, deflection_x, rel):
+    mp = ag.mp.PowerLawMultipole(**kwargs)
 
     deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
 
-    assert deflections[0, 0] == pytest.approx(-0.036120991, 1e-3)
-    assert deflections[0, 1] == pytest.approx(-0.0476260676, 1e-3)
+    assert deflections[0, 0] == pytest.approx(deflection_y, rel)
+    assert deflections[0, 1] == pytest.approx(deflection_x, rel)
 
 
-def test__deflections_yx_2d_from__config_2():
-    mp = ag.mp.PowerLawMultipole(
-        m=4,
-        centre=(0.2, 0.3),
-        einstein_radius=3.0,
-        slope=1.7,
-        multipole_comps=(0.2, 0.3),
-    )
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-
-    assert deflections[0, 0] == pytest.approx(-0.096376665, 1e-3)
-    assert deflections[0, 1] == pytest.approx(-0.1298677210, 1e-3)
-
-
-def test__convergence_2d_from__config_1():
-    mp = ag.mp.PowerLawMultipole(
-        m=4,
-        centre=(0.1, 0.2),
-        einstein_radius=2.0,
-        slope=2.2,
-        multipole_comps=(0.1, 0.2),
-    )
+# fmt: off
+# kwargs, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, expected, rel",
+    [
+        (dict(m=4, centre=(0.1, 0.2), einstein_radius=2.0, slope=2.2, multipole_comps=(0.1, 0.2)), 0.25958037, 1e-3),
+        (dict(m=4, centre=(0.2, 0.3), einstein_radius=3.0, slope=1.7, multipole_comps=(0.2, 0.3)), 0.2875647, 1e-3),
+    ],
+    ids=["config_1", "config_2"],
+)
+# fmt: on
+def test__convergence_2d_from(kwargs, expected, rel):
+    mp = ag.mp.PowerLawMultipole(**kwargs)
 
     convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
 
-    assert convergence[0] == pytest.approx(0.25958037, 1e-3)
-
-
-def test__convergence_2d_from__config_2():
-    mp = ag.mp.PowerLawMultipole(
-        m=4,
-        centre=(0.2, 0.3),
-        einstein_radius=3.0,
-        slope=1.7,
-        multipole_comps=(0.2, 0.3),
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-
-    assert convergence[0] == pytest.approx(0.2875647, 1e-3)
+    assert convergence[0] == pytest.approx(expected, rel)
 
 
 def test__potential_2d_from():
