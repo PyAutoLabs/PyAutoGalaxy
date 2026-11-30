@@ -17,7 +17,7 @@ import numpy as np
 
 import autoarray as aa
 
-from autogalaxy.profiles.mass.abstract import deflections_memo
+from autogalaxy.profiles.mass.abstract import profile_sum
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 
 
@@ -79,15 +79,8 @@ class MassProfileAggregate:
             The 2D (y, x) coordinates where values of the deflection angles are evaluated.
         """
         if self.has(cls=MassProfile):
-            # Routed through `deflections_memo` (not called directly) so a fixed-geometry
-            # profile's field is reused across likelihood evaluations; the helper falls
-            # through to `p.deflections_yx_2d_from` whenever it cannot key the call
-            # exactly, and is a no-op on the JAX path.
-            return sum(
-                map(
-                    lambda p: deflections_memo.deflections_yx_2d_from(p, grid, xp),
-                    self.cls_list_from(cls=MassProfile),
-                )
+            return profile_sum.deflections_yx_2d_sum_from(
+                profile_list=self.cls_list_from(cls=MassProfile), grid=grid, xp=xp
             )
 
         return xp.zeros((grid.shape[0], 2))
@@ -113,11 +106,8 @@ class MassProfileAggregate:
             The 2D (y, x) coordinates where values of the convergence are evaluated.
         """
         if self.has(cls=MassProfile):
-            return sum(
-                map(
-                    lambda p: p.convergence_2d_from(grid=grid, xp=xp),
-                    self.cls_list_from(cls=MassProfile),
-                )
+            return profile_sum.convergence_2d_sum_from(
+                profile_list=self.cls_list_from(cls=MassProfile), grid=grid, xp=xp
             )
 
         return xp.zeros((grid.shape[0],))
@@ -143,11 +133,8 @@ class MassProfileAggregate:
             The 2D (y, x) coordinates where values of the potential are evaluated.
         """
         if self.has(cls=MassProfile):
-            return sum(
-                map(
-                    lambda p: p.potential_2d_from(grid=grid, xp=xp),
-                    self.cls_list_from(cls=MassProfile),
-                )
+            return profile_sum.potential_2d_sum_from(
+                profile_list=self.cls_list_from(cls=MassProfile), grid=grid, xp=xp
             )
         return xp.zeros((grid.shape[0],))
 
