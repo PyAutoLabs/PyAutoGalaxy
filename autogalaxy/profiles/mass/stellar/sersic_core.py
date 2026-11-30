@@ -5,6 +5,7 @@ import autoarray as aa
 from autogalaxy.profiles.mass import MGEDecomposer
 
 from autogalaxy.profiles.mass.stellar.sersic import Sersic
+from autogalaxy.profiles import radial
 
 
 class SersicCore(Sersic):
@@ -89,39 +90,22 @@ class SersicCore(Sersic):
         grid_radii
             The radial distance from the centre of the profile. for each coordinate on the grid.
         """
-        return xp.multiply(
-            xp.multiply(
-                self.intensity_prime(xp),
-                xp.power(
-                    xp.add(
-                        1,
-                        xp.power(
-                            xp.divide(self.radius_break, grid_radii.array), self.alpha
-                        ),
-                    ),
-                    (self.gamma / self.alpha),
-                ),
-            ),
-            xp.exp(
-                xp.multiply(
-                    -self.sersic_constant,
-                    (
-                        xp.power(
-                            xp.divide(
-                                xp.add(
-                                    xp.power(grid_radii.array, self.alpha),
-                                    (self.radius_break**self.alpha),
-                                ),
-                                (self.effective_radius**self.alpha),
-                            ),
-                            (1.0 / (self.alpha * self.sersic_index)),
-                        )
-                    ),
-                )
-            ),
+        return radial.sersic_core(
+            radii=grid_radii.array,
+            intensity_prime=self.intensity_prime(xp),
+            effective_radius=self.effective_radius,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
+            radius_break=self.radius_break,
+            alpha=self.alpha,
+            gamma=self.gamma,
+            xp=xp,
         )
 
     def convergence_func(self, grid_radius: float, xp=np) -> float:
+        # The same profile as `radial.sersic_core` times the mass-to-light ratio, written in another algebraic form
+        # ((R^alpha + R_b^alpha) / R_e^alpha)^(1 / (alpha n)). Kept as it is so its values do not change in the last
+        # bits (declare-once refactor, decision D1, 2026-11-30).
         return (
             self.mass_to_light_ratio
             * self.intensity_prime(xp=xp)
@@ -139,17 +123,15 @@ class SersicCore(Sersic):
 
     def intensity_prime(self, xp=np):
         """Overall intensity normalisation in the rescaled Core-Sersic light profiles (electrons per second)"""
-        return (
-            self.intensity
-            * (2.0 ** (-self.gamma / self.alpha))
-            * xp.exp(
-                self.sersic_constant
-                * (
-                    ((2.0 ** (1.0 / self.alpha)) * self.radius_break)
-                    / self.effective_radius
-                )
-                ** (1.0 / self.sersic_index)
-            )
+        return radial.sersic_core_intensity_prime(
+            intensity=self.intensity,
+            effective_radius=self.effective_radius,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
+            radius_break=self.radius_break,
+            alpha=self.alpha,
+            gamma=self.gamma,
+            xp=xp,
         )
 
 

@@ -18,6 +18,7 @@ from autogalaxy.profiles.light.standard._multipole_mixin import (
     _LightProfileMultipoleMixin,
 )
 from autogalaxy.profiles.light.standard.sersic import Sersic
+from autogalaxy.profiles import radial
 
 
 class SersicMultipole(_LightProfileMultipoleMixin, Sersic):
@@ -80,17 +81,12 @@ class SersicMultipole(_LightProfileMultipoleMixin, Sersic):
         seterr(all="ignore")
         return xp.multiply(
             self._intensity,
-            xp.exp(
-                xp.multiply(
-                    -self.sersic_constant,
-                    xp.add(
-                        xp.power(
-                            xp.divide(grid_radii, self.effective_radius),
-                            1.0 / self.sersic_index,
-                        ),
-                        -1,
-                    ),
-                )
+            radial.sersic(
+                radii=grid_radii,
+                effective_radius=self.effective_radius,
+                sersic_index=self.sersic_index,
+                sersic_constant=self.sersic_constant,
+                xp=xp,
             ),
         )
 

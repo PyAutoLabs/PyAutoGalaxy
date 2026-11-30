@@ -4,6 +4,7 @@ from typing import List, Tuple
 import autoarray as aa
 
 from autogalaxy.profiles.mass.stellar.sersic import AbstractSersic
+from autogalaxy.profiles import radial
 
 from autogalaxy.profiles.mass.stellar.sersic import cse_settings_from
 
@@ -91,12 +92,14 @@ class SersicGradient(AbstractSersic):
 
         def sersic_gradient_2D(r):
             return (
-                self.mass_to_light_ratio
-                * self.intensity
+                self.convergence_amplitude()
                 * ((r / self.effective_radius) ** -self.mass_to_light_gradient)
-                * np.exp(
-                    -self.sersic_constant
-                    * (((r / self.effective_radius) ** (1.0 / self.sersic_index)) - 1.0)
+                * radial.sersic(
+                    radii=r,
+                    effective_radius=self.effective_radius,
+                    sersic_index=self.sersic_index,
+                    sersic_constant=self.sersic_constant,
+                    xp=np,
                 )
             )
 
@@ -148,15 +151,14 @@ class SersicGradient(AbstractSersic):
 
         def sersic_gradient_2D(r):
             return (
-                self.mass_to_light_ratio
-                * self.intensity
+                self.convergence_amplitude()
                 * ((r / scaled_effective_radius) ** -self.mass_to_light_gradient)
-                * xp.exp(
-                    -self.sersic_constant
-                    * (
-                        ((r / scaled_effective_radius) ** (1.0 / self.sersic_index))
-                        - 1.0
-                    )
+                * radial.sersic(
+                    radii=r,
+                    effective_radius=scaled_effective_radius,
+                    sersic_index=self.sersic_index,
+                    sersic_constant=self.sersic_constant,
+                    xp=xp,
                 )
             )
 

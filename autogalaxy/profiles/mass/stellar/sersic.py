@@ -13,6 +13,7 @@ from autogalaxy.profiles.mass.abstract.cse import (
 )
 from autogalaxy.profiles.mass.stellar.abstract import StellarProfile
 from autogalaxy.profiles import validate
+from autogalaxy.profiles import radial
 
 
 def cse_settings_from(
@@ -157,6 +158,19 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
         validate.validate_sersic_index(sersic_index=sersic_index)
         self.sersic_index = sersic_index
 
+    def convergence_amplitude(self):
+        r"""
+        The amplitude multiplying the unit Sersic function in this profile's convergence,
+        :math:`\Upsilon I_e` (the mass-to-light ratio times the intensity).
+
+        A stellar profile with another normalisation (for example one set by an aperture
+        mass) overrides this method; the CSE decomposition of the convergence reads it.
+        `convergence_func` applies the same amplitude as `mass_to_light_ratio` times
+        `image_2d_via_radii_from` (that is, times `intensity`), keeping the order of its
+        multiplications, so an override must be consistent with `intensity` there too.
+        """
+        return self.mass_to_light_ratio * self.intensity
+
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         return self.deflections_2d_via_cse_from(grid=grid, xp=xp, **kwargs)
 
@@ -217,6 +231,9 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
         return self._convergence_2d_via_cse_from(grid_radii=elliptical_radii)
 
     def convergence_func(self, grid_radius: float, xp=np) -> float:
+        # Mass-to-light ratio times (intensity times the Sersic function): the same amplitude as
+        # `convergence_amplitude`, multiplied in this order so its values do not change in the last bits
+        # (declare-once refactor, decision D1, 2026-11-30).
         return self.mass_to_light_ratio * self.image_2d_via_radii_from(
             grid_radius, xp=xp
         )
@@ -245,12 +262,12 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
             radius
                 The distance from the centre of the profile.
         """
-        return self.intensity * xp.exp(
-            -self.sersic_constant
-            * (
-                ((radius / self.effective_radius) ** (1.0 / self.sersic_index))
-                - 1
-            )
+        return self.intensity * radial.sersic(
+            radii=radius,
+            effective_radius=self.effective_radius,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
+            xp=xp,
         )
 
     def decompose_convergence_via_cse(
@@ -296,16 +313,12 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
         radii_max = scaled_effective_radius * 10.0**upper_dex
 
         def sersic_2d(r):
-            return (
-                self.mass_to_light_ratio
-                * self.intensity
-                * xp.exp(
-                    -self.sersic_constant
-                    * (
-                        ((r / scaled_effective_radius) ** (1.0 / self.sersic_index))
-                        - 1.0
-                    )
-                )
+            return self.convergence_amplitude() * radial.sersic(
+                radii=r,
+                effective_radius=scaled_effective_radius,
+                sersic_index=self.sersic_index,
+                sersic_constant=self.sersic_constant,
+                xp=xp,
             )
 
         return self._decompose_convergence_via_cse_from(
@@ -322,14 +335,7 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
         """A parameter derived from Sersic index which ensures that effective radius contains 50% of the profile's
         total integrated light.
         """
-        return (
-            (2 * self.sersic_index)
-            - (1.0 / 3.0)
-            + (4.0 / (405.0 * self.sersic_index))
-            + (46.0 / (25515.0 * self.sersic_index**2))
-            + (131.0 / (1148175.0 * self.sersic_index**3))
-            - (2194697.0 / (30690717750.0 * self.sersic_index**4))
-        )
+        return radial.sersic_constant(self.sersic_index)
 
     @property
     def ellipticity_rescale(self):
