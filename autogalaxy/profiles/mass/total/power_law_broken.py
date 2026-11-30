@@ -66,7 +66,22 @@ class PowerLawBroken(MassProfile):
 
         The grid variable is a tuple of (theta_1, theta_2), where
         each theta_1, theta_2 is itself a 2D array of the x and y
-        coordinates respectively.~
+        coordinates respectively.
+
+        Parameters
+        ----------
+        centre
+            The (y,x) arc-second coordinates of the profile centre.
+        ell_comps
+            The first and second ellipticity components of the elliptical coordinate system.
+        einstein_radius
+            The arc-second Einstein radius.
+        inner_slope
+            The logarithmic density slope of the profile inside the break radius.
+        outer_slope
+            The logarithmic density slope of the profile outside the break radius.
+        break_radius
+            The arc-second radius at which the slope changes from the inner to the outer slope.
         """
 
         super().__init__(centre=centre, ell_comps=ell_comps)
@@ -277,7 +292,7 @@ class PowerLawBroken(MassProfile):
         return F
 
 
-class PowerLawBrokenSph(PowerLawBroken):
+class PowerLawBrokenSph(PowerLawBroken, fixed={"ell_comps": (0.0, 0.0)}):
     r"""Broken spherical power-law mass profile with inner and outer slopes.
 
     The spherical limit of :class:`PowerLawBroken`.  The convergence is:
@@ -315,30 +330,3 @@ class PowerLawBrokenSph(PowerLawBroken):
     Du, Metcalf & Barkana (2020), MNRAS, 495, 4209.
     """
 
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        einstein_radius: float = 1.0,
-        inner_slope: float = 1.5,
-        outer_slope: float = 2.5,
-        break_radius: float = 0.01,
-    ):
-        """
-        Ell, homoeoidal mass model with an inner_slope
-        and outer_slope, continuous in density across break_radius.
-        Position angle is defined to be zero on x-axis and
-        +ve angle rotates the lens anticlockwise
-
-        The grid variable is a tuple of (theta_1, theta_2), where
-        each theta_1, theta_2 is itself a 2D array of the x and y
-        coordinates respectively.~
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            einstein_radius=einstein_radius,
-            inner_slope=inner_slope,
-            outer_slope=outer_slope,
-            break_radius=break_radius,
-        )

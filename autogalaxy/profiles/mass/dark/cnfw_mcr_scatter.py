@@ -16,6 +16,29 @@ class cNFWMCRScatterLudlow(cNFW):
             redshift_object: float = 0.5,
             redshift_source: float = 1.0,
     ):
+        """
+        The elliptical cored NFW profile parameterised by its mass at 200 times the critical density, with its
+        concentration given by the Ludlow mass-concentration relation and an input scatter.
+
+        Parameters
+        ----------
+        centre
+            The (y,x) arc-second coordinates of the profile centre.
+        ell_comps
+            The first and second ellipticity components of the elliptical coordinate system.
+        mass_at_200
+            The mass of the halo within the radius enclosing 200 times the critical density of the Universe
+            at its redshift, in solar masses.
+        scatter_sigma
+            The scatter of the concentration about the Ludlow mass-concentration relation, in units of its
+            standard deviation (0.15 dex): the log10 concentration is shifted by `0.15 * scatter_sigma`.
+        f_c
+            The core radius as a fraction of the scale radius.
+        redshift_object
+            The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+        redshift_source
+            The redshift of the source, used to compute the critical surface density.
+        """
         self.mass_at_200 = mass_at_200
         self.scatter_sigma = scatter_sigma
         self.f_c = f_c
@@ -53,6 +76,27 @@ class cNFWMCRScatterLudlowSph(cNFWSph):
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
     ):
+        """
+        The spherical cored NFW profile parameterised by its mass at 200 times the critical density, with its
+        concentration given by the Ludlow mass-concentration relation and an input scatter.
+
+        Parameters
+        ----------
+        centre
+            The (y,x) arc-second coordinates of the profile centre.
+        mass_at_200
+            The mass of the halo within the radius enclosing 200 times the critical density of the Universe
+            at its redshift, in solar masses.
+        scatter_sigma
+            The scatter of the concentration about the Ludlow mass-concentration relation, in units of its
+            standard deviation (0.15 dex): the log10 concentration is shifted by `0.15 * scatter_sigma`.
+        f_c
+            The core radius as a fraction of the scale radius.
+        redshift_object
+            The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+        redshift_source
+            The redshift of the source, used to compute the critical surface density.
+        """
         self.mass_at_200 = mass_at_200
         self.scatter_sigma = scatter_sigma
         self.f_c = f_c

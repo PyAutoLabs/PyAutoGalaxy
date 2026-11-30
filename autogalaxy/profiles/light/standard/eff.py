@@ -93,35 +93,9 @@ class ElsonFreeFall(LightProfile):
         return self.effective_radius * np.sqrt(0.5 ** (1.0 / (1.0 - self.eta)) - 1.0)
 
 
-class ElsonFreeFallSph(ElsonFreeFall):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        effective_radius: float = 0.6,
-        eta: float = 1.5,
-    ):
-        """
-        The spherical Elson, Fall and Freeman (EFF) light profile, which is commonly used to represent the clumps of
-        Lyman-alpha emitter galaxies (see https://arxiv.org/abs/1708.08854).
+class ElsonFreeFallSph(ElsonFreeFall, fixed={"ell_comps": (0.0, 0.0)}):
+    """
+    The spherical Elson, Fall and Freeman (EFF) light profile, which is commonly used to represent the clumps of
+    Lyman-alpha emitter galaxies (see https://arxiv.org/abs/1708.08854).
+    """
 
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        intensity
-            Overall intensity normalisation of the light profile (units are dimensionless and derived from the data
-            the light profile's image is compared too, which is expected to be electrons per second).
-        effective_radius
-            The circular radius containing half the light of this profile.
-        eta
-            Scales the intensity gradient of the profile.
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            intensity=intensity,
-            effective_radius=effective_radius,
-            eta=eta,
-        )

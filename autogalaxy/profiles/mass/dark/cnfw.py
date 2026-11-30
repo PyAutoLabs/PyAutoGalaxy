@@ -290,7 +290,7 @@ class cNFW(AbstractgNFW):
         )
 
 
-class cNFWSph(cNFW):
+class cNFWSph(cNFW, fixed={"ell_comps": (0.0, 0.0)}):
     r"""
     Spherical cored NFW (cNFW) dark matter halo profile.
 
@@ -306,34 +306,6 @@ class cNFWSph(cNFW):
     ----------
     - Read, Agertz & Collins 2016, MNRAS, 459, 2573
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        kappa_s: float = 0.05,
-        scale_radius: float = 1.0,
-        core_radius: float = 0.01,
-    ):
-        r"""
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        kappa_s
-            The overall normalization of the dark matter halo
-            (:math:`\kappa_s = \rho_0 D_d r_s / \Sigma_{\rm crit}`).
-        scale_radius
-            The cored NFW scale radius :math:`r_s`, as an angle on the sky in arcseconds.
-        core_radius
-            The cored NFW core radius :math:`r_c`, as an angle on the sky in arcseconds.
-        """
-
-        super().__init__(centre=centre, ell_comps=(0.0, 0.0))
-
-        self.kappa_s = kappa_s
-        validate.validate_scale_radius(scale_radius=scale_radius)
-        self.scale_radius = scale_radius
-        self.core_radius = core_radius
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform

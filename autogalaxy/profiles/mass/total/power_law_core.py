@@ -364,7 +364,7 @@ class PowerLawCore(MassProfile):
         return "angular"
 
 
-class PowerLawCoreSph(PowerLawCore):
+class PowerLawCoreSph(PowerLawCore, fixed={"ell_comps": (0.0, 0.0)}):
     r"""Cored spherical power-law mass profile.
 
     The spherical limit of :class:`PowerLawCore`.  The convergence is:
@@ -396,35 +396,6 @@ class PowerLawCoreSph(PowerLawCore):
     Keeton (2001), arXiv:astro-ph/0102341.
     Tessore & Metcalf (2015), A&A, 580, A79.
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        einstein_radius: float = 1.0,
-        slope: float = 2.0,
-        core_radius: float = 0.01,
-    ):
-        """
-        Represents a cored spherical power-law density distribution
-
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        einstein_radius
-            The arc-second Einstein radius.
-        slope
-            The density slope of the power-law (lower value -> shallower profile, higher value -> steeper profile).
-        core_radius
-            The arc-second radius of the inner core.
-        """
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            einstein_radius=einstein_radius,
-            slope=slope,
-            core_radius=core_radius,
-        )
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform

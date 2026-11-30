@@ -54,22 +54,10 @@ class NFWTruncatedMCRDuffySph(NFWTruncatedSph):
         )
 
 
-class NFWTruncatedMCRLudlowSph(NFWTruncatedMCRScatterLudlowSph):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        mass_at_200: float = 1e9,
-        redshift_object: float = 0.5,
-        redshift_source: float = 1.0,
-    ):
-        """
-        Input m200: The m200 of the NFW part of the corresponding tNFW part. Unit: M_sun.
-        """
+class NFWTruncatedMCRLudlowSph(
+    NFWTruncatedMCRScatterLudlowSph, fixed={"scatter_sigma": 0.0}
+):
+    """
+    Input m200: The m200 of the NFW part of the corresponding tNFW part. Unit: M_sun.
+    """
 
-        super().__init__(
-            centre=centre,
-            mass_at_200=mass_at_200,
-            scatter_sigma=0.0,
-            redshift_object=redshift_object,
-            redshift_source=redshift_source,
-        )

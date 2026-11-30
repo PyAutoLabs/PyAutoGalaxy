@@ -132,6 +132,31 @@ def test__docstring__class_summary_and_parameters_from_parents():
     assert "intensity" not in doc
 
 
+class WithClassParameters(Parent, fixed={"intensity": 1.0}):
+    """
+    A class documenting its own parameters.
+
+    Parameters
+    ----------
+    size
+        The size, as the class documents it.
+
+    References
+    ----------
+    A reference.
+    """
+
+
+def test__docstring__class_parameters_preferred_and_later_sections_kept():
+    doc = WithClassParameters.__init__.__doc__
+
+    assert doc.count("Parameters\n----------") == 1
+    assert "size\n    The size, as the class documents it." in doc
+    assert "centre\n    The (y,x) centre." in doc
+    assert doc.index("Parameters") < doc.index("References")
+    assert doc.rstrip().endswith("A reference.")
+
+
 def test__derivation_record():
     derivation = Fixed.__derivation__
 

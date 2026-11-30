@@ -1,6 +1,5 @@
 import math
 import numpy as np
-from typing import Tuple
 
 import autoarray as aa
 
@@ -85,7 +84,7 @@ def _omega_series_from(z: np.ndarray, slope: float, factor: float, n_terms: int)
     return z * polynomial
 
 
-class PowerLaw(PowerLawCore):
+class PowerLaw(PowerLawCore, fixed={"core_radius": 0.0}):
     r"""Elliptical power-law (EPL / PEMD) mass profile.
 
     The convergence of the elliptical power-law is:
@@ -116,36 +115,6 @@ class PowerLaw(PowerLawCore):
     Tessore & Metcalf (2015), A&A, 580, A79.
     Schneider, Ehlers & Falco (1992), *Gravitational Lenses*, Springer.
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        ell_comps: Tuple[float, float] = (0.0, 0.0),
-        einstein_radius: float = 1.0,
-        slope: float = 2.0,
-    ):
-        """
-        Represents an elliptical power-law density distribution.
-
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        ell_comps
-            The first and second ellipticity components of the elliptical coordinate system.
-        einstein_radius
-            The arc-second Einstein radius.
-        slope
-            The density slope of the power-law (lower value -> shallower profile, higher value -> steeper profile).
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=ell_comps,
-            einstein_radius=einstein_radius,
-            slope=slope,
-            core_radius=0.0,
-        )
 
     @aa.decorators.to_array
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
@@ -315,7 +284,7 @@ class PowerLawIntermediate(PowerLaw):
         )
 
 
-class PowerLawSph(PowerLaw):
+class PowerLawSph(PowerLaw, fixed={"ell_comps": (0.0, 0.0)}):
     r"""Spherical power-law mass profile.
 
     The spherical limit of :class:`PowerLaw`.  The convergence is:
@@ -342,32 +311,6 @@ class PowerLawSph(PowerLaw):
     ----------
     Tessore & Metcalf (2015), A&A, 580, A79.
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        einstein_radius: float = 1.0,
-        slope: float = 2.0,
-    ):
-        """
-        Represents a spherical power-law density distribution.
-
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        einstein_radius
-            The arc-second Einstein radius.
-        slope
-            The density slope of the power-law (lower value -> shallower profile, higher value -> steeper profile).
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            einstein_radius=einstein_radius,
-            slope=slope,
-        )
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform

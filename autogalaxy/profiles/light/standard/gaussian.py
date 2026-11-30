@@ -104,26 +104,8 @@ class Gaussian(LightProfile):
         )
 
 
-class GaussianSph(Gaussian):
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        sigma: float = 1.0,
-    ):
-        """
-        The spherical Gaussian light profile.
+class GaussianSph(Gaussian, fixed={"ell_comps": (0.0, 0.0)}):
+    """
+    The spherical Gaussian light profile.
+    """
 
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        intensity
-            Overall intensity normalisation of the light profile (units are dimensionless and derived from the data
-            the light profile's image is compared too, which is expected to be electrons per second).
-        sigma
-            The sigma value of the Gaussian, corresponding to ~ 1 / sqrt(2 log(2)) the full width half maximum.
-        """
-        super().__init__(
-            centre=centre, ell_comps=(0.0, 0.0), intensity=intensity, sigma=sigma
-        )

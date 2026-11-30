@@ -1,9 +1,8 @@
-from typing import Tuple
 
 from autogalaxy.profiles.mass.stellar.sersic import Sersic
 
 
-class DevVaucouleurs(Sersic):
+class DevVaucouleurs(Sersic, fixed={"sersic_index": 4.0}):
     r"""
     Elliptical de Vaucouleurs stellar mass profile (de Vaucouleurs 1948).
 
@@ -24,40 +23,8 @@ class DevVaucouleurs(Sersic):
     - de Vaucouleurs 1948, Ann. Astrophys., 11, 247
     """
 
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        ell_comps: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        effective_radius: float = 0.6,
-        mass_to_light_ratio: float = 1.0,
-    ):
-        r"""
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        ell_comps
-            The first and second ellipticity components of the elliptical coordinate system.
-        intensity
-            Overall intensity normalisation :math:`I_e` at the effective radius
-            (electrons per second).
-        effective_radius
-            The effective (half-light) radius :math:`R_e` in arcseconds.
-        mass_to_light_ratio
-            The mass-to-light ratio :math:`\Upsilon` in solar units.
-        """
-        super().__init__(
-            centre=centre,
-            ell_comps=ell_comps,
-            intensity=intensity,
-            effective_radius=effective_radius,
-            sersic_index=4.0,
-            mass_to_light_ratio=mass_to_light_ratio,
-        )
 
-
-class DevVaucouleursSph(DevVaucouleurs):
+class DevVaucouleursSph(DevVaucouleurs, fixed={"ell_comps": (0.0, 0.0)}):
     r"""
     Spherical de Vaucouleurs stellar mass profile.
 
@@ -75,30 +42,3 @@ class DevVaucouleursSph(DevVaucouleurs):
     - de Vaucouleurs 1948, Ann. Astrophys., 11, 247
     """
 
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        intensity: float = 0.1,
-        effective_radius: float = 0.6,
-        mass_to_light_ratio: float = 1.0,
-    ):
-        r"""
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        intensity
-            Overall intensity normalisation :math:`I_e` at the effective radius
-            (electrons per second).
-        effective_radius
-            The effective (half-light) radius :math:`R_e` in arcseconds.
-        mass_to_light_ratio
-            The mass-to-light ratio :math:`\Upsilon` in solar units.
-        """
-        super().__init__(
-            centre=centre,
-            ell_comps=(0.0, 0.0),
-            intensity=intensity,
-            effective_radius=effective_radius,
-            mass_to_light_ratio=mass_to_light_ratio,
-        )
