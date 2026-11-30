@@ -20,7 +20,7 @@ from typing import Dict, List, Optional, Union
 import autoarray as aa
 
 from autogalaxy.profiles.light.abstract import LightProfile
-from autogalaxy.profiles.mass.abstract import deflections_memo
+from autogalaxy.profiles.mass.abstract import profile_sum
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 
 from autogalaxy.profiles.light import linear as lp_linear
@@ -195,11 +195,8 @@ class Basis(LightProfile, MassProfile):
         The convergence of the mass profiles in the basis summed together.
         """
         if len(self.mass_profile_list) > 0:
-            return sum(
-                [
-                    mass.convergence_2d_from(grid=grid, xp=xp)
-                    for mass in self.profile_list
-                ]
+            return profile_sum.convergence_2d_sum_from(
+                profile_list=self.profile_list, grid=grid, xp=xp
             )
         return xp.zeros((grid.shape[0],))
 
@@ -223,8 +220,8 @@ class Basis(LightProfile, MassProfile):
         The potential of the mass profiles in the basis summed together.
         """
         if len(self.mass_profile_list) > 0:
-            return sum(
-                [mass.potential_2d_from(grid=grid, xp=xp) for mass in self.profile_list]
+            return profile_sum.potential_2d_sum_from(
+                profile_list=self.profile_list, grid=grid, xp=xp
             )
         return xp.zeros((grid.shape[0],))
 
@@ -248,16 +245,12 @@ class Basis(LightProfile, MassProfile):
         The deflections of the mass profiles in the basis summed together.
         """
         if len(self.mass_profile_list) > 0:
-            # Routed through `deflections_memo` (not called directly) so each fixed
+            # Each profile's deflections go through `deflections_memo`, so a fixed
             # Gaussian's field is computed once and rescaled by its
-            # `mass_to_light_ratio` on later evaluations; the helper falls through to
-            # `mass.deflections_yx_2d_from` whenever it cannot key the call exactly, and
-            # is a no-op on the JAX path.
-            return sum(
-                [
-                    deflections_memo.deflections_yx_2d_from(mass, grid, xp)
-                    for mass in self.profile_list
-                ]
+            # `mass_to_light_ratio` on later evaluations. The sum is over
+            # `profile_list` (not `mass_profile_list`), as it always has been.
+            return profile_sum.deflections_yx_2d_sum_from(
+                profile_list=self.profile_list, grid=grid, xp=xp
             )
         return xp.zeros((grid.shape[0], 2))
 

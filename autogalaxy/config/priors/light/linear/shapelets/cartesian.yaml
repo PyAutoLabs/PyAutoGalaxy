@@ -1,34 +1,3 @@
-ShapeletCartesianSph:
-  centre_0:
-    type: Gaussian
-    mean: 0.0
-    sigma: 0.3
-    width_modifier:
-      type: Absolute
-      value: 0.05
-    limits:
-      lower: -inf
-      upper: inf
-  centre_1:
-    type: Gaussian
-    mean: 0.0
-    sigma: 0.3
-    width_modifier:
-      type: Absolute
-      value: 0.05
-    limits:
-      lower: -inf
-      upper: inf
-  beta:
-    type: Uniform
-    lower_limit: 0.0
-    upper_limit: 30.0
-    width_modifier:
-      type: Relative
-      value: 0.5
-    limits:
-      lower: 0.0
-      upper: inf
 ShapeletCartesian:
   centre_0:
     type: Gaussian
