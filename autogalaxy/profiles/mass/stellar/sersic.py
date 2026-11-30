@@ -9,6 +9,7 @@ import autoarray as aa
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 
 from autogalaxy.profiles.mass.abstract.cse import (
+    CSESpec,
     MassProfileCSE,
 )
 from autogalaxy.profiles.mass.stellar.abstract import StellarProfile
@@ -151,7 +152,6 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
         """
         super(AbstractSersic, self).__init__(centre=centre, ell_comps=ell_comps)
         super(MassProfile, self).__init__(centre=centre, ell_comps=ell_comps)
-        super(MassProfileCSE, self).__init__()
         self.mass_to_light_ratio = mass_to_light_ratio
         self.intensity = intensity
         self.effective_radius = effective_radius
@@ -174,24 +174,6 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         return self.deflections_2d_via_cse_from(grid=grid, xp=xp, **kwargs)
 
-    @aa.decorators.to_vector_yx
-    @aa.decorators.transform(rotate_back=True)
-    def deflections_2d_via_cse_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        """
-        Calculate the projected 2D deflection angles from a grid of (y,x) arc second coordinates, by computing and
-        summing the convergence of each individual cse used to decompose the mass profile.
-
-        The cored steep elliptical (cse) decomposition of a the elliptical NFW mass
-        profile (e.g. `decompose_convergence_via_cse`) is using equation (12) of
-        Oguri 2021 (https://arxiv.org/abs/2106.11464).
-
-        Parameters
-        ----------
-        grid
-            The grid of (y,x) arc-second coordinates the convergence is computed on.
-        """
-        return self._deflections_2d_via_cse_from(grid=grid, xp=xp, **kwargs)
-
     @aa.over_sample
     @aa.decorators.to_array
     @aa.decorators.transform
@@ -208,28 +190,6 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
             self.eccentric_radii_grid_from(grid=grid, xp=xp, **kwargs), xp=xp
         )
 
-    @aa.over_sample
-    @aa.decorators.to_array
-    @aa.decorators.transform
-    def convergence_2d_via_cse_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        """
-        Calculate the projected 2D convergence from a grid of (y,x) arc second coordinates, by computing and summing
-        the convergence of each individual cse used to decompose the mass profile.
-
-        The cored steep elliptical (cse) decomposition of a the elliptical NFW mass
-        profile (e.g. `decompose_convergence_via_cse`) is using equation (12) of
-        Oguri 2021 (https://arxiv.org/abs/2106.11464).
-
-        Parameters
-        ----------
-        grid
-            The grid of (y,x) arc-second coordinates the convergence is computed on.
-        """
-
-        elliptical_radii = self.elliptical_radii_grid_from(grid=grid, xp=xp, **kwargs)
-
-        return self._convergence_2d_via_cse_from(grid_radii=elliptical_radii)
-
     def convergence_func(self, grid_radius: float, xp=np) -> float:
         # Mass-to-light ratio times (intensity times the Sersic function): the same amplitude as
         # `convergence_amplitude`, multiplied in this order so its values do not change in the last bits
@@ -242,16 +202,25 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
     @aa.decorators.to_array
     @aa.decorators.transform
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        from autogalaxy.profiles.mass.abstract.mge import MGEDecomposer
+        return self._potential_2d_via_mge_from(grid=grid, xp=xp)
 
-        radii_min = self.effective_radius / 100.0
-        radii_max = self.effective_radius * 20.0
-        sigmas = xp.exp(xp.linspace(xp.log(radii_min), xp.log(radii_max), 30))
-        mge_decomp = MGEDecomposer(mass_profile=self)
-        return mge_decomp.potential_2d_via_mge_from(
-            grid=grid, xp=xp, sigma_log_list=sigmas,
-            ellipticity_convention="circularised", three_D=False,
-        )
+    def mge_spec(self, quantity: str, xp=np):
+        """
+        The potential is computed via an MGE of the projected convergence, with 30
+        Gaussians from `effective_radius / 100` to `20 * effective_radius`.
+        """
+        from autogalaxy.profiles.mass.abstract.mge import MGESpec
+
+        if quantity == "potential":
+            return MGESpec(
+                radii_min=self.effective_radius / 100.0,
+                radii_max=self.effective_radius * 20.0,
+                total_gaussians=30,
+                ellipticity_convention="circularised",
+                three_D=False,
+            )
+
+        return super().mge_spec(quantity=quantity, xp=xp)
 
     def image_2d_via_radii_from(self, radius: np.ndarray, xp=np):
         """
@@ -270,34 +239,12 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
             xp=xp,
         )
 
-    def decompose_convergence_via_cse(
-        self, grid_radii: np.ndarray, xp=np
-    ) -> Tuple[List, List]:
+    def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:
         """
-        Decompose the convergence of the Sersic profile into cored steep elliptical (cse) profiles.
-
-        This decomposition uses the standard 2d profile of a Sersic mass profile.
-
-        Parameters
-        ----------
-        func
-            The function representing the profile that is decomposed into CSEs.
-        radii_min:
-            The minimum radius to fit
-        radii_max:
-            The maximum radius to fit
-        total_cses
-            The number of CSEs used to approximate the input func.
-        sample_points: int (should be larger than 'total_cses')
-            The number of data points to fit
-
-        Returns
-        -------
-        Tuple[List, List]
-            A list of amplitudes and core radii of every cored steep elliptical (cse) the mass profile is decomposed
-            into.
+        The convergence is decomposed into CSEs fitted to the Sersic function of the
+        axis-ratio-scaled effective radius, over the range and with the numbers of CSEs and
+        sample points that `cse_settings_from` gives for this Sersic index.
         """
-
         upper_dex, lower_dex, total_cses, sample_points = cse_settings_from(
             effective_radius=self.effective_radius,
             sersic_index=self.sersic_index,
@@ -321,13 +268,12 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
                 xp=xp,
             )
 
-        return self._decompose_convergence_via_cse_from(
+        return CSESpec(
             func=sersic_2d,
             radii_min=radii_min,
             radii_max=radii_max,
             total_cses=total_cses,
             sample_points=sample_points,
-            xp=xp,
         )
 
     @property

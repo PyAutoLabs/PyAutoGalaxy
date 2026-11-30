@@ -2,7 +2,6 @@ import numpy as np
 from typing import Tuple
 
 import autoarray as aa
-from autogalaxy.profiles.mass import MGEDecomposer
 
 from autogalaxy.profiles.mass.stellar.sersic import Sersic
 from autogalaxy.profiles import radial
@@ -64,22 +63,24 @@ class SersicCore(Sersic):
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         return self.deflections_2d_via_mge_from(grid=grid, xp=xp, **kwargs)
 
-    def deflections_2d_via_mge_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        radii_min = self.effective_radius / 50.0
-        radii_max = self.effective_radius * 20.0
-        log_sigmas = xp.linspace(xp.log(radii_min), xp.log(radii_max), 20)
-        sigmas = xp.exp(log_sigmas)
+    def mge_spec(self, quantity: str, xp=np):
+        """
+        The deflections are computed via an MGE of the projected convergence, with 20
+        Gaussians from `effective_radius / 50` to `20 * effective_radius`; the potential as
+        for the Sersic profile.
+        """
+        from autogalaxy.profiles.mass.abstract.mge import MGESpec
 
-        mge_decomp = MGEDecomposer(mass_profile=self)
+        if quantity == "deflections":
+            return MGESpec(
+                radii_min=self.effective_radius / 50.0,
+                radii_max=self.effective_radius * 20.0,
+                total_gaussians=20,
+                ellipticity_convention="circularised",
+                three_D=False,
+            )
 
-        deflections_via_mge = mge_decomp.deflections_2d_via_mge_from(
-            grid=grid,
-            xp=xp,
-            sigma_log_list=sigmas,
-            ellipticity_convention="circularised",
-            three_D=False,
-        )
-        return deflections_via_mge
+        return super().mge_spec(quantity=quantity, xp=xp)
 
     def image_2d_via_radii_from(self, grid_radii: np.ndarray, xp=np):
         """

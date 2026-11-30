@@ -7,6 +7,7 @@ from autogalaxy.profiles.mass.stellar.sersic import AbstractSersic
 from autogalaxy.profiles import radial
 
 from autogalaxy.profiles.mass.stellar.sersic import cse_settings_from
+from autogalaxy.profiles.mass.abstract.cse import CSESpec
 
 
 class SersicGradient(AbstractSersic):
@@ -107,34 +108,12 @@ class SersicGradient(AbstractSersic):
             func=sersic_gradient_2D, radii_min=radii_min, radii_max=radii_max
         )
 
-    def decompose_convergence_via_cse(
-        self, grid_radii: np.ndarray, xp=np
-    ) -> Tuple[List, List]:
+    def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:
         """
-        Decompose the convergence of the Sersic profile into singular isothermal elliptical (sie) profiles.
-
-        This decomposition uses the standard 2d profile of a Sersic mass profile.
-
-        Parameters
-        ----------
-        func
-            The function representing the profile that is decomposed into CSEs.
-        radii_min:
-            The minimum radius to fit
-        radii_max:
-            The maximum radius to fit
-        total_sies
-            The number of SIEs used to approximate the input func.
-        sample_points: int (should be larger than 'total_sies')
-            The number of data points to fit
-
-        Returns
-        -------
-        Tuple[List, List]
-            A list of amplitudes and core radii of every singular isothernal ellipsoids (sie) the mass profile is decomposed
-            into.
+        The convergence is decomposed into CSEs fitted to the Sersic function times the
+        power-law gradient of the mass-to-light ratio, with the settings `cse_settings_from`
+        gives for this Sersic index and gradient.
         """
-
         upper_dex, lower_dex, total_cses, sample_points = cse_settings_from(
             effective_radius=self.effective_radius,
             sersic_index=self.sersic_index,
@@ -162,13 +141,12 @@ class SersicGradient(AbstractSersic):
                 )
             )
 
-        return self._decompose_convergence_via_cse_from(
+        return CSESpec(
             func=sersic_gradient_2D,
             radii_min=radii_min,
             radii_max=radii_max,
             total_cses=total_cses,
             sample_points=sample_points,
-            xp=xp,
         )
 
 

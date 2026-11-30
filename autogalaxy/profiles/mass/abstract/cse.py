@@ -2,6 +2,43 @@ from abc import ABC, abstractmethod
 import numpy as np
 from typing import Callable, List, Tuple
 
+import autoarray as aa
+
+
+class CSESpec:
+    def __init__(
+        self,
+        func: Callable,
+        radii_min: float,
+        radii_max: float,
+        total_cses: int,
+        sample_points: int,
+    ):
+        """
+        How a mass profile's convergence is decomposed into cored steep ellipsoids (CSEs).
+
+        A mass profile returns one from `MassProfileCSE.cse_spec`, and
+        `MassProfileCSE.decompose_convergence_via_cse` fits the CSEs from it.
+
+        Parameters
+        ----------
+        func
+            The radial convergence function the CSEs are fitted to.
+        radii_min
+            The smallest radius of the fit.
+        radii_max
+            The largest radius of the fit.
+        total_cses
+            The number of CSEs.
+        sample_points
+            The number of radii the fit samples (larger than `total_cses`).
+        """
+        self.func = func
+        self.radii_min = radii_min
+        self.radii_max = radii_max
+        self.total_cses = total_cses
+        self.sample_points = sample_points
+
 
 class MassProfileCSE(ABC):
     r"""
@@ -79,8 +116,45 @@ class MassProfileCSE(ABC):
         return xp.vstack((defl_y, defl_x))
 
     @abstractmethod
-    def decompose_convergence_via_cse(self, grid_radii: np.ndarray, xp=np):
-        pass
+    def cse_spec(self, grid_radii: np.ndarray, xp=np) -> "CSESpec":
+        """
+        How this profile's convergence is decomposed into cored steep ellipsoids: the
+        radial function fitted, the radial range of the fit and the numbers of CSEs and of
+        sample points. A profile that uses the CSE decomposition overrides this method.
+
+        Parameters
+        ----------
+        grid_radii
+            The radial coordinates the decomposition will be evaluated on (some profiles
+            set the fitted range from them).
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not define a CSE decomposition."
+        )
+
+
+    def decompose_convergence_via_cse(
+        self, grid_radii: np.ndarray, xp=np
+    ) -> Tuple[List, List]:
+        """
+        The amplitudes and core radii of the cored steep ellipsoids (CSEs) this profile's
+        convergence is decomposed into, as `cse_spec` describes.
+
+        Parameters
+        ----------
+        grid_radii
+            The radial coordinates the decomposition will be evaluated on.
+        """
+        spec = self.cse_spec(grid_radii=grid_radii, xp=xp)
+
+        return self._decompose_convergence_via_cse_from(
+            func=spec.func,
+            radii_min=spec.radii_min,
+            radii_max=spec.radii_max,
+            total_cses=spec.total_cses,
+            sample_points=spec.sample_points,
+            xp=xp,
+        )
 
     def _decompose_convergence_via_cse_from(
         self,
@@ -166,10 +240,25 @@ class MassProfileCSE(ABC):
 
         return amplitude_list, core_radius_list
 
-    def convergence_2d_via_cse_from(
-        self, grid_radii: np.ndarray, **kwargs
-    ) -> np.ndarray:
-        pass
+    @aa.decorators.to_vector_yx
+    @aa.decorators.transform(rotate_back=True)
+    def deflections_2d_via_cse_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        """
+        The deflection angles of this profile via its CSE decomposition (see `cse_spec`).
+        """
+        return self._deflections_2d_via_cse_from(grid=grid, xp=xp, **kwargs)
+
+
+    @aa.over_sample
+    @aa.decorators.to_array
+    @aa.decorators.transform
+    def convergence_2d_via_cse_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        """
+        The convergence of this profile via its CSE decomposition (see `cse_spec`).
+        """
+        elliptical_radii = self.elliptical_radii_grid_from(grid=grid, xp=xp, **kwargs)
+
+        return self._convergence_2d_via_cse_from(grid_radii=elliptical_radii, xp=xp)
 
     def _convergence_2d_via_cse_from(
         self, grid_radii: np.ndarray, xp=np, **kwargs

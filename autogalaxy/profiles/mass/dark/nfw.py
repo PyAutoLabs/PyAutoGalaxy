@@ -5,13 +5,13 @@ import autoarray as aa
 
 from autogalaxy import convert
 from autogalaxy.profiles.mass.dark.gnfw import gNFW
-from autogalaxy.profiles.mass.abstract.cse import MassProfileCSE
+from autogalaxy.profiles.mass.abstract.cse import CSESpec, MassProfileCSE
 
 from autogalaxy.profiles.mass.dark import nfw_hk24_util
 from autogalaxy.profiles.mass.dark.abstract import nfw_h_over_x_from
 
 
-class NFW(gNFW, MassProfileCSE):
+class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
     r"""
     Elliptical Navarro-Frenk-White (NFW) dark matter halo profile.
 
@@ -47,36 +47,6 @@ class NFW(gNFW, MassProfileCSE):
     - Oguri 2021, PASP, 133, 074504  (arXiv:2106.11464)
     - Heyrovský & Karamazov 2024 (arXiv:2407.xxxxx)
     """
-
-    def __init__(
-        self,
-        centre: Tuple[float, float] = (0.0, 0.0),
-        ell_comps: Tuple[float, float] = (0.0, 0.0),
-        kappa_s: float = 0.05,
-        scale_radius: float = 1.0,
-    ):
-        r"""
-        Parameters
-        ----------
-        centre
-            The (y,x) arc-second coordinates of the profile centre.
-        ell_comps
-            The first and second ellipticity components of the elliptical coordinate system.
-        kappa_s
-            The overall normalization of the dark matter halo
-            (:math:`\kappa_s = \rho_s r_s / \Sigma_{\rm crit}`).
-        scale_radius
-            The NFW scale radius :math:`r_s`, as an angle on the sky in arcseconds.
-        """
-
-        super().__init__(
-            centre=centre,
-            ell_comps=ell_comps,
-            kappa_s=kappa_s,
-            inner_slope=1.0,
-            scale_radius=scale_radius,
-        )
-        super(MassProfileCSE, self).__init__()
 
     def _e_autolens(self, xp=np):
         """
@@ -174,33 +144,6 @@ class NFW(gNFW, MassProfileCSE):
 
         return xp.multiply(self.scale_radius, xp.vstack((deflection_y, deflection_x)).T)
 
-    @aa.decorators.to_vector_yx
-    @aa.decorators.transform(rotate_back=True)
-    def deflections_2d_via_cse_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        return self._deflections_2d_via_cse_from(grid=grid, xp=xp, **kwargs)
-
-    @aa.over_sample
-    @aa.decorators.to_array
-    @aa.decorators.transform
-    def convergence_2d_via_cse_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        """
-        Calculate the projected 2D convergence from a grid of (y,x) arc second coordinates, by computing and summing
-        the convergence of each individual cse used to decompose the mass profile.
-
-        The cored steep elliptical (cse) decomposition of a the elliptical NFW mass
-        profile (e.g. `decompose_convergence_via_cse`) is using equation (12) of
-        Oguri 2021 (https://arxiv.org/abs/2106.11464).
-
-        Parameters
-        ----------
-        grid
-            The grid of (y,x) arc-second coordinates the convergence is computed on.
-        """
-
-        elliptical_radii = self.elliptical_radii_grid_from(grid=grid, xp=xp, **kwargs)
-
-        return self._convergence_2d_via_cse_from(grid_radii=elliptical_radii, xp=xp)
-
     def convergence_func(self, grid_radius: float, xp=np) -> float:
         grid_radius = (1.0 / self.scale_radius) * grid_radius.array + 0j
         return xp.real(
@@ -209,33 +152,11 @@ class NFW(gNFW, MassProfileCSE):
             * xp.array(self.coord_func_g(grid_radius=grid_radius, xp=xp))
         )
 
-    def decompose_convergence_via_cse(
-        self, grid_radii: np.ndarray, total_cses=30, sample_points=60, xp=np
-    ):
+    def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:
         """
-        Decompose the convergence of the elliptical NFW mass profile into cored steep elliptical (cse) profiles.
-
-        This uses an input function `func` which is specific to the elliptical NFW mass profile, and is defined by
-        equation (12) of Oguri 2021 (https://arxiv.org/abs/2106.11464).
-
-        Parameters
-        ----------
-        func
-            The function representing the profile that is decomposed into CSEs.
-        radii_min:
-            The minimum radius to fit
-        radii_max:
-            The maximum radius to fit
-        total_cses
-            The number of CSEs used to approximate the input func.
-        sample_points: int (should be larger than 'total_cses')
-            The number of data points to fit
-
-        Returns
-        -------
-        Tuple[List, List]
-            A list of amplitudes and core radii of every cored steep elliptical (cse) the mass profile is decomposed
-            into.
+        The convergence is decomposed into 30 CSEs fitted at 60 radii to the NFW
+        convergence of equation (12) of Oguri 2021 (https://arxiv.org/abs/2106.11464),
+        from 0.005 to the larger of 7.5 and the largest input radius.
         """
         radii_min = 0.005
         radii_max = xp.maximum(7.5, xp.max(grid_radii))
@@ -248,13 +169,12 @@ class NFW(gNFW, MassProfileCSE):
                 * self.coord_func_g(grid_radius=grid_radius, xp=xp)
             )
 
-        return self._decompose_convergence_via_cse_from(
+        return CSESpec(
             func=nfw_2d,
             radii_min=radii_min,
             radii_max=radii_max,
-            total_cses=total_cses,
-            sample_points=sample_points,
-            xp=xp,
+            total_cses=30,
+            sample_points=60,
         )
 
     @aa.decorators.to_vector_yx
