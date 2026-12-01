@@ -8,110 +8,50 @@ from autogalaxy.cosmology.model import Planck15
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__deflections_yx_2d_from__config_1__y_axis():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0
-    )
+# fmt: off
+# factor = (4.0 * kappa_s * scale_radius / (r / scale_radius))
+#
+# kwargs, point, expected_y, expected_x
+@pytest.mark.parametrize(
+    "kwargs, point, expected_y, expected_x",
+    [
+        (dict(centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0), [2.0, 0.0], (4.0 * 1.0 * 1.0) / (2.0 / 1.0) * 0.38209715, 0.0),
+        (dict(centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0), [0.0, 2.0], 0.0, (4.0 * 1.0 * 1.0) / (2.0 / 1.0) * 0.38209715),
+        (dict(centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0), [1.0, 1.0], (1.0 / np.sqrt(2)) * ((4.0 * 1.0 * 1.0) / (np.sqrt(2) / 1.0)) * 0.3125838, (1.0 / np.sqrt(2)) * ((4.0 * 1.0 * 1.0) / (np.sqrt(2) / 1.0)) * 0.3125838),
+        (dict(centre=(0.0, 0.0), kappa_s=2.0, scale_radius=1.0, truncation_radius=2.0), [2.0, 0.0], (4.0 * 2.0 * 1.0) / (2.0 / 1.0) * 0.38209715, 0.0),
+        (dict(centre=(0.0, 0.0), kappa_s=1.0, scale_radius=4.0, truncation_radius=2.0), (2.0, 0.0), 2.1702661386, 0.0),
+    ],
+    ids=["config_1__y_axis", "config_1__x_axis", "config_1__diagonal", "kappa_s_2", "scale_radius_4"],
+)
+# fmt: on
+def test__deflections_yx_2d_from(kwargs, point, expected_y, expected_x):
+    mp = ag.mp.NFWTruncatedSph(**kwargs)
 
-    # factor = (4.0 * kappa_s * scale_radius / (r / scale_radius))
+    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[2.0, 0.0]]))
-
-    factor = (4.0 * 1.0 * 1.0) / (2.0 / 1.0)
-    assert deflections[0, 0] == pytest.approx(factor * 0.38209715, abs=1.0e-4)
-    assert deflections[0, 1] == pytest.approx(0.0, abs=1.0e-4)
-
-
-def test__deflections_yx_2d_from__config_1__x_axis():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0
-    )
-
-    factor = (4.0 * 1.0 * 1.0) / (2.0 / 1.0)
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[0.0, 2.0]]))
-
-    assert deflections[0, 0] == pytest.approx(0.0, abs=1.0e-4)
-    assert deflections[0, 1] == pytest.approx(factor * 0.38209715, abs=1.0e-4)
+    assert deflections[0, 0] == pytest.approx(expected_y, abs=1.0e-4)
+    assert deflections[0, 1] == pytest.approx(expected_x, abs=1.0e-4)
 
 
-def test__deflections_yx_2d_from__config_1__diagonal():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0
-    )
+# fmt: off
+# kwargs, point, expected
+@pytest.mark.parametrize(
+    "kwargs, point, expected",
+    [
+        (dict(centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0), [2.0, 0.0], 2.0 * 0.046409642),
+        (dict(centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0), [1.0, 1.0], 2.0 * 0.10549515),
+        (dict(centre=(0.0, 0.0), kappa_s=3.0, scale_radius=1.0, truncation_radius=2.0), [2.0, 0.0], 6.0 * 0.046409642),
+        (dict(centre=(0.0, 0.0), kappa_s=3.0, scale_radius=5.0, truncation_radius=2.0), [2.0, 0.0], 1.51047026),
+    ],
+    ids=["grid_2", "grid_diagonal", "kappa_s_3", "scale_radius_5"],
+)
+# fmt: on
+def test__convergence_2d_from(kwargs, point, expected):
+    mp = ag.mp.NFWTruncatedSph(**kwargs)
 
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 1.0]]))
+    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    factor = (4.0 * 1.0 * 1.0) / (np.sqrt(2) / 1.0)
-    assert deflections[0, 0] == pytest.approx(
-        (1.0 / np.sqrt(2)) * factor * 0.3125838, abs=1.0e-4
-    )
-    assert deflections[0, 1] == pytest.approx(
-        (1.0 / np.sqrt(2)) * factor * 0.3125838, abs=1.0e-4
-    )
-
-
-def test__deflections_yx_2d_from__kappa_s_2():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=2.0, scale_radius=1.0, truncation_radius=2.0
-    )
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[2.0, 0.0]]))
-
-    factor = (4.0 * 2.0 * 1.0) / (2.0 / 1.0)
-    assert deflections[0, 0] == pytest.approx(factor * 0.38209715, abs=1.0e-4)
-    assert deflections[0, 1] == pytest.approx(0.0, abs=1.0e-4)
-
-
-def test__deflections_yx_2d_from__scale_radius_4():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=1.0, scale_radius=4.0, truncation_radius=2.0
-    )
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([(2.0, 0.0)]))
-
-    assert deflections[0, 0] == pytest.approx(2.1702661386, abs=1.0e-4)
-    assert deflections[0, 1] == pytest.approx(0.0, abs=1.0e-4)
-
-
-def test__convergence_2d_from__grid_2():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[2.0, 0.0]]))
-
-    assert convergence == pytest.approx(2.0 * 0.046409642, abs=1.0e-4)
-
-
-def test__convergence_2d_from__grid_diagonal():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=1.0, scale_radius=1.0, truncation_radius=2.0
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[1.0, 1.0]]))
-
-    assert convergence == pytest.approx(2.0 * 0.10549515, abs=1.0e-4)
-
-
-def test__convergence_2d_from__kappa_s_3():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=3.0, scale_radius=1.0, truncation_radius=2.0
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[2.0, 0.0]]))
-
-    assert convergence == pytest.approx(6.0 * 0.046409642, abs=1.0e-4)
-
-
-def test__convergence_2d_from__scale_radius_5():
-    mp = ag.mp.NFWTruncatedSph(
-        centre=(0.0, 0.0), kappa_s=3.0, scale_radius=5.0, truncation_radius=2.0
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[2.0, 0.0]]))
-
-    assert convergence == pytest.approx(1.51047026, abs=1.0e-4)
+    assert convergence == pytest.approx(expected, abs=1.0e-4)
 
 
 def test__potential_2d_from__matches_independent_tnfw_implementation():
@@ -476,11 +416,19 @@ def test__concentration_at_overdensity_factor__matches_los_pipes_reference():
 # ---------------------------------------------------------------------------
 
 
-def test__from_m200_concentration__kappa_s_matches_los_pipes():
-    """kappa_s from from_m200_concentration matches los_pipes reference."""
-    kappa_s_ref, _, _ = _los_pipes_reference_convert_to_lens_unit(
-        1e9, 10.0, 0.5, 1.0, 100.0
-    )
+# attribute, index of the los_pipes reference (kappa_s, scale_radius, truncation_radius)
+@pytest.mark.parametrize(
+    "attribute, index",
+    [
+        ("kappa_s", 0),
+        ("scale_radius", 1),
+        ("truncation_radius", 2),
+    ],
+    ids=["kappa_s", "scale_radius", "truncation_radius"],
+)
+def test__from_m200_concentration__matches_los_pipes(attribute, index):
+    """kappa_s, scale_radius and truncation_radius match the los_pipes reference."""
+    reference = _los_pipes_reference_convert_to_lens_unit(1e9, 10.0, 0.5, 1.0, 100.0)
     nfw = ag.mp.NFWTruncatedSph.from_m200_concentration(
         centre=(0.0, 0.0),
         m200_solar_mass=1e9,
@@ -490,41 +438,7 @@ def test__from_m200_concentration__kappa_s_matches_los_pipes():
         cosmology=Planck15(),
         truncation_factor=100.0,
     )
-    assert nfw.kappa_s == pytest.approx(kappa_s_ref, rel=1.0e-6)
-
-
-def test__from_m200_concentration__scale_radius_matches_los_pipes():
-    """scale_radius_arcsec from from_m200_concentration matches los_pipes reference."""
-    _, scale_radius_ref, _ = _los_pipes_reference_convert_to_lens_unit(
-        1e9, 10.0, 0.5, 1.0, 100.0
-    )
-    nfw = ag.mp.NFWTruncatedSph.from_m200_concentration(
-        centre=(0.0, 0.0),
-        m200_solar_mass=1e9,
-        concentration=10.0,
-        redshift_halo=0.5,
-        redshift_source=1.0,
-        cosmology=Planck15(),
-        truncation_factor=100.0,
-    )
-    assert nfw.scale_radius == pytest.approx(scale_radius_ref, rel=1.0e-6)
-
-
-def test__from_m200_concentration__truncation_radius_matches_los_pipes():
-    """truncation_radius from from_m200_concentration matches los_pipes reference."""
-    _, _, truncation_radius_ref = _los_pipes_reference_convert_to_lens_unit(
-        1e9, 10.0, 0.5, 1.0, 100.0
-    )
-    nfw = ag.mp.NFWTruncatedSph.from_m200_concentration(
-        centre=(0.0, 0.0),
-        m200_solar_mass=1e9,
-        concentration=10.0,
-        redshift_halo=0.5,
-        redshift_source=1.0,
-        cosmology=Planck15(),
-        truncation_factor=100.0,
-    )
-    assert nfw.truncation_radius == pytest.approx(truncation_radius_ref, rel=1.0e-6)
+    assert getattr(nfw, attribute) == pytest.approx(reference[index], rel=1.0e-6)
 
 
 def test__from_m200_concentration__different_redshifts():
@@ -577,8 +491,17 @@ def test__from_m200_concentration__default_cosmology():
 # ---------------------------------------------------------------------------
 
 
-def test__m200_concentration_from__round_trip_m200():
-    """m200_concentration_from recovers the input M_200 to better than 0.01%."""
+# index into (m200, concentration), expected
+@pytest.mark.parametrize(
+    "index, expected",
+    [
+        (0, 1e9),
+        (1, 10.0),
+    ],
+    ids=["round_trip_m200", "round_trip_concentration"],
+)
+def test__m200_concentration_from__round_trip(index, expected):
+    """m200_concentration_from recovers the input M_200 and concentration to 0.01%."""
     nfw = ag.mp.NFWTruncatedSph.from_m200_concentration(
         m200_solar_mass=1e9,
         concentration=10.0,
@@ -586,33 +509,14 @@ def test__m200_concentration_from__round_trip_m200():
         redshift_source=1.0,
         cosmology=Planck15(),
     )
-    m200_recovered, _ = ag.mp.NFWTruncatedSph.m200_concentration_from(
+    recovered = ag.mp.NFWTruncatedSph.m200_concentration_from(
         kappa_s=nfw.kappa_s,
         scale_radius=nfw.scale_radius,
         redshift_halo=0.5,
         redshift_source=1.0,
         cosmology=Planck15(),
     )
-    assert m200_recovered == pytest.approx(1e9, rel=1.0e-4)
-
-
-def test__m200_concentration_from__round_trip_concentration():
-    """m200_concentration_from recovers the input concentration to better than 0.01%."""
-    nfw = ag.mp.NFWTruncatedSph.from_m200_concentration(
-        m200_solar_mass=1e9,
-        concentration=10.0,
-        redshift_halo=0.5,
-        redshift_source=1.0,
-        cosmology=Planck15(),
-    )
-    _, c_recovered = ag.mp.NFWTruncatedSph.m200_concentration_from(
-        kappa_s=nfw.kappa_s,
-        scale_radius=nfw.scale_radius,
-        redshift_halo=0.5,
-        redshift_source=1.0,
-        cosmology=Planck15(),
-    )
-    assert c_recovered == pytest.approx(10.0, rel=1.0e-4)
+    assert recovered[index] == pytest.approx(expected, rel=1.0e-4)
 
 
 def test__m200_concentration_from__round_trip_high_mass():
