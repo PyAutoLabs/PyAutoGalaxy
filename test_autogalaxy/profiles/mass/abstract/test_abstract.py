@@ -26,8 +26,20 @@ def mass_within_radius_of_profile_from_grid_calculation(radius, profile):
     return mass_total
 
 
-def test__deflections_2d_via_potential_2d_from__isothermal_sph():
-    mp = ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=2.0)
+# fmt: off
+# profile_cls, kwargs
+@pytest.mark.parametrize(
+    "profile_cls, kwargs",
+    [
+        (ag.mp.IsothermalSph, dict(centre=(0.0, 0.0), einstein_radius=2.0)),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), ell_comps=(0.111111, 0.0), einstein_radius=2.0)),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), ell_comps=(0.0, -0.111111), einstein_radius=2.0)),
+    ],
+    ids=["isothermal_sph", "isothermal_ell_comps_1", "isothermal_ell_comps_2"],
+)
+# fmt: on
+def test__deflections_2d_via_potential_2d_from(profile_cls, kwargs):
+    mp = profile_cls(**kwargs)
 
     grid = ag.Grid2D.uniform(shape_native=(10, 10), pixel_scales=0.05)
 
@@ -41,52 +53,20 @@ def test__deflections_2d_via_potential_2d_from__isothermal_sph():
     assert mean_error < 1e-4
 
 
-def test__deflections_2d_via_potential_2d_from__isothermal_ell_comps_1():
-    sie = ag.mp.Isothermal(
-        centre=(0.0, 0.0), ell_comps=(0.111111, 0.0), einstein_radius=2.0
-    )
+# einstein_radius, radius
+@pytest.mark.parametrize(
+    "einstein_radius, radius",
+    [
+        (2.0, 2.0),
+        (4.0, 4.0),
+    ],
+    ids=["sph_einstein_radius_2", "sph_einstein_radius_4"],
+)
+def test__mass_angular_within_circle_from(einstein_radius, radius):
+    mp = ag.mp.IsothermalSph(einstein_radius=einstein_radius)
 
-    grid = ag.Grid2D.uniform(shape_native=(10, 10), pixel_scales=0.05)
-
-    deflections_via_calculation = sie.deflections_yx_2d_from(grid=grid)
-    deflections_via_potential = sie.deflections_2d_via_potential_2d_from(grid=grid)
-
-    mean_error = np.mean(
-        deflections_via_potential.slim - deflections_via_calculation.slim
-    )
-
-    assert mean_error < 1e-4
-
-
-def test__deflections_2d_via_potential_2d_from__isothermal_ell_comps_2():
-    sie = ag.mp.Isothermal(
-        centre=(0.0, 0.0), ell_comps=(0.0, -0.111111), einstein_radius=2.0
-    )
-
-    grid = ag.Grid2D.uniform(shape_native=(10, 10), pixel_scales=0.05)
-
-    deflections_via_calculation = sie.deflections_yx_2d_from(grid=grid)
-    deflections_via_potential = sie.deflections_2d_via_potential_2d_from(grid=grid)
-
-    mean_error = np.mean(
-        deflections_via_potential.slim - deflections_via_calculation.slim
-    )
-
-    assert mean_error < 1e-4
-
-
-def test__mass_angular_within_circle_from__sph_einstein_radius_2():
-    mp = ag.mp.IsothermalSph(einstein_radius=2.0)
-
-    mass = mp.mass_angular_within_circle_from(radius=2.0)
-    assert math.pi * mp.einstein_radius * 2.0 == pytest.approx(mass, 1e-3)
-
-
-def test__mass_angular_within_circle_from__sph_einstein_radius_4():
-    mp = ag.mp.IsothermalSph(einstein_radius=4.0)
-
-    mass = mp.mass_angular_within_circle_from(radius=4.0)
-    assert math.pi * mp.einstein_radius * 4.0 == pytest.approx(mass, 1e-3)
+    mass = mp.mass_angular_within_circle_from(radius=radius)
+    assert math.pi * mp.einstein_radius * radius == pytest.approx(mass, 1e-3)
 
 
 def test__mass_angular_within_circle_from__sph_grid_integration():
@@ -140,34 +120,23 @@ def test__mass_angular_within_circle_from__scalar_radius_integrand__matches_grid
     )
 
 
-def test__average_convergence_of_1_radius__isothermal_sph():
-    mp = ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=2.0)
+# fmt: off
+# profile_cls, kwargs, expected
+@pytest.mark.parametrize(
+    "profile_cls, kwargs, expected",
+    [
+        (ag.mp.IsothermalSph, dict(centre=(0.0, 0.0), einstein_radius=2.0), 2.0),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), einstein_radius=1.0, ell_comps=(0.0, 0.111111)), 1.0),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), einstein_radius=3.0, ell_comps=(0.0, 0.333333)), 3.0),
+        (ag.mp.Isothermal, dict(centre=(0.0, 0.0), einstein_radius=8.0, ell_comps=(0.0, 0.666666)), 8.0),
+    ],
+    ids=["isothermal_sph", "isothermal_low_ellipticity", "isothermal_medium_ellipticity", "isothermal_high_ellipticity"],
+)
+# fmt: on
+def test__average_convergence_of_1_radius(profile_cls, kwargs, expected):
+    mp = profile_cls(**kwargs)
 
-    assert mp.average_convergence_of_1_radius == pytest.approx(2.0, 1e-4)
-
-
-def test__average_convergence_of_1_radius__isothermal_low_ellipticity():
-    sie = ag.mp.Isothermal(
-        centre=(0.0, 0.0), einstein_radius=1.0, ell_comps=(0.0, 0.111111)
-    )
-
-    assert sie.average_convergence_of_1_radius == pytest.approx(1.0, 1e-4)
-
-
-def test__average_convergence_of_1_radius__isothermal_medium_ellipticity():
-    sie = ag.mp.Isothermal(
-        centre=(0.0, 0.0), einstein_radius=3.0, ell_comps=(0.0, 0.333333)
-    )
-
-    assert sie.average_convergence_of_1_radius == pytest.approx(3.0, 1e-4)
-
-
-def test__average_convergence_of_1_radius__isothermal_high_ellipticity():
-    sie = ag.mp.Isothermal(
-        centre=(0.0, 0.0), einstein_radius=8.0, ell_comps=(0.0, 0.666666)
-    )
-
-    assert sie.average_convergence_of_1_radius == pytest.approx(8.0, 1e-4)
+    assert mp.average_convergence_of_1_radius == pytest.approx(expected, 1e-4)
 
 
 def test__density_between_circular_annuli():

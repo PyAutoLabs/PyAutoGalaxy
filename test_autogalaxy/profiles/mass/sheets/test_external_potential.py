@@ -8,14 +8,17 @@ grid_unit_x = ag.Grid2DIrregular([[0.0, 1.0]])
 grid_multi = ag.Grid2DIrregular([[0.1, 0.1], [0.2, 0.2], [0.3, 0.3]])
 
 
-def test__convergence_2d_from__gamma_only_is_zero():
-    mp = ag.mp.ExternalPotential(gamma_1=0.1, gamma_2=-0.05)
-    convergence = mp.convergence_2d_from(grid=grid_multi)
-    assert convergence == pytest.approx(np.zeros(3), 1.0e-8)
-
-
-def test__convergence_2d_from__delta_only_is_zero():
-    mp = ag.mp.ExternalPotential(delta_1=0.07, delta_2=0.04)
+# kwargs
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(gamma_1=0.1, gamma_2=-0.05),
+        dict(delta_1=0.07, delta_2=0.04),
+    ],
+    ids=["gamma_only", "delta_only"],
+)
+def test__convergence_2d_from__is_zero(kwargs):
+    mp = ag.mp.ExternalPotential(**kwargs)
     convergence = mp.convergence_2d_from(grid=grid_multi)
     assert convergence == pytest.approx(np.zeros(3), 1.0e-8)
 
@@ -44,18 +47,23 @@ def test__potential_2d_from__gamma_only_matches_external_shear():
     assert actual == pytest.approx(np.asarray(expected), 1.0e-6)
 
 
-def test__potential_2d_from__tau_only_unit_x_axis():
-    mp = ag.mp.ExternalPotential(tau_1=0.05, tau_2=0.0)
-    # at (y=0, x=1): r=1, theta=0 -> psi = 0.25 * 1^3 * (0.05 * 1 + 0) = 0.0125
+# at (y=0, x=1): r=1, theta=0 ->
+#   tau_only:   psi = 0.25 * 1^3 * (0.05 * 1 + 0) = 0.0125
+#   delta_only: psi = (1/6) * 1^3 * (0.1 * 1 + 0) = 0.1/6
+#
+# kwargs, expected
+@pytest.mark.parametrize(
+    "kwargs, expected",
+    [
+        (dict(tau_1=0.05, tau_2=0.0), np.array([0.0125])),
+        (dict(delta_1=0.1, delta_2=0.0), np.array([0.1 / 6.0])),
+    ],
+    ids=["tau_only", "delta_only"],
+)
+def test__potential_2d_from__unit_x_axis(kwargs, expected):
+    mp = ag.mp.ExternalPotential(**kwargs)
     potential = mp.potential_2d_from(grid=grid_unit_x)
-    assert potential == pytest.approx(np.array([0.0125]), 1.0e-6)
-
-
-def test__potential_2d_from__delta_only_unit_x_axis():
-    mp = ag.mp.ExternalPotential(delta_1=0.1, delta_2=0.0)
-    # at (y=0, x=1): r=1, theta=0 -> psi = (1/6) * 1^3 * (0.1 * 1 + 0) = 0.1/6
-    potential = mp.potential_2d_from(grid=grid_unit_x)
-    assert potential == pytest.approx(np.array([0.1 / 6.0]), 1.0e-6)
+    assert potential == pytest.approx(expected, 1.0e-6)
 
 
 def test__deflections_yx_2d_from__gamma_only_matches_external_shear():
@@ -67,60 +75,46 @@ def test__deflections_yx_2d_from__gamma_only_matches_external_shear():
     assert actual == pytest.approx(expected, 1.0e-5)
 
 
-def test__deflections_yx_2d_from__tau_only_radial_unit_x_axis():
-    mp = ag.mp.ExternalPotential(tau_1=0.05, tau_2=0.0)
-    # at (y=0, x=1): r=1, theta=0
-    #   alpha_r = 0.75 * 1 * 0.05 = 0.0375 ; alpha_theta = 0
-    #   alpha_y = 0, alpha_x = 0.0375
-    deflections = mp.deflections_yx_2d_from(grid=grid_unit_x)
-    assert deflections[0, 0] == pytest.approx(0.0, 1.0e-6)
-    assert deflections[0, 1] == pytest.approx(0.0375, 1.0e-6)
-
-
-def test__deflections_yx_2d_from__delta_only_unit_x_axis():
-    mp = ag.mp.ExternalPotential(delta_1=0.1, delta_2=0.0)
-    # at (y=0, x=1): alpha_r = 0.5 * 1 * 0.1 = 0.05 ; alpha_theta = 0
-    deflections = mp.deflections_yx_2d_from(grid=grid_unit_x)
-    assert deflections[0, 0] == pytest.approx(0.0, 1.0e-6)
-    assert deflections[0, 1] == pytest.approx(0.05, 1.0e-6)
-
-
-def test__deflections_yx_2d_from__nonzero_centre_shifts_origin():
-    mp = ag.mp.ExternalPotential(centre=(1.0, 1.0), gamma_1=0.1, gamma_2=0.0)
-    # at (y=1, x=2) post-shift becomes (y=0, x=1): r=1, theta=0
-    #   alpha_r = 1 * (0.1 * cos(0) + 0) = 0.1 ; alpha_theta = 0
-    #   alpha_y = 0, alpha_x = 0.1
-    grid = ag.Grid2DIrregular([[1.0, 2.0]])
+# tau_only, at (y=0, x=1): r=1, theta=0
+#   alpha_r = 0.75 * 1 * 0.05 = 0.0375 ; alpha_theta = 0
+#   alpha_y = 0, alpha_x = 0.0375
+# delta_only, at (y=0, x=1): alpha_r = 0.5 * 1 * 0.1 = 0.05 ; alpha_theta = 0
+# nonzero_centre, at (y=1, x=2) post-shift becomes (y=0, x=1): r=1, theta=0
+#   alpha_r = 1 * (0.1 * cos(0) + 0) = 0.1 ; alpha_theta = 0
+#   alpha_y = 0, alpha_x = 0.1
+#
+# fmt: off
+# kwargs, grid, expected_y, expected_x
+@pytest.mark.parametrize(
+    "kwargs, grid, expected_y, expected_x",
+    [
+        (dict(tau_1=0.05, tau_2=0.0), grid_unit_x, 0.0, 0.0375),
+        (dict(delta_1=0.1, delta_2=0.0), grid_unit_x, 0.0, 0.05),
+        (dict(centre=(1.0, 1.0), gamma_1=0.1, gamma_2=0.0), ag.Grid2DIrregular([[1.0, 2.0]]), 0.0, 0.1),
+    ],
+    ids=["tau_only_radial_unit_x_axis", "delta_only_unit_x_axis", "nonzero_centre_shifts_origin"],
+)
+# fmt: on
+def test__deflections_yx_2d_from(kwargs, grid, expected_y, expected_x):
+    mp = ag.mp.ExternalPotential(**kwargs)
     deflections = mp.deflections_yx_2d_from(grid=grid)
-    assert deflections[0, 0] == pytest.approx(0.0, 1.0e-6)
-    assert deflections[0, 1] == pytest.approx(0.1, 1.0e-6)
+    assert deflections[0, 0] == pytest.approx(expected_y, 1.0e-6)
+    assert deflections[0, 1] == pytest.approx(expected_x, 1.0e-6)
 
 
-def test__from_magnitudes_and_angles__roundtrip_gamma():
-    gamma = 0.1
-    theta_gamma = 30.0  # degrees
+# term, magnitude, theta (degrees; gamma is spin-2, tau spin-1 so [0, 360), delta spin-3 so [0, 120))
+@pytest.mark.parametrize(
+    "term, magnitude, theta",
+    [
+        ("gamma", 0.1, 30.0),
+        ("tau", 0.05, 200.0),
+        ("delta", 0.02, 40.0),
+    ],
+    ids=["roundtrip_gamma", "roundtrip_tau", "roundtrip_delta"],
+)
+def test__from_magnitudes_and_angles(term, magnitude, theta):
     mp = ag.mp.ExternalPotential.from_magnitudes_and_angles(
-        gamma=gamma, theta_gamma=theta_gamma
+        **{term: magnitude, f"theta_{term}": theta}
     )
-    assert mp.gamma_magnitude() == pytest.approx(gamma, 1.0e-6)
-    assert mp.gamma_angle() == pytest.approx(theta_gamma, 1.0e-6)
-
-
-def test__from_magnitudes_and_angles__roundtrip_tau():
-    tau = 0.05
-    theta_tau = 200.0  # degrees, spin-1 so [0, 360)
-    mp = ag.mp.ExternalPotential.from_magnitudes_and_angles(
-        tau=tau, theta_tau=theta_tau
-    )
-    assert mp.tau_magnitude() == pytest.approx(tau, 1.0e-6)
-    assert mp.tau_angle() == pytest.approx(theta_tau, 1.0e-6)
-
-
-def test__from_magnitudes_and_angles__roundtrip_delta():
-    delta = 0.02
-    theta_delta = 40.0  # degrees, spin-3 so [0, 120)
-    mp = ag.mp.ExternalPotential.from_magnitudes_and_angles(
-        delta=delta, theta_delta=theta_delta
-    )
-    assert mp.delta_magnitude() == pytest.approx(delta, 1.0e-6)
-    assert mp.delta_angle() == pytest.approx(theta_delta, 1.0e-6)
+    assert getattr(mp, f"{term}_magnitude")() == pytest.approx(magnitude, 1.0e-6)
+    assert getattr(mp, f"{term}_angle")() == pytest.approx(theta, 1.0e-6)
