@@ -27,7 +27,20 @@ grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 #     assert deflections_via_integral == pytest.approx(deflections_via_mge.array, 1.0e-3)
 
 
-def test__deflections_2d_via_cse_from__gradient_1():
+# fmt: off
+# mass_to_light_gradient, deflections_via_integral, rel
+@pytest.mark.parametrize(
+    "mass_to_light_gradient, deflections_via_integral, rel",
+    [
+        (1.0, np.array([[2.882598979610964, 1.8911115687770221]]), 1.0e-4),
+        (-1.0, np.array([[1.222580447264419, 0.9068235185942723]]), 1.0e-4),
+    ],
+    ids=["gradient_1", "gradient_neg_1"],
+)
+# fmt: on
+def test__deflections_2d_via_cse_from(
+    mass_to_light_gradient, deflections_via_integral, rel
+):
     mp = ag.mp.SersicGradient(
         centre=(-0.4, -0.2),
         ell_comps=(-0.07142, -0.085116),
@@ -35,56 +48,33 @@ def test__deflections_2d_via_cse_from__gradient_1():
         effective_radius=0.2,
         sersic_index=2.0,
         mass_to_light_ratio=1.0,
-        mass_to_light_gradient=1.0,
+        mass_to_light_gradient=mass_to_light_gradient,
     )
 
-    deflections_via_integral = np.array([[2.882598979610964, 1.8911115687770221]])
     deflections_via_cse = mp.deflections_2d_via_cse_from(
         grid=ag.Grid2DIrregular([[0.1625, 0.1625]])
     )
 
-    assert deflections_via_integral == pytest.approx(deflections_via_cse.array, 1.0e-4)
+    assert deflections_via_integral == pytest.approx(deflections_via_cse.array, rel)
 
 
-def test__deflections_2d_via_cse_from__gradient_neg_1():
-    mp = ag.mp.SersicGradient(
-        centre=(-0.4, -0.2),
-        ell_comps=(-0.07142, -0.085116),
-        intensity=5.0,
-        effective_radius=0.2,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-        mass_to_light_gradient=-1.0,
-    )
+@pytest.mark.parametrize(
+    "profile_cls",
+    [
+        ag.mp.SersicGradient,
+        ag.mp.SersicGradientSph,
+    ],
+    ids=["sersic_gradient", "sersic_gradient_sph"],
+)
+def test__deflections_yx_2d_from__matches_cse(profile_cls):
+    mp = profile_cls()
 
-    deflections_via_integral = np.array([[1.222580447264419, 0.9068235185942723]])
+    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
     deflections_via_cse = mp.deflections_2d_via_cse_from(
-        grid=ag.Grid2DIrregular([[0.1625, 0.1625]])
-    )
-
-    assert deflections_via_integral == pytest.approx(deflections_via_cse.array, 1.0e-4)
-
-
-def test__deflections_yx_2d_from__sersic_gradient():
-    mp = ag.mp.SersicGradient()
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-    deflections_via_integral = mp.deflections_2d_via_cse_from(
         grid=ag.Grid2DIrregular([[1.0, 0.0]])
     )
 
-    assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
-
-
-def test__deflections_yx_2d_from__sersic_gradient_sph():
-    mp = ag.mp.SersicGradientSph()
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-    deflections_via_integral = mp.deflections_2d_via_cse_from(
-        grid=ag.Grid2DIrregular([[1.0, 0.0]])
-    )
-
-    assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
+    assert deflections == pytest.approx(deflections_via_cse.array, 1.0e-4)
 
 
 def test__deflections_yx_2d_from__elliptical_vs_spherical():
@@ -113,68 +103,27 @@ def test__deflections_yx_2d_from__elliptical_vs_spherical():
     ell_deflections_yx_2d == pytest.approx(sph_deflections_yx_2d.array, 1.0e-4)
 
 
-def test__convergence_2d_from__sersic_gradient_config_1():
-    # ((radius/effective_radius)**-mass_to_light_gradient) = (1/0.6)**-1.0 = 0.6
-    mp = ag.mp.SersicGradient(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.0),
-        intensity=1.0,
-        effective_radius=0.6,
-        sersic_index=4.0,
-        mass_to_light_ratio=1.0,
-        mass_to_light_gradient=1.0,
-    )
+# The M/L factor is (radius / effective_radius) ** -mass_to_light_gradient: (1 / 0.6) ** -1.0 = 0.6 for the
+# first row and (1.5 / 2.0) ** 1.0 = 0.75 for the others.
+# fmt: off
+# kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, point, expected, rel",
+    [
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, effective_radius=0.6, sersic_index=4.0, mass_to_light_ratio=1.0, mass_to_light_gradient=1.0), [0.0, 1.0], 0.6 * 0.351797, 1e-3),
+        (dict(ell_comps=(0.0, 0.0), intensity=3.0, effective_radius=2.0, sersic_index=2.0, mass_to_light_ratio=1.0, mass_to_light_gradient=-1.0), [1.5, 0.0], 0.75 * 4.90657319276, 1e-3),
+        (dict(ell_comps=(0.0, 0.0), intensity=6.0, effective_radius=2.0, sersic_index=2.0, mass_to_light_ratio=1.0, mass_to_light_gradient=-1.0), [1.5, 0.0], 2.0 * 0.75 * 4.90657319276, 1e-3),
+        (dict(ell_comps=(0.0, 0.0), intensity=3.0, effective_radius=2.0, sersic_index=2.0, mass_to_light_ratio=2.0, mass_to_light_gradient=-1.0), [1.5, 0.0], 2.0 * 0.75 * 4.90657319276, 1e-3),
+    ],
+    ids=["sersic_gradient_config_1", "sersic_gradient_config_2", "sersic_gradient_intensity_6", "sersic_gradient_mass_to_light_2"],
+)
+# fmt: on
+def test__convergence_2d_from(kwargs, point, expected, rel):
+    mp = ag.mp.SersicGradient(**kwargs)
 
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
+    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert convergence == pytest.approx(0.6 * 0.351797, 1e-3)
-
-
-def test__convergence_2d_from__sersic_gradient_config_2():
-    # ((radius/effective_radius)**-mass_to_light_gradient) = (1.5/2.0)**1.0 = 0.75
-
-    mp = ag.mp.SersicGradient(
-        ell_comps=(0.0, 0.0),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-        mass_to_light_gradient=-1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[1.5, 0.0]]))
-
-    assert convergence == pytest.approx(0.75 * 4.90657319276, 1e-3)
-
-
-def test__convergence_2d_from__sersic_gradient_intensity_6():
-    mp = ag.mp.SersicGradient(
-        ell_comps=(0.0, 0.0),
-        intensity=6.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-        mass_to_light_gradient=-1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[1.5, 0.0]]))
-
-    assert convergence == pytest.approx(2.0 * 0.75 * 4.90657319276, 1e-3)
-
-
-def test__convergence_2d_from__sersic_gradient_mass_to_light_2():
-    mp = ag.mp.SersicGradient(
-        ell_comps=(0.0, 0.0),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=2.0,
-        mass_to_light_gradient=-1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[1.5, 0.0]]))
-
-    assert convergence == pytest.approx(2.0 * 0.75 * 4.90657319276, 1e-3)
+    assert convergence == pytest.approx(expected, rel)
 
 
 def test__convergence_2d_from__sersic_gradient_elliptical():

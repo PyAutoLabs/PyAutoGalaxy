@@ -24,29 +24,31 @@ def test__deflections_2d_via_analytic_from():
     assert deflections[0, 1] == pytest.approx(1.55252, 1e-3)
 
 
-def test__deflections_yx_2d_from__chameleon():
-    mp = ag.mp.Chameleon()
+@pytest.mark.parametrize(
+    "profile_cls",
+    [
+        ag.mp.Chameleon,
+        ag.mp.ChameleonSph,
+    ],
+    ids=["chameleon", "chameleon_sph"],
+)
+def test__deflections_yx_2d_from__matches_analytic(profile_cls):
+    mp = profile_cls()
 
     deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-    deflections_via_integral = mp.deflections_2d_via_analytic_from(
+    deflections_via_analytic = mp.deflections_2d_via_analytic_from(
         grid=ag.Grid2DIrregular([[1.0, 0.0]])
     )
 
-    assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
+    assert deflections == pytest.approx(deflections_via_analytic.array, 1.0e-4)
 
 
-def test__deflections_yx_2d_from__chameleon_sph():
-    mp = ag.mp.ChameleonSph()
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-    deflections_via_integral = mp.deflections_2d_via_analytic_from(
-        grid=ag.Grid2DIrregular([[1.0, 0.0]])
-    )
-
-    assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
-
-
-def test__spherical_and_elliptical_identical():
+@pytest.mark.parametrize(
+    "func",
+    ["deflections_yx_2d_from", "convergence_2d_from"],
+    ids=["deflections", "convergence"],
+)
+def test__elliptical_vs_spherical(func):
     elliptical = ag.mp.Chameleon(
         centre=(0.0, 0.0),
         ell_comps=(0.0, 0.0),
@@ -58,55 +60,28 @@ def test__spherical_and_elliptical_identical():
         centre=(0.0, 0.0), intensity=1.0, mass_to_light_ratio=1.0
     )
 
-    elliptical_deflections = elliptical.deflections_yx_2d_from(grid=grid)
-    spherical_deflections = spherical.deflections_yx_2d_from(grid=grid)
-
-    assert elliptical_deflections == pytest.approx(spherical_deflections.array, 1.0e-4)
-
-
-def test__convergence_2d_from__chameleon_config_1():
-    mp = ag.mp.Chameleon(
-        ell_comps=(0.0, 0.0),
-        intensity=1.0,
-        core_radius_0=0.1,
-        core_radius_1=0.3,
-        mass_to_light_ratio=2.0,
+    assert getattr(elliptical, func)(grid=grid).array == pytest.approx(
+        getattr(spherical, func)(grid=grid).array, 1.0e-4
     )
 
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
 
-    assert convergence == pytest.approx(2.0 * 0.018605, 1e-3)
+# fmt: off
+# kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, point, expected, rel",
+    [
+        (dict(ell_comps=(0.0, 0.0), intensity=1.0, core_radius_0=0.1, core_radius_1=0.3, mass_to_light_ratio=2.0), [0.0, 1.0], 2.0 * 0.018605, 1e-3),
+        (dict(ell_comps=(0.5, 0.0), intensity=3.0, core_radius_0=0.2, core_radius_1=0.4, mass_to_light_ratio=1.0), [0.0, 1.5], 0.007814, 1e-3),
+    ],
+    ids=["chameleon_config_1", "chameleon_config_2"],
+)
+# fmt: on
+def test__convergence_2d_from(kwargs, point, expected, rel):
+    mp = ag.mp.Chameleon(**kwargs)
 
+    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([point]))
 
-def test__convergence_2d_from__chameleon_config_2():
-    mp = ag.mp.Chameleon(
-        ell_comps=(0.5, 0.0),
-        intensity=3.0,
-        core_radius_0=0.2,
-        core_radius_1=0.4,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.5]]))
-
-    assert convergence == pytest.approx(0.007814, 1e-3)
-
-
-def test__convergence_2d_from__elliptical_vs_spherical():
-    elliptical = ag.mp.Chameleon(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.0),
-        intensity=1.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    spherical = ag.mp.ChameleonSph(
-        centre=(0.0, 0.0), intensity=1.0, mass_to_light_ratio=1.0
-    )
-
-    assert elliptical.convergence_2d_from(grid=grid) == pytest.approx(
-        spherical.convergence_2d_from(grid=grid).array, 1.0e-4
-    )
+    assert convergence == pytest.approx(expected, rel)
 
 
 def _potential_gradient_from(mp, points, h=1.0e-4):

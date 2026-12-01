@@ -6,106 +6,30 @@ import autogalaxy as ag
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__deflections_2d_via_analytic_from__config_1_positive_y():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.05263),
-        intensity=1.0,
-        sigma=3.0,
-        mass_to_light_ratio=1.0,
-    )
+# fmt: off
+# kwargs, point, deflection_y, deflection_x, tolerance_x
+@pytest.mark.parametrize(
+    "kwargs, point, deflection_y, deflection_x, tolerance_x",
+    [
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.05263), intensity=1.0, sigma=3.0, mass_to_light_ratio=1.0), [1.0, 0.0], 1.024423, 0.0, dict(abs=1.0e-4)),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.05263), intensity=1.0, sigma=3.0, mass_to_light_ratio=1.0), [-1.0, 0.0], -1.024423, 0.0, dict(abs=1.0e-4)),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.111111), intensity=1.0, sigma=5.0, mass_to_light_ratio=1.0), [0.5, 0.2], 0.554062, 0.177336, dict(rel=1.0e-4)),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.111111), intensity=1.0, sigma=5.0, mass_to_light_ratio=1.0), [-0.5, -0.2], -0.554062, -0.177336, dict(rel=1.0e-4)),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.111111), intensity=1.0, sigma=5.0, mass_to_light_ratio=2.0), [0.5, 0.2], 1.108125, 0.35467, dict(rel=1.0e-4)),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.111111), intensity=2.0, sigma=5.0, mass_to_light_ratio=1.0), [0.5, 0.2], 1.10812, 0.35467, dict(rel=1.0e-4)),
+    ],
+    ids=["config_1_positive_y", "config_1_negative_y", "config_2_positive", "config_2_negative", "mass_to_light_2", "intensity_2"],
+)
+# fmt: on
+def test__deflections_2d_via_analytic_from(
+    kwargs, point, deflection_y, deflection_x, tolerance_x
+):
+    mp = ag.mp.Gaussian(**kwargs)
 
-    deflections = mp.deflections_2d_via_analytic_from(
-        grid=ag.Grid2DIrregular([[1.0, 0.0]])
-    )
+    deflections = mp.deflections_2d_via_analytic_from(grid=ag.Grid2DIrregular([point]))
 
-    assert deflections[0, 0] == pytest.approx(1.024423, 1.0e-4)
-    assert deflections[0, 1] == pytest.approx(0.0, abs=1.0e-4)
-
-
-def test__deflections_2d_via_analytic_from__config_1_negative_y():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.05263),
-        intensity=1.0,
-        sigma=3.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    deflections = mp.deflections_2d_via_analytic_from(
-        grid=ag.Grid2DIrregular([[-1.0, 0.0]])
-    )
-
-    assert deflections[0, 0] == pytest.approx(-1.024423, 1.0e-4)
-    assert deflections[0, 1] == pytest.approx(0.0, abs=1.0e-4)
-
-
-def test__deflections_2d_via_analytic_from__config_2_positive():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.111111),
-        intensity=1.0,
-        sigma=5.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    deflections = mp.deflections_2d_via_analytic_from(
-        grid=ag.Grid2DIrregular([[0.5, 0.2]])
-    )
-
-    assert deflections[0, 0] == pytest.approx(0.554062, 1.0e-4)
-    assert deflections[0, 1] == pytest.approx(0.177336, 1.0e-4)
-
-
-def test__deflections_2d_via_analytic_from__config_2_negative():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.111111),
-        intensity=1.0,
-        sigma=5.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    deflections = mp.deflections_2d_via_analytic_from(
-        grid=ag.Grid2DIrregular([[-0.5, -0.2]])
-    )
-
-    assert deflections[0, 0] == pytest.approx(-0.554062, 1.0e-4)
-    assert deflections[0, 1] == pytest.approx(-0.177336, 1.0e-4)
-
-
-def test__deflections_2d_via_analytic_from__mass_to_light_2():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.111111),
-        intensity=1.0,
-        sigma=5.0,
-        mass_to_light_ratio=2.0,
-    )
-
-    deflections = mp.deflections_2d_via_analytic_from(
-        grid=ag.Grid2DIrregular([[0.5, 0.2]])
-    )
-
-    assert deflections[0, 0] == pytest.approx(1.108125, 1.0e-4)
-    assert deflections[0, 1] == pytest.approx(0.35467, 1.0e-4)
-
-
-def test__deflections_2d_via_analytic_from__intensity_2():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.111111),
-        intensity=2.0,
-        sigma=5.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    deflections = mp.deflections_2d_via_analytic_from(
-        grid=ag.Grid2DIrregular([[0.5, 0.2]])
-    )
-
-    assert deflections[0, 0] == pytest.approx(1.10812, 1.0e-4)
-    assert deflections[0, 1] == pytest.approx(0.35467, 1.0e-4)
+    assert deflections[0, 0] == pytest.approx(deflection_y, 1.0e-4)
+    assert deflections[0, 1] == pytest.approx(deflection_x, **tolerance_x)
 
 
 def test__deflections_yx_2d_from():
@@ -119,46 +43,24 @@ def test__deflections_yx_2d_from():
     assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
 
 
-def test__convergence_2d_from__gaussian_config_1():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.0),
-        intensity=1.0,
-        sigma=1.0,
-        mass_to_light_ratio=1.0,
-    )
+# fmt: off
+# kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, point, expected, rel",
+    [
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, sigma=1.0, mass_to_light_ratio=1.0), [0.0, 1.0], 0.60653, 1e-2),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, sigma=1.0, mass_to_light_ratio=2.0), [0.0, 1.0], 2.0 * 0.60653, 1e-2),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.333333), intensity=2.0, sigma=3.0, mass_to_light_ratio=4.0), [0.0, 1.0], 7.88965, 1e-2),
+    ],
+    ids=["gaussian_config_1", "gaussian_mass_to_light_2", "gaussian_elliptical"],
+)
+# fmt: on
+def test__convergence_2d_from(kwargs, point, expected, rel):
+    mp = ag.mp.Gaussian(**kwargs)
 
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
+    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert convergence == pytest.approx(0.60653, 1e-2)
-
-
-def test__convergence_2d_from__gaussian_mass_to_light_2():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.0),
-        intensity=1.0,
-        sigma=1.0,
-        mass_to_light_ratio=2.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(2.0 * 0.60653, 1e-2)
-
-
-def test__convergence_2d_from__gaussian_elliptical():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.333333),
-        intensity=2.0,
-        sigma=3.0,
-        mass_to_light_ratio=4.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(7.88965, 1e-2)
+    assert convergence == pytest.approx(expected, rel)
 
 
 def test__intensity_and_convergence_match_for_mass_light_ratio_1():
@@ -183,43 +85,25 @@ def test__intensity_and_convergence_match_for_mass_light_ratio_1():
     assert (intensity == convergence).all()
 
 
-def test__image_2d_via_radii_from__config_1():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, sigma=1.0
-    )
+# fmt: off
+# kwargs, radius, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, radius, expected, rel",
+    [
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, sigma=1.0), 1.0, 0.60653, 1e-2),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=2.0, sigma=1.0), 1.0, 2.0 * 0.60653, 1e-2),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, sigma=2.0), 1.0, 0.882496, 1e-2),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, sigma=2.0), 3.0, 0.32465, 1e-2),
+    ],
+    ids=["config_1", "intensity_2", "sigma_2", "sigma_2_radii_3"],
+)
+# fmt: on
+def test__image_2d_via_radii_from(kwargs, radius, expected, rel):
+    mp = ag.mp.Gaussian(**kwargs)
 
-    intensity = mp.image_2d_via_radii_from(grid_radii=ag.ArrayIrregular(1.0))
+    intensity = mp.image_2d_via_radii_from(grid_radii=ag.ArrayIrregular(radius))
 
-    assert intensity == pytest.approx(0.60653, 1e-2)
-
-
-def test__image_2d_via_radii_from__intensity_2():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=2.0, sigma=1.0
-    )
-
-    intensity = mp.image_2d_via_radii_from(grid_radii=ag.ArrayIrregular(1.0))
-
-    assert intensity == pytest.approx(2.0 * 0.60653, 1e-2)
-
-
-def test__image_2d_via_radii_from__sigma_2():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, sigma=2.0
-    )
-    intensity = mp.image_2d_via_radii_from(grid_radii=ag.ArrayIrregular(1.0))
-
-    assert intensity == pytest.approx(0.882496, 1e-2)
-
-
-def test__image_2d_via_radii_from__sigma_2_radii_3():
-    mp = ag.mp.Gaussian(
-        centre=(0.0, 0.0), ell_comps=(0.0, 0.0), intensity=1.0, sigma=2.0
-    )
-
-    intensity = mp.image_2d_via_radii_from(grid_radii=ag.ArrayIrregular(3.0))
-
-    assert intensity == pytest.approx(0.32465, 1e-2)
+    assert intensity == pytest.approx(expected, rel)
 
 
 def test__wofz__weideman_matches_scipy():

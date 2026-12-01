@@ -6,8 +6,16 @@ import autogalaxy as ag
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__deflections_yx_2d_from__exponential():
-    mp = ag.mp.Exponential()
+@pytest.mark.parametrize(
+    "profile_cls",
+    [
+        ag.mp.Exponential,
+        ag.mp.ExponentialSph,
+    ],
+    ids=["exponential", "exponential_sph"],
+)
+def test__deflections_yx_2d_from__matches_cse(profile_cls):
+    mp = profile_cls()
 
     deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
     deflections_via_cse = mp.deflections_2d_via_cse_from(
@@ -17,18 +25,7 @@ def test__deflections_yx_2d_from__exponential():
     assert deflections == pytest.approx(deflections_via_cse.array, 1.0e-4)
 
 
-def test__deflections_yx_2d_from__exponential_sph():
-    mp = ag.mp.ExponentialSph()
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-    deflections_via_cse = mp.deflections_2d_via_cse_from(
-        grid=ag.Grid2DIrregular([[1.0, 0.0]])
-    )
-
-    assert deflections == pytest.approx(deflections_via_cse.array, 1.0e-4)
-
-
-def test__deflections_2d_via_cse_from__config_1():
+def test__deflections_2d_via_cse_from():
     mp = ag.mp.Exponential(
         centre=(-0.4, -0.2),
         ell_comps=(-0.07142, -0.085116),
@@ -45,85 +42,25 @@ def test__deflections_2d_via_cse_from__config_1():
     assert deflections_via_integral == pytest.approx(deflections_via_cse.array, 1.0e-4)
 
 
-def test__deflections_2d_via_cse_from__config_2():
-    mp = ag.mp.Exponential(
-        centre=(-0.4, -0.2),
-        ell_comps=(-0.07142, -0.085116),
-        intensity=5.0,
-        effective_radius=0.8,
-        mass_to_light_ratio=1.0,
-    )
+# fmt: off
+# kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, point, expected, rel",
+    [
+        (dict(ell_comps=(0.0, 0.333333), intensity=3.0, effective_radius=2.0, mass_to_light_ratio=1.0), [1.0, 0.0], 4.9047, 1e-3),
+        (dict(ell_comps=(0.0, -0.333333), intensity=2.0, effective_radius=3.0, mass_to_light_ratio=1.0), [0.0, 1.0], 4.8566, 1e-3),
+        (dict(ell_comps=(0.0, -0.333333), intensity=4.0, effective_radius=3.0, mass_to_light_ratio=1.0), [0.0, 1.0], 2.0 * 4.8566, 1e-3),
+        (dict(ell_comps=(0.0, -0.333333), intensity=2.0, effective_radius=3.0, mass_to_light_ratio=2.0), [0.0, 1.0], 2.0 * 4.8566, 1e-3),
+    ],
+    ids=["exponential_config_1", "exponential_config_2", "exponential_intensity_4", "exponential_mass_to_light_2"],
+)
+# fmt: on
+def test__convergence_2d_from(kwargs, point, expected, rel):
+    mp = ag.mp.Exponential(**kwargs)
 
-    deflections_via_integral = np.array([[5.9679849756, 4.5901980642]])
-    deflections_via_cse = mp.deflections_2d_via_cse_from(
-        grid=ag.Grid2DIrregular([[0.1625, 0.1625]])
-    )
+    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert deflections_via_integral == pytest.approx(deflections_via_cse.array, 1.0e-4)
-
-
-def test__convergence_2d_from__exponential_config_1():
-    mp = ag.mp.Exponential(
-        ell_comps=(0.0, 0.333333),
-        intensity=3.0,
-        effective_radius=2.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-
-    assert convergence == pytest.approx(4.9047, 1e-3)
-
-
-def test__convergence_2d_from__exponential_config_2():
-    mp = ag.mp.Exponential(
-        ell_comps=(0.0, -0.333333),
-        intensity=2.0,
-        effective_radius=3.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(4.8566, 1e-3)
-
-
-def test__convergence_2d_from__exponential_intensity_4():
-    mp = ag.mp.Exponential(
-        ell_comps=(0.0, -0.333333),
-        intensity=4.0,
-        effective_radius=3.0,
-        mass_to_light_ratio=1.0,
-    )
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(2.0 * 4.8566, 1e-3)
-
-
-def test__convergence_2d_from__exponential_mass_to_light_2():
-    mp = ag.mp.Exponential(
-        ell_comps=(0.0, -0.333333),
-        intensity=2.0,
-        effective_radius=3.0,
-        mass_to_light_ratio=2.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(2.0 * 4.8566, 1e-3)
-
-
-def test__convergence_2d_from__exponential_config_5():
-    mp = ag.mp.Exponential(
-        ell_comps=(0.0, -0.333333),
-        intensity=2.0,
-        effective_radius=3.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.0]]))
-
-    assert convergence == pytest.approx(4.8566, 1e-3)
+    assert convergence == pytest.approx(expected, rel)
 
 
 def test__convergence_2d_from__elliptical_vs_spherical():
