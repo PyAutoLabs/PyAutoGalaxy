@@ -11,7 +11,7 @@ def test__coord_function_f__from__r_less_than_1():
 
     coord_f = mp.coord_func_f(grid_radius=np.array([0.5, 1.0 / 3.0]))
 
-    assert coord_f == pytest.approx(1.52069, 1.86967, 1.0e-4)
+    assert coord_f == pytest.approx([1.52069, 1.86967], 1.0e-4)
 
 
 def test__coord_function_f__from__r_equals_1():
