@@ -6,8 +6,16 @@ import autogalaxy as ag
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__deflections_yx_2d_from__gnfw():
-    mp = ag.mp.gNFW()
+@pytest.mark.parametrize(
+    "profile_cls",
+    [
+        ag.mp.gNFW,
+        ag.mp.gNFWSph,
+    ],
+    ids=["gnfw", "gnfw_sph"],
+)
+def test__deflections_yx_2d_from__matches_mge(profile_cls):
+    mp = profile_cls()
 
     deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
     deflections_via_integral = mp.deflections_2d_via_mge_from(
@@ -17,18 +25,15 @@ def test__deflections_yx_2d_from__gnfw():
     assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
 
 
-def test__deflections_yx_2d_from__gnfw_sph():
-    mp = ag.mp.gNFWSph()
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-    deflections_via_integral = mp.deflections_2d_via_mge_from(
-        grid=ag.Grid2DIrregular([[1.0, 0.0]])
-    )
-
-    assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
-
-
-def test__deflections_yx_2d_from__elliptical_vs_spherical():
+@pytest.mark.parametrize(
+    "method",
+    [
+        "deflections_yx_2d_from",
+        "potential_2d_from",
+    ],
+    ids=["deflections", "potential"],
+)
+def test__elliptical_vs_spherical(method):
     elliptical = ag.mp.gNFW(
         centre=(0.1, 0.2),
         ell_comps=(0.0, 0.0),
@@ -40,8 +45,8 @@ def test__deflections_yx_2d_from__elliptical_vs_spherical():
         centre=(0.1, 0.2), kappa_s=2.0, inner_slope=1.5, scale_radius=3.0
     )
 
-    assert elliptical.deflections_yx_2d_from(grid) == pytest.approx(
-        spherical.deflections_yx_2d_from(grid).array, 1e-4
+    assert getattr(elliptical, method)(grid) == pytest.approx(
+        getattr(spherical, method)(grid).array, 1e-4
     )
 
 
@@ -53,23 +58,6 @@ def test__convergence_2d_from__gnfw_sph():
     convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[2.0, 0.0]]))
 
     assert convergence == pytest.approx(0.30840, 1e-2)
-
-
-def test__potential_2d_from__elliptical_vs_spherical():
-    elliptical = ag.mp.gNFW(
-        centre=(0.1, 0.2),
-        ell_comps=(0.0, 0.0),
-        kappa_s=2.0,
-        inner_slope=1.5,
-        scale_radius=3.0,
-    )
-    spherical = ag.mp.gNFWSph(
-        centre=(0.1, 0.2), kappa_s=2.0, inner_slope=1.5, scale_radius=3.0
-    )
-
-    assert elliptical.potential_2d_from(grid) == pytest.approx(
-        spherical.potential_2d_from(grid).array, 1e-4
-    )
 
 
 def test__compare_to_nfw():
