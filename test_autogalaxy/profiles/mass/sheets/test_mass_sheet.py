@@ -7,55 +7,39 @@ from autogalaxy import exc
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__deflections_yx_2d_from__kappa_1_y_axis():
-    mp = ag.mp.MassSheet(centre=(0.0, 0.0), kappa=1.0)
+# kappa_2_diagonal: the radial coordinate at (1.0, 1.0) is sqrt(2)
+# This is decomposed into (y,x) angles of sin(45) = cos(45) = sqrt(2) / 2.0
+# Thus, for a mass sheet, the deflection angle is (sqrt(2) * sqrt(2) / 2.0) = 1.0
+#
+# kappa_1_off_axis: the radial coordinate at (2.0, 1.0) is sqrt(5)
+# This gives an angle of 26.5650512 degrees between the 1.0 and np.sqrt(5) of the triangle
+# This is decomposed into y angle of cos(26.5650512 degrees) = 0.8944271
+# This is decomposed into x angle of sin(26.5650512 degrees) = 0.4472135
+# Thus, for a mass sheet, the deflection angles are 0.8944271 * sqrt(5) and 0.4472135 * sqrt(5)
+#
+# fmt: off
+# centre, kappa, point, expected_y, expected_x, x_tolerance
+@pytest.mark.parametrize(
+    "centre, kappa, point, expected_y, expected_x, x_tolerance",
+    [
+        ((0.0, 0.0), 1.0, [2.0, 0.0], 2.0, 0.0, dict(abs=1e-3)),
+        ((0.0, 0.0), -1.0, [2.0, 0.0], -2.0, 0.0, dict(abs=1e-3)),
+        ((0.0, 0.0), 2.0, [2.0, 2.0], 4.0, 4.0, dict(rel=1e-3)),
+        ((0.0, 0.0), 1.0, [2.0, 1.0], 0.8944271 * np.sqrt(5), 0.4472135 * np.sqrt(5), dict(rel=1e-3)),
+        ((1.0, 2.0), -1.0, [2.0, 3.0], -1.0, -1.0, dict(rel=1e-3)),
+    ],
+    ids=["kappa_1_y_axis", "kappa_neg1_y_axis", "kappa_2_diagonal", "kappa_1_off_axis", "offset_centre"],
+)
+# fmt: on
+def test__deflections_yx_2d_from(
+    centre, kappa, point, expected_y, expected_x, x_tolerance
+):
+    mp = ag.mp.MassSheet(centre=centre, kappa=kappa)
 
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[2.0, 0.0]]))
+    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([point]))
 
-    assert deflections[0, 0] == pytest.approx(2.0, 1e-3)
-    assert deflections[0, 1] == pytest.approx(0.0, abs=1e-3)
-
-
-def test__deflections_yx_2d_from__kappa_neg1_y_axis():
-    mp = ag.mp.MassSheet(centre=(0.0, 0.0), kappa=-1.0)
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[2.0, 0.0]]))
-
-    assert deflections[0, 0] == pytest.approx(-2.0, 1e-3)
-    assert deflections[0, 1] == pytest.approx(0.0, abs=1e-3)
-
-
-def test__deflections_yx_2d_from__kappa_2_diagonal():
-    # The radial coordinate at (1.0, 1.0) is sqrt(2)
-    # This is decomposed into (y,x) angles of sin(45) = cos(45) = sqrt(2) / 2.0
-    # Thus, for a mass sheet, the deflection angle is (sqrt(2) * sqrt(2) / 2.0) = 1.0
-
-    mp = ag.mp.MassSheet(centre=(0.0, 0.0), kappa=2.0)
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[2.0, 2.0]]))
-    assert deflections[0, 0] == pytest.approx(4.0, 1e-3)
-    assert deflections[0, 1] == pytest.approx(4.0, 1e-3)
-
-
-def test__deflections_yx_2d_from__kappa_1_off_axis():
-    mp = ag.mp.MassSheet(centre=(0.0, 0.0), kappa=1.0)
-
-    # The radial coordinate at (2.0, 1.0) is sqrt(5)
-    # This gives an angle of 26.5650512 degrees between the 1.0 and np.sqrt(5) of the triangle
-    # This is decomposed into y angle of cos(26.5650512 degrees) = 0.8944271
-    # This is decomposed into x angle of sin(26.5650512 degrees) = 0.4472135
-    # Thus, for a mass sheet, the deflection angles are:
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[2.0, 1.0]]))
-    assert deflections[0, 0] == pytest.approx(0.8944271 * np.sqrt(5), 1e-3)
-    assert deflections[0, 1] == pytest.approx(0.4472135 * np.sqrt(5), 1e-3)
-
-
-def test__deflections_yx_2d_from__offset_centre():
-    mp = ag.mp.MassSheet(centre=(1.0, 2.0), kappa=-1.0)
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[2.0, 3.0]]))
-    assert deflections[0, 0] == pytest.approx(-1.0, 1e-3)
-    assert deflections[0, 1] == pytest.approx(-1.0, 1e-3)
+    assert deflections[0, 0] == pytest.approx(expected_y, 1e-3)
+    assert deflections[0, 1] == pytest.approx(expected_x, **x_tolerance)
 
 
 def test__convergence_2d_from__kappa_1():
@@ -66,28 +50,25 @@ def test__convergence_2d_from__kappa_1():
     assert convergence[0] == pytest.approx(1.0, 1e-3)
 
 
-def test__convergence_2d_from__kappa_1_multiple_grid_points():
-    mp = ag.mp.MassSheet(centre=(0.0, 0.0), kappa=1.0)
+# kappa, expected
+@pytest.mark.parametrize(
+    "kappa, expected",
+    [
+        (1.0, 1.0),
+        (-3.0, -3.0),
+    ],
+    ids=["kappa_1_multiple_grid_points", "kappa_neg3"],
+)
+def test__convergence_2d_from__multiple_grid_points(kappa, expected):
+    mp = ag.mp.MassSheet(centre=(0.0, 0.0), kappa=kappa)
 
     convergence = mp.convergence_2d_from(
         grid=ag.Grid2DIrregular([[1.0, 0.0], [3.0, 3.0], [5.0, -9.0]])
     )
 
-    assert convergence[0] == pytest.approx(1.0, 1e-3)
-    assert convergence[1] == pytest.approx(1.0, 1e-3)
-    assert convergence[2] == pytest.approx(1.0, 1e-3)
-
-
-def test__convergence_2d_from__kappa_neg3():
-    mp = ag.mp.MassSheet(centre=(0.0, 0.0), kappa=-3.0)
-
-    convergence = mp.convergence_2d_from(
-        grid=ag.Grid2DIrregular([[1.0, 0.0], [3.0, 3.0], [5.0, -9.0]])
-    )
-
-    assert convergence[0] == pytest.approx(-3.0, 1e-3)
-    assert convergence[1] == pytest.approx(-3.0, 1e-3)
-    assert convergence[2] == pytest.approx(-3.0, 1e-3)
+    assert convergence[0] == pytest.approx(expected, 1e-3)
+    assert convergence[1] == pytest.approx(expected, 1e-3)
+    assert convergence[2] == pytest.approx(expected, 1e-3)
 
 
 def test__potential_2d_from():
