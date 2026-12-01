@@ -6,83 +6,53 @@ import autogalaxy as ag
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
 
-def test__deflections_2d_via_cse_from__config_1():
-    mp = ag.mp.Sersic(
-        centre=(-0.4, -0.2),
-        ell_comps=(-0.07142, -0.085116),
-        intensity=5.0,
-        effective_radius=0.2,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-    )
+# fmt: off
+# kwargs, deflections_via_integral, rel
+@pytest.mark.parametrize(
+    "kwargs, deflections_via_integral, rel",
+    [
+        (dict(centre=(-0.4, -0.2), ell_comps=(-0.07142, -0.085116), intensity=5.0, effective_radius=0.2, sersic_index=2.0, mass_to_light_ratio=1.0), np.array([[1.1446, 0.79374]]), 1.0e-4),
+        (dict(centre=(-0.4, -0.2), ell_comps=(-0.07142, -0.085116), intensity=10.0, effective_radius=0.2, sersic_index=3.0, mass_to_light_ratio=1.0), np.array([[2.6134, 1.80719]]), 1.0e-3),
+        (dict(centre=(-0.4, -0.2), ell_comps=(-0.07142, -0.085116), intensity=5.0, effective_radius=0.2, sersic_index=1.5, mass_to_light_ratio=2.0), np.array([[2.0810915255, 1.4433668621]]), 1.0e-3),
+    ],
+    ids=["config_1", "config_2", "config_3"],
+)
+# fmt: on
+def test__deflections_2d_via_cse_from(kwargs, deflections_via_integral, rel):
+    mp = ag.mp.Sersic(**kwargs)
 
-    deflections_via_integral = np.array([[1.1446, 0.79374]])
     deflections_via_cse = mp.deflections_2d_via_cse_from(
         grid=ag.Grid2DIrregular([[0.1625, 0.1625]])
     )
 
-    assert deflections_via_integral == pytest.approx(deflections_via_cse.array, 1.0e-4)
+    assert deflections_via_integral == pytest.approx(deflections_via_cse.array, rel)
 
 
-def test__deflections_2d_via_cse_from__config_2():
-    mp = ag.mp.Sersic(
-        centre=(-0.4, -0.2),
-        ell_comps=(-0.07142, -0.085116),
-        intensity=10.0,
-        effective_radius=0.2,
-        sersic_index=3.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    deflections_via_integral = np.array([[2.6134, 1.80719]])
-    deflections_via_cse = mp.deflections_2d_via_cse_from(
-        grid=ag.Grid2DIrregular([[0.1625, 0.1625]])
-    )
-
-    assert deflections_via_integral == pytest.approx(deflections_via_cse.array, 1.0e-3)
-
-
-def test__deflections_2d_via_cse_from__config_3():
-    mp = ag.mp.Sersic(
-        centre=(-0.4, -0.2),
-        ell_comps=(-0.07142, -0.085116),
-        intensity=5.0,
-        effective_radius=0.2,
-        sersic_index=1.5,
-        mass_to_light_ratio=2.0,
-    )
-
-    deflections_via_integral = np.array([[2.0810915255, 1.4433668621]])
-    deflections_via_cse = mp.deflections_2d_via_cse_from(
-        grid=ag.Grid2DIrregular([[0.1625, 0.1625]])
-    )
-
-    assert deflections_via_integral == pytest.approx(deflections_via_cse.array, 1.0e-3)
-
-
-def test__deflections_yx_2d_from__sersic():
-    mp = ag.mp.Sersic()
+@pytest.mark.parametrize(
+    "profile_cls",
+    [
+        ag.mp.Sersic,
+        ag.mp.SersicSph,
+    ],
+    ids=["sersic", "sersic_sph"],
+)
+def test__deflections_yx_2d_from__matches_cse(profile_cls):
+    mp = profile_cls()
 
     deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-    deflections_via_integral = mp.deflections_2d_via_cse_from(
+    deflections_via_cse = mp.deflections_2d_via_cse_from(
         grid=ag.Grid2DIrregular([[1.0, 0.0]])
     )
 
-    assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
+    assert deflections == pytest.approx(deflections_via_cse.array, 1.0e-4)
 
 
-def test__deflections_yx_2d_from__sersic_sph():
-    mp = ag.mp.SersicSph()
-
-    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-    deflections_via_integral = mp.deflections_2d_via_cse_from(
-        grid=ag.Grid2DIrregular([[1.0, 0.0]])
-    )
-
-    assert deflections == pytest.approx(deflections_via_integral.array, 1.0e-4)
-
-
-def test__deflections_yx_2d_from__elliptical_vs_spherical():
+@pytest.mark.parametrize(
+    "func",
+    ["deflections_yx_2d_from", "convergence_2d_from"],
+    ids=["deflections", "convergence"],
+)
+def test__elliptical_vs_spherical(func):
     elliptical = ag.mp.Sersic(
         centre=(0.0, 0.0),
         ell_comps=(0.0, 0.0),
@@ -100,148 +70,36 @@ def test__deflections_yx_2d_from__elliptical_vs_spherical():
         mass_to_light_ratio=1.0,
     )
 
-    elliptical_deflections = elliptical.deflections_yx_2d_from(grid=grid)
-    spherical_deflections = spherical.deflections_yx_2d_from(grid=grid)
-
-    assert elliptical_deflections == pytest.approx(spherical_deflections.array, 1.0e-4)
-
-
-def test__convergence_2d_via_cse_from__sersic_intensity_3():
-    mp = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
+    assert getattr(elliptical, func)(grid=grid).array == pytest.approx(
+        getattr(spherical, func)(grid=grid).array, 1.0e-4
     )
 
-    convergence = mp.convergence_2d_via_cse_from(grid=ag.Grid2DIrregular([[0.0, 1.5]]))
 
-    assert convergence == pytest.approx(4.90657319276, 1e-3)
+# The analytic convergence and its CSE decomposition give the same values.
+@pytest.mark.parametrize(
+    "func",
+    ["convergence_2d_from", "convergence_2d_via_cse_from"],
+    ids=["analytic", "via_cse"],
+)
+# fmt: off
+# kwargs, point, expected, rel
+@pytest.mark.parametrize(
+    "kwargs, point, expected, rel",
+    [
+        (dict(centre=(0.0, 0.0), intensity=3.0, effective_radius=2.0, sersic_index=2.0, mass_to_light_ratio=1.0), [0.0, 1.5], 4.90657319276, 1e-3),
+        (dict(centre=(0.0, 0.0), intensity=6.0, effective_radius=2.0, sersic_index=2.0, mass_to_light_ratio=1.0), [0.0, 1.5], 2.0 * 4.90657319276, 1e-3),
+        (dict(centre=(0.0, 0.0), intensity=3.0, effective_radius=2.0, sersic_index=2.0, mass_to_light_ratio=2.0), [0.0, 1.5], 2.0 * 4.90657319276, 1e-3),
+        (dict(centre=(0.0, 0.0), ell_comps=(0.0, 0.333333), intensity=3.0, effective_radius=2.0, sersic_index=2.0, mass_to_light_ratio=1.0), [1.0, 0.0], 5.38066670129, 1e-3),
+    ],
+    ids=["sersic_intensity_3", "sersic_intensity_6", "sersic_mass_to_light_2", "sersic_elliptical"],
+)
+# fmt: on
+def test__convergence_2d_from(func, kwargs, point, expected, rel):
+    mp = ag.mp.Sersic(**kwargs)
 
+    convergence = getattr(mp, func)(grid=ag.Grid2DIrregular([point]))
 
-def test__convergence_2d_via_cse_from__sersic_intensity_6():
-    mp = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        intensity=6.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_via_cse_from(grid=ag.Grid2DIrregular([[0.0, 1.5]]))
-
-    assert convergence == pytest.approx(2.0 * 4.90657319276, 1e-3)
-
-
-def test__convergence_2d_via_cse_from__sersic_mass_to_light_2():
-    mp = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=2.0,
-    )
-
-    convergence = mp.convergence_2d_via_cse_from(grid=ag.Grid2DIrregular([[0.0, 1.5]]))
-
-    assert convergence == pytest.approx(2.0 * 4.90657319276, 1e-3)
-
-
-def test__convergence_2d_via_cse_from__sersic_elliptical():
-    mp = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.333333),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_via_cse_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-
-    assert convergence == pytest.approx(5.38066670129, 1e-3)
-
-
-def test__convergence_2d_from__sersic_intensity_3():
-    mp = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.5]]))
-
-    assert convergence == pytest.approx(4.90657319276, 1e-3)
-
-
-def test__convergence_2d_from__sersic_intensity_6():
-    mp = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        intensity=6.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.5]]))
-
-    assert convergence == pytest.approx(2.0 * 4.90657319276, 1e-3)
-
-
-def test__convergence_2d_from__sersic_mass_to_light_2():
-    mp = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=2.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 1.5]]))
-
-    assert convergence == pytest.approx(2.0 * 4.90657319276, 1e-3)
-
-
-def test__convergence_2d_from__sersic_elliptical():
-    mp = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.333333),
-        intensity=3.0,
-        effective_radius=2.0,
-        sersic_index=2.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
-
-    assert convergence == pytest.approx(5.38066670129, 1e-3)
-
-
-def test__convergence_2d_from__elliptical_vs_spherical():
-    elliptical = ag.mp.Sersic(
-        centre=(0.0, 0.0),
-        ell_comps=(0.0, 0.0),
-        intensity=1.0,
-        effective_radius=1.0,
-        sersic_index=4.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    spherical = ag.mp.SersicSph(
-        centre=(0.0, 0.0),
-        intensity=1.0,
-        effective_radius=1.0,
-        sersic_index=4.0,
-        mass_to_light_ratio=1.0,
-    )
-
-    ell_convergence_2d = elliptical.convergence_2d_from(grid=grid)
-    sph_convergence_2d = spherical.convergence_2d_from(grid=grid)
-
-    assert ell_convergence_2d == pytest.approx(sph_convergence_2d, 1.0e-4)
+    assert convergence == pytest.approx(expected, rel)
 
 
 def test__jax_grad__deflections_finite_and_match_finite_differences():

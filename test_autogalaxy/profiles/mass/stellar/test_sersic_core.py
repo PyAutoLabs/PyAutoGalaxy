@@ -98,7 +98,16 @@ grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 #
 
 
-def test__convergence_2d_from__sersic_core_mass_to_light_1():
+# mass_to_light_ratio, expected, rel
+@pytest.mark.parametrize(
+    "mass_to_light_ratio, expected, rel",
+    [
+        (1.0, 0.1, 1e-3),
+        (2.0, 0.2, 1e-3),
+    ],
+    ids=["sersic_core_mass_to_light_1", "sersic_core_mass_to_light_2"],
+)
+def test__convergence_2d_from(mass_to_light_ratio, expected, rel):
     mp = ag.mp.SersicCore(
         ell_comps=(0.0, 0.0),
         effective_radius=5.0,
@@ -107,29 +116,12 @@ def test__convergence_2d_from__sersic_core_mass_to_light_1():
         intensity=0.1,
         gamma=1.0,
         alpha=1.0,
-        mass_to_light_ratio=1.0,
+        mass_to_light_ratio=mass_to_light_ratio,
     )
 
     convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 0.01]]))
 
-    assert convergence == pytest.approx(0.1, 1e-3)
-
-
-def test__convergence_2d_from__sersic_core_mass_to_light_2():
-    mp = ag.mp.SersicCore(
-        ell_comps=(0.0, 0.0),
-        effective_radius=5.0,
-        sersic_index=4.0,
-        radius_break=0.01,
-        intensity=0.1,
-        gamma=1.0,
-        alpha=1.0,
-        mass_to_light_ratio=2.0,
-    )
-
-    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular([[0.0, 0.01]]))
-
-    assert convergence == pytest.approx(0.2, 1e-3)
+    assert convergence == pytest.approx(expected, rel)
 
 
 def test__convergence_2d_from__elliptical_vs_spherical():
