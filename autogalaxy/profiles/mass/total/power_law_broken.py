@@ -1,9 +1,98 @@
+import functools
+
 import numpy as np
 from typing import Tuple
 
 import autoarray as aa
 
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+
+
+def _pfaff_coefficient_ratio(n, half_t):
+    """
+    The ratio :math:`c_n = b_{n+1} / b_n = (n + t/2) / (n + 2 - t/2)` of successive coefficients of
+    :math:`{}_2F_1(1, t/2; 2 - t/2; v)`, and its derivative with respect to :math:`t / 2`,
+    :math:`2 (n + 1) / (n + 2 - t/2)^2`.
+    """
+    denominator = n + 2.0 - half_t
+    return (n + half_t) / denominator, 2.0 * (n + 1.0) / denominator**2
+
+
+def _pfaff_series_numpy(v, half_t, n_terms):
+    """
+    The first ``n_terms`` terms of :math:`\\sum_n b_n v^n`, summed forward from :math:`b_0 = 1`.
+    """
+    v = np.asarray(v)
+    term = np.ones_like(v)
+    total = np.ones_like(v)
+
+    for n in range(n_terms - 1):
+        ratio, _ = _pfaff_coefficient_ratio(n, half_t)
+        term *= v
+        term *= ratio
+        total += term
+
+    return total
+
+
+@functools.lru_cache(maxsize=None)
+def _pfaff_series_jax():
+    """
+    Returns the JAX form of `_pfaff_series_numpy`, a rolled `jax.lax.fori_loop` over the static term
+    count, with a `jax.custom_jvp` rule.
+
+    Without the rule, reverse-mode differentiation through the loop stores every iterate and replays
+    the loop backwards, which made gradients about 3x slower (150 vs 50 ms for 1e4 points on one
+    CPU core). The rule instead sums the derivatives with respect to ``v`` and ``t / 2`` alongside
+    the series in one forward loop
+    (:math:`\\partial_v (b_{n+1} v^{n+1}) = c_n (b_n v^n + v\\, \\partial_v (b_n v^n))` and
+    :math:`\\partial_{t/2} (b_{n+1} v^{n+1}) = c_n v\\, \\partial_{t/2} (b_n v^n) + c_n' v\\, b_n v^n`).
+    The series is holomorphic in ``v``, so its JVP is ``dS/dv * dv`` for complex tangents.
+    """
+    import jax
+
+    def body(with_derivatives):
+        def step(n, carry):
+            half_t, v, term, total = carry[:4]
+            ratio, ratio_derivative = _pfaff_coefficient_ratio(n, half_t)
+            new_term = ratio * v * term
+            carry_out = (half_t, v, new_term, total + new_term)
+            if with_derivatives:
+                term_v, total_v, term_t, total_t = carry[4:]
+                new_term_v = ratio * (term + v * term_v)
+                new_term_t = ratio * v * term_t + ratio_derivative * v * term
+                carry_out += (
+                    new_term_v,
+                    total_v + new_term_v,
+                    new_term_t,
+                    total_t + new_term_t,
+                )
+            return carry_out
+
+        return step
+
+    @functools.partial(jax.custom_jvp, nondiff_argnums=(2,))
+    def series(v, half_t, n_terms):
+        one = jax.numpy.ones_like(v)
+        carry = jax.lax.fori_loop(0, n_terms - 1, body(False), (half_t, v, one, one))
+        return carry[3]
+
+    @series.defjvp
+    def series_jvp(n_terms, primals, tangents):
+        v, half_t = primals
+        dv, dhalf_t = tangents
+        one = jax.numpy.ones_like(v)
+        zero = jax.numpy.zeros_like(v)
+        carry = jax.lax.fori_loop(
+            0,
+            n_terms - 1,
+            body(True),
+            (half_t, v, one, one, zero, zero, zero, zero),
+        )
+        total, total_v, total_t = carry[3], carry[5], carry[7]
+        return total, total_v * dv + total_t * dhalf_t
+
+    return series
 
 
 class PowerLawBroken(MassProfile):
@@ -169,7 +258,7 @@ class PowerLawBroken(MassProfile):
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform(rotate_back=True)
-    def deflections_yx_2d_from(self, grid, xp=np, max_terms=20, **kwargs):
+    def deflections_yx_2d_from(self, grid, xp=np, max_terms=200, **kwargs):
         """
         Returns the complex deflection angle from eq. 18 and 19
 
@@ -268,28 +357,62 @@ class PowerLawBroken(MassProfile):
         )
 
     @staticmethod
-    def hyp2f1_series(t, q, r, z, max_terms=20, xp=np):
-        """
-        Computes eq. 26 for a radius r, slope t,
-        axis ratio q, and coordinates z.
+    def hyp2f1_series(t, q, r, z, max_terms=200, xp=np):
+        r"""
+        Returns the hypergeometric function of eq. 26, :math:`F = {}_2F_1(1, 2 - t; 2 - t/2; u)`, for
+        a radius ``r``, slope ``t``, axis ratio ``q`` and coordinates ``z``, where (eq. 25)
+
+        .. math::
+
+            u = \tfrac{1}{2} \left(1 - \sqrt{1 - \frac{1 - q^2}{q^2} \left(\frac{r}{z}\right)^2}\right).
+
+        The Taylor series in :math:`u` itself converges only for :math:`|u| < 1` and slowly near it.
+        On the minor axis :math:`u = (1 - 1/q) / 2`, so :math:`|u| > 1` once :math:`q < 1/3`
+        (:math:`|e| > 0.5`), where that series diverges; truncated at 20 terms it was wrong by 2e-7
+        at :math:`|e| = 0.4` and changed sign at :math:`|e| = 0.6` (PyAutoGalaxy#821).
+
+        It is instead evaluated through the Pfaff transformation (Abramowitz & Stegun 15.3.4;
+        DLMF 15.8.1),
+
+        .. math::
+
+            {}_2F_1(1, 2 - t; 2 - t/2; u) = \frac{1}{1 - u}\,
+            {}_2F_1\left(1, \tfrac{t}{2}; 2 - \tfrac{t}{2}; v\right), \qquad v = \frac{u}{u - 1},
+
+        whose series :math:`\sum_n b_n v^n`, with :math:`b_0 = 1` and
+        :math:`b_{n+1} / b_n = (n + t/2) / (n + 2 - t/2)`, converges wherever :math:`|v| < 1`, i.e.
+        :math:`\mathrm{Re}\,u < 1/2`. The principal square root has a non-negative real part, so
+        :math:`\mathrm{Re}\,u \le 1/2` always, and this is the principal branch of
+        :math:`{}_2F_1` (the same function as the :math:`u` series where that converges). Over the
+        ellipse the largest :math:`|v|` is :math:`(1 - q) / (1 + q) = |e|`, on the minor axis, for
+        both :math:`r = R` (F1, F3) and :math:`r = \theta_{\rm b} < R` (F2, F4), so the truncation
+        error of :math:`N` terms falls as :math:`|e|^N` (times :math:`N^{t - 2}`, from
+        :math:`b_n`). It is largest just outside the break radius on the minor axis, where
+        :math:`F_3 - F_4` in eq. 19 cancels. With the default ``max_terms=200`` the deflections
+        were measured (against a Keeton 2001 integral of the convergence, for slopes up to 2.9)
+        to be accurate to about 6e-14 relative for :math:`|e| \le 0.818` (:math:`q \ge 0.1`);
+        beyond that the series still converges but is truncated less accurately: 7e-12 at
+        :math:`|e| = 0.85`, 3e-9 at 0.875 and 1e-6 at 0.9 (``max_terms=300`` gives 4e-11 at 0.9).
+
+        The terms are summed forward, :math:`b_{n+1} v^{n+1} = c_n v\, b_n v^n` with
+        :math:`c_n = b_{n+1} / b_n`, and under JAX as a rolled ``jax.lax.fori_loop`` over the static
+        term count, so the traced program does not grow with ``max_terms``, with a ``custom_jvp``
+        that sums the derivatives in the same loop (see `_pfaff_series_jax`).
         """
 
-        # u from eq. 25
+        # u from eq. 25, and the Pfaff variable v = u / (u - 1), |v| < 1 for Re u < 1/2
         q_ = (1 - q**2) / (q**2)
         u = 0.5 * (1 - xp.sqrt(1 - q_ * (r / z) ** 2))
+        v = u / (u - 1)
 
-        # First coefficient
-        a_n = 1.0
+        if xp is np:
+            total = _pfaff_series_numpy(v, 0.5 * t, max_terms)
+        else:
+            total = _pfaff_series_jax()(
+                v, xp.asarray(0.5 * t, dtype=v.real.dtype), max_terms
+            )
 
-        # Storage for sum, in the precision of z (complex128 in float64; it was complex64, which
-        # rounded the deflections to single precision)
-        F = xp.zeros_like(z)
-
-        for n in range(max_terms):
-            F += a_n * (u**n)
-            a_n *= ((2 * n) + 4 - (2 * t)) / ((2 * n) + 4 - t)
-
-        return F
+        return total / (1 - u)
 
 
 class PowerLawBrokenSph(PowerLawBroken, fixed={"ell_comps": (0.0, 0.0)}):
@@ -329,4 +452,3 @@ class PowerLawBrokenSph(PowerLawBroken, fixed={"ell_comps": (0.0, 0.0)}):
     ----------
     Du, Metcalf & Barkana (2020), MNRAS, 495, 4209.
     """
-
