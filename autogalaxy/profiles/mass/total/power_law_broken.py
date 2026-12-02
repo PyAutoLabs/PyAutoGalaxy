@@ -176,23 +176,86 @@ class PowerLawBroken(MassProfile):
         super().__init__(centre=centre, ell_comps=ell_comps)
 
         self.einstein_radius = einstein_radius
-        self.einstein_radius_elliptical = np.sqrt(self.axis_ratio()) * einstein_radius
         self.break_radius = break_radius
         self.inner_slope = inner_slope
         self.outer_slope = outer_slope
 
-        # Parameters defined in the notes
-        self.nu = break_radius / self.einstein_radius_elliptical
+        # Parameter defined in the notes (slopes only, so plain arithmetic that also takes JAX tracers)
         self.dt = (2 - self.inner_slope) / (2 - self.outer_slope)
 
-        # Normalisation (eq. 5)
-        if self.nu < 1:
-            self.kB = (2 - self.inner_slope) / (
-                (2 * self.nu**2)
-                * (1 + self.dt * (self.nu ** (self.outer_slope - 2) - 1))
-            )
-        else:
-            self.kB = (2 - self.inner_slope) / (2 * self.nu**2)
+    def _xp_from_parameters(self):
+        """
+        numpy, unless any parameter is a JAX array/tracer (model-fitting under ``jax.jit``), for the
+        attributes below that are read without an ``xp`` argument.
+        """
+        try:
+            from jax import Array
+            from jax.core import Tracer
+        except Exception:
+            return np
+
+        values = (
+            *self.ell_comps,
+            self.einstein_radius,
+            self.break_radius,
+            self.inner_slope,
+            self.outer_slope,
+        )
+
+        if any(isinstance(value, (Array, Tracer)) for value in values):
+            import jax.numpy as jnp
+
+            return jnp
+        return np
+
+    def einstein_radius_elliptical_from(self, xp=np):
+        """
+        The elliptical Einstein radius, :math:`\\sqrt{q}\\, \\theta_{\\rm E}`.
+
+        It depends on the axis ratio and hence on ``ell_comps``, so it is computed where it is used, with
+        ``xp``, rather than with NumPy in ``__init__``: that way ``ell_comps`` can be traced under
+        ``jax.jit`` (the axis ratio nudges traced ``ell_comps`` off (0, 0), so its gradient is finite
+        there, `convert._nudge_off_origin`).
+        """
+        return xp.sqrt(self.axis_ratio(xp)) * self.einstein_radius
+
+    def nu_from(self, xp=np):
+        """
+        The ratio of the break radius to the elliptical Einstein radius, :math:`\\nu` in the notes.
+        """
+        return self.break_radius / self.einstein_radius_elliptical_from(xp=xp)
+
+    def kB_from(self, xp=np):
+        """
+        The convergence at the break radius, :math:`\\kappa_{\\rm B}`, from the normalisation (eq. 5).
+
+        Under JAX both cases are evaluated and selected with ``where`` (each is finite for any
+        :math:`\\nu > 0`), so ``nu`` may be traced; NumPy keeps the branch.
+        """
+        nu = self.nu_from(xp=xp)
+
+        kB_inner = (2 - self.inner_slope) / (
+            (2 * nu**2) * (1 + self.dt * (nu ** (self.outer_slope - 2) - 1))
+        )
+
+        if xp is np:
+            if nu < 1:
+                return kB_inner
+            return (2 - self.inner_slope) / (2 * nu**2)
+
+        return xp.where(nu < 1, kB_inner, (2 - self.inner_slope) / (2 * nu**2))
+
+    @property
+    def einstein_radius_elliptical(self):
+        return self.einstein_radius_elliptical_from(xp=self._xp_from_parameters())
+
+    @property
+    def nu(self):
+        return self.nu_from(xp=self._xp_from_parameters())
+
+    @property
+    def kB(self):
+        return self.kB_from(xp=self._xp_from_parameters())
 
     def _convergence(self, radii, xp=np):
         """
@@ -205,11 +268,13 @@ class PowerLawBroken(MassProfile):
         boolean masks `(radii <= break_radius)` return raw numpy bool arrays.
         """
 
+        kB = self.kB_from(xp=xp)
+
         # Inside break radius
-        kappa_inner = self.kB * (self.break_radius / radii) ** self.inner_slope
+        kappa_inner = kB * (self.break_radius / radii) ** self.inner_slope
 
         # Outside break radius
-        kappa_outer = self.kB * (self.break_radius / radii) ** self.outer_slope
+        kappa_outer = kB * (self.break_radius / radii) ** self.outer_slope
 
         return xp.where(radii <= self.break_radius, kappa_inner, kappa_outer)
 
@@ -277,6 +342,7 @@ class PowerLawBroken(MassProfile):
         """
 
         axis_ratio = self.axis_ratio(xp)
+        kB = self.kB_from(xp=xp)
 
         y = grid.array[:, 0]
         x = grid.array[:, 1]
@@ -300,7 +366,7 @@ class PowerLawBroken(MassProfile):
         )
 
         inner_part = (
-            self._deflection_factors_from(z_inner, axis_ratio)
+            self._deflection_factors_from(z_inner, axis_ratio, kB)
             * F1
             * (self.break_radius / R_inner) ** (self.inner_slope - 2)
         )
@@ -333,7 +399,7 @@ class PowerLawBroken(MassProfile):
             xp=xp,
         )
 
-        outer_part = self._deflection_factors_from(z_outer, axis_ratio) * (
+        outer_part = self._deflection_factors_from(z_outer, axis_ratio, kB) * (
             F2
             + self.dt
             * (((self.break_radius / R_outer) ** (self.outer_slope - 2)) * F3 - F4)
@@ -345,15 +411,12 @@ class PowerLawBroken(MassProfile):
 
         return xp.vstack((xp.imag(deflections), xp.real(deflections))).T
 
-    def _deflection_factors_from(self, z, axis_ratio):
+    def _deflection_factors_from(self, z, axis_ratio, kB):
         """
         The factor common to eq. 18 and 19.
         """
         return (
-            2
-            * self.kB
-            * (self.break_radius**2)
-            / (axis_ratio * z * (2 - self.inner_slope))
+            2 * kB * (self.break_radius**2) / (axis_ratio * z * (2 - self.inner_slope))
         )
 
     @staticmethod

@@ -701,39 +701,93 @@ def test__deflections_yx_2d_from__high_ellipticity_matches_keeton_reference__jax
         _assert_matches_reference(deflections.array, reference)
 
 
-@requires_jax
-@pytest.mark.parametrize("ell_comps", [(0.0, 0.0), (0.4, -0.69282)])
-def test__deflections_yx_2d_from__jax_grad_finite(ell_comps):
+def _traced_profile(params):
     """
-    The series is a rolled `jax.lax.fori_loop` under JAX; its gradient with respect to the
-    traceable parameters is finite and matches a central finite difference, at zero and at
-    |ell_comps| = 0.8.
+    A `PowerLawBroken` with every parameter taken from ``params``, so all of them (including
+    ``ell_comps``) can be traced under JAX.
+    """
+    return ag.mp.PowerLawBroken(
+        centre=(params[0], params[1]),
+        ell_comps=(params[2], params[3]),
+        einstein_radius=params[4],
+        inner_slope=params[5],
+        outer_slope=params[6],
+        break_radius=params[7],
+    )
+
+
+TRACED_POINTS = np.array([[0.3, 0.7], [-0.004, 0.002], [1.2, -2.0]])
+
+
+@requires_jax
+def test__deflections_and_convergence__jit_with_all_parameters_traced():
+    """
+    The axis-ratio dependent normalisation is computed with ``xp`` where it is used, so under
+    `jax.jit` every parameter, ``ell_comps`` included, can be traced, and the values match NumPy.
     """
     import jax
     import jax.numpy as jnp
 
-    points = np.array([[0.3, 0.7], [-0.004, 0.002], [1.2, -2.0]])
-    names = ["einstein_radius", "inner_slope", "outer_slope", "break_radius"]
-    values = np.array([1.2, 1.5, 2.3, 0.1])
+    values = np.array([0.05, -0.1, 0.3, -0.4, 1.2, 1.5, 2.3, 0.1])
+    grid = ag.Grid2DIrregular(TRACED_POINTS)
+
+    with jax.enable_x64(True):
+        deflections, convergence = jax.jit(
+            lambda p: (
+                _traced_profile(p).deflections_yx_2d_from(grid=grid, xp=jnp).array,
+                _traced_profile(p).convergence_2d_from(grid=grid, xp=jnp).array,
+            )
+        )(jnp.asarray(values, dtype=jnp.float64))
+
+    profile = _traced_profile(values)
+
+    assert np.asarray(deflections) == pytest.approx(
+        profile.deflections_yx_2d_from(grid=grid).array, rel=1e-12
+    )
+    assert np.asarray(convergence) == pytest.approx(
+        profile.convergence_2d_from(grid=grid).array, rel=1e-12
+    )
+
+
+@requires_jax
+@pytest.mark.parametrize(
+    "ell_comps", [(0.0, 0.0), (0.06, 0.08), (0.3, -0.4), (0.4, -0.69282)]
+)
+def test__deflections_yx_2d_from__jax_grad_finite(ell_comps):
+    """
+    The series is a rolled `jax.lax.fori_loop` under JAX; the gradient of the deflections with
+    respect to every parameter, ``ell_comps`` included, is finite and matches a central finite
+    difference at |ell_comps| = 0.1, 0.5 and 0.8. At ell_comps = (0, 0) the axis ratio has a kink, so
+    the gradient is only required to be finite there (traced ``ell_comps`` are nudged off the
+    origin, `convert._nudge_off_origin`).
+    """
+    import jax
+    import jax.numpy as jnp
+
+    values = np.array([0.05, -0.1, *ell_comps, 1.2, 1.5, 2.3, 0.1])
+    grid = ag.Grid2DIrregular(TRACED_POINTS)
 
     def summed(params, xp):
-        mp = ag.mp.PowerLawBroken(
-            ell_comps=ell_comps, **dict(zip(names, [params[i] for i in range(4)]))
-        )
         return xp.sum(
-            mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular(points), xp=xp).array
+            _traced_profile(params).deflections_yx_2d_from(grid=grid, xp=xp).array
         )
 
     with jax.enable_x64(True):
         gradient = np.asarray(
-            jax.grad(lambda p: summed(p, jnp))(jnp.asarray(values, dtype=jnp.float64))
+            jax.jit(jax.grad(lambda p: summed(p, jnp)))(
+                jnp.asarray(values, dtype=jnp.float64)
+            )
         )
+
+    assert np.all(np.isfinite(gradient))
+
+    if ell_comps == (0.0, 0.0):
+        return
 
     step = 1e-6
     finite_difference = [
         (summed(values + step * e, np) - summed(values - step * e, np)) / (2 * step)
-        for e in np.eye(4)
+        for e in np.eye(len(values))
     ]
 
-    assert np.all(np.isfinite(gradient))
     assert gradient == pytest.approx(finite_difference, rel=1e-6)
