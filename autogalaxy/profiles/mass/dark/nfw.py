@@ -141,9 +141,7 @@ class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
         def nfw_2d(r):
             grid_radius = (1.0 / self.scale_radius) * r + 0j
             return xp.real(
-                2.0
-                * self.kappa_s
-                * self.coord_func_g(grid_radius=grid_radius, xp=xp)
+                2.0 * self.kappa_s * self.coord_func_g(grid_radius=grid_radius, xp=xp)
             )
 
         return CSESpec(
@@ -158,7 +156,24 @@ class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
     @aa.decorators.transform
     def shear_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         """
-        Analytic calculation shear from Heyrovský & Karamazov 2024
+        Analytic shear of Heyrovsky & Karamazov 2024 (Eqs. 35 & 36), replaced where it is inaccurate.
+
+        The closed form is 0/0 at the two foci (x', y') = (+-e r_s, 0) of the profile, like the
+        deflections (PyAutoGalaxy#819), and was wrong by orders of magnitude next to them (gamma_1 =
+        -56 at a focus where kappa = 0.17). It is also 0/0 on the homoeoid xi = r_s, and the former
+        clipping of |x'|, |y'| < 1e-6 r_s to 1e-6 r_s made it wrong on the minor axis inside the scale
+        radius (gamma_1 5x too large at xi = r_s for q = 0.2). Now:
+
+        - NumPy: the closed form on the unclipped coordinates, except where it is less accurate than
+          ~1e-11 relative (measured, see `nfw_elliptical_util.shear_quadrature_region`): there the
+          shear is the trace-free part of the position Jacobian from Keeton's (2001) 1-D integrals
+          (`nfw_elliptical_util.shear_frame_quadrature`), which are regular at the foci.
+        - JAX: for ``xi < XI_Q`` the same quadrature shear, the closed form beyond. Both branches are evaluated on safe inputs and then selected, so
+          gradients stay finite.
+
+        A circular profile keeps the closed form on the clipped coordinates, as before. Within 1e-6
+        r_s of the centre in both coordinates, where the shear diverges like ln(1 / r), the closed
+        form at (1e-6, 1e-6) r_s is returned, as before.
 
         Parameters
         ----------
@@ -175,18 +190,58 @@ class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
 
         # Define dimensionless length coords
 
-        x1 = grid.array[:, 1] / self.scale_radius
-        x2 = grid.array[:, 0] / self.scale_radius
+        x1_frame = grid.array[:, 1] / self.scale_radius
+        x2_frame = grid.array[:, 0] / self.scale_radius
 
-        # Avoid nans due to x=0
-        x1 = xp.where(xp.abs(x1) < 1e-6, 1e-6, x1)
-        x2 = xp.where(xp.abs(x2) < 1e-6, 1e-6, x2)
+        is_circular = e_hk24 == 0.0
+        q = xp.where(is_circular, 0.5, (1.0 - e_autolens) / (1.0 + e_autolens))
 
-        # Calculate shear from nfw_HK24.py
+        # The closed form's inputs: the unclipped coordinates, except within 1e-6 r_s of the centre
+        # (both coordinates), and for a circular profile, where |x| < 1e-6 is clipped as before.
+        clip_1 = xp.abs(x1_frame) < 1e-6
+        clip_2 = xp.abs(x2_frame) < 1e-6
+        centre = clip_1 & clip_2
+        x1 = xp.where((centre | is_circular) & clip_1, 1e-6, x1_frame)
+        x2 = xp.where((centre | is_circular) & clip_2, 1e-6, x2_frame)
 
-        g1, g2 = nfw_hk24_util.g1_g2_from(
-            x1=x1, x2=x2, e=e_hk24, k_s=self.kappa_s, xp=xp
-        )
+        if xp is np:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                g1, g2 = nfw_hk24_util.g1_g2_from(
+                    x1=x1, x2=x2, e=e_hk24, k_s=self.kappa_s, xp=xp
+                )
+            use_quadrature = (
+                nfw_elliptical_util.shear_quadrature_region(x1_frame, x2_frame, q)
+                & ~centre
+                & ~is_circular
+            )
+            if np.any(use_quadrature):
+                g1_q, g2_q = nfw_elliptical_util.shear_frame_quadrature(
+                    x1_frame[use_quadrature], x2_frame[use_quadrature], q, xp=np
+                )
+                g1 = np.array(g1, dtype=float)
+                g2 = np.array(g2, dtype=float)
+                g1[use_quadrature] = self.kappa_s * g1_q
+                g2[use_quadrature] = self.kappa_s * g2_q
+        else:
+            xi = xp.sqrt(x1_frame**2 + (x2_frame / q) ** 2)
+            use_quadrature = (xi < nfw_elliptical_util.XI_Q) & ~centre & ~is_circular
+            # Each branch on its own safe inputs (xi >= 3 for the closed form, xi < 2 for the
+            # quadrature at q >= 0.2), so the unselected one has no NaN / inf gradient.
+            g1_c, g2_c = nfw_hk24_util.g1_g2_from(
+                x1=xp.where(use_quadrature, 3.0, x1),
+                x2=xp.where(use_quadrature, 1.0, x2),
+                e=e_hk24,
+                k_s=self.kappa_s,
+                xp=xp,
+            )
+            g1_q, g2_q = nfw_elliptical_util.shear_frame_quadrature(
+                xp.where(use_quadrature, x1_frame, 0.5),
+                xp.where(use_quadrature, x2_frame, 0.25),
+                q,
+                xp=xp,
+            )
+            g1 = xp.where(use_quadrature, self.kappa_s * g1_q, g1_c)
+            g2 = xp.where(use_quadrature, self.kappa_s * g2_q, g2_c)
 
         # Rotation for shear
 
@@ -363,9 +418,7 @@ class NFWSph(NFW, fixed={"ell_comps": (0.0, 0.0)}):
         )
 
         x_above = xp.where(above, eta, 2.0)
-        g_above = (
-            xp.log(x_above / 2.0) ** 2 + xp.arctan(xp.sqrt(x_above**2 - 1.0)) ** 2
-        )
+        g_above = xp.log(x_above / 2.0) ** 2 + xp.arctan(xp.sqrt(x_above**2 - 1.0)) ** 2
 
         g_at_one = xp.where(eta == 0.0, 0.0, np.log(2.0) ** 2)
 

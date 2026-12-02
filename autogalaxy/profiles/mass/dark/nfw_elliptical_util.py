@@ -234,12 +234,17 @@ U_QUAD, W_QUAD = _tanh_sinh_nodes()
 N_QUAD = len(U_QUAD)
 
 
-def _g_and_dg(xi, xp=np):
-    """NFW g(x) = (1 - F(x)) / (x^2 - 1) and g'(x); series in sigma = 1 - x^2 for |sigma| < SIG_G."""
+def _g_and_dg(xi, xp=np, unroll=False):
+    """
+    NFW g(x) = (1 - F(x)) / (x^2 - 1) and g'(x); series in sigma = 1 - x^2 for |sigma| < SIG_G.
+
+    Under JAX the series is a rolled ``fori_loop`` unless ``unroll`` (the same values, bit for bit):
+    unrolled it fuses and runs ~3x faster on a grid, but nested derivatives of it compile slowly.
+    """
     sig = (1.0 - xi) * (1.0 + xi)
     sn = xp.clip(sig, -SIG_G, SIG_G)
     # g = sum_{k>=1} sigma^(k-1) / (2k + 1),  dg / dsigma = sum_{k>=2} (k - 1) sigma^(k-2) / (2k + 1)
-    if xp is np:
+    if xp is np or unroll:
         g = 0.0 * sn
         dgs = 0.0 * sn
         for k in range(N_GSER, 0, -1):
@@ -276,11 +281,11 @@ def _g_and_dg(xi, xp=np):
     return xp.where(series, g, gc), xp.where(series, -2.0 * xi * dgs, dgc)
 
 
-def jacobian_quadrature(x1, x2, q, xp=np):
+def jacobian_quadrature(x1, x2, q, xp=np, unroll=False):
     """
     ``(J11, J12, J21, J22) = d(alpha_x1, alpha_x2) / d(x1, x2)`` of the unit profile from Keeton's
     1-D integrals (module docstring), with the fixed tanh-sinh rule. Regular at the foci; used for
-    ``xi < XI_Q``.
+    ``xi < XI_Q``. ``unroll`` is passed to `_g_and_dg`.
     """
     e2 = (1.0 - q) * (1.0 + q)
     u = xp.asarray(U_QUAD)
@@ -288,7 +293,7 @@ def jacobian_quadrature(x1, x2, q, xp=np):
     X1, X2, E2 = (v[..., None] for v in (x1, x2, e2 + 0.0 * x1))
     w = 1.0 - E2 * u
     xi = xp.sqrt(u * (X1 * X1 + X2 * X2 / w))
-    g, dg = _g_and_dg(xi, xp=xp)
+    g, dg = _g_and_dg(xi, xp=xp, unroll=unroll)
     kap = 2.0 * g
     dkap = dg / xi  # d kappa / d(xi^2)
     sw = xp.sqrt(w)
@@ -303,6 +308,63 @@ def jacobian_quadrature(x1, x2, q, xp=np):
     j22 = 2.0 * q_ * x2 * x2 * K2 + q_ * J1
     j12 = 2.0 * q_ * x1 * x2 * K1
     return j11, j12, j12, j22
+
+
+# Where ``NFW.shear_yx_2d_from`` (NumPy) replaces the Heyrovsky & Karamazov (2024) closed-form shear,
+# evaluated on unclipped coordinates, by the quadrature shear: within SHEAR_R_FOCUS (r_s) of either
+# focus, within SHEAR_XI_BAND of the homoeoid xi = 1 (where the closed form is also 0/0) and within
+# SHEAR_R_CENTRE of the centre. Measured against the quadrature shear (itself within 1.1e-12 of a
+# 40-digit mpmath evaluation of Keeton's integrals) for q = 0.2 to 0.99 on dense polar samplings, the
+# closed form is worse than 1e-11 relative only within 0.044 r_s of a focus, |xi - 1| < 3e-4 and,
+# for q ~ 0.8 - 0.9, at a few points within 5.4e-3 r_s of the centre (at most 6.7e-11); everywhere
+# else, both axes included, it is within 1e-11. The radii below carry a margin of ~2x or more.
+SHEAR_R_FOCUS = 0.08
+SHEAR_XI_BAND = 1.0e-3
+SHEAR_R_CENTRE = 1.0e-2
+
+
+def shear_quadrature_region(x1, x2, q, xp=np):
+    """
+    Where the quadrature shear replaces the closed form in ``NFW.shear_yx_2d_from`` with NumPy:
+    within ``SHEAR_R_FOCUS`` of either focus (+-e, 0), ``|xi - 1| < SHEAR_XI_BAND`` or within
+    ``SHEAR_R_CENTRE`` of the centre (unit profile frame).
+    """
+    e = xp.sqrt((1.0 - q) * (1.0 + q))
+    xi = xp.sqrt(x1 * x1 + (x2 / q) ** 2)
+    focus = xp.hypot(xp.abs(x1) - e, x2) < SHEAR_R_FOCUS
+    homoeoid = xp.abs(xi - 1.0) < SHEAR_XI_BAND
+    centre = xp.hypot(x1, x2) < SHEAR_R_CENTRE
+    return focus | homoeoid | centre
+
+
+# Points per block when the quadrature shear is evaluated with NumPy (bounds the (points, N_QUAD)
+# temporaries to a few MB).
+SHEAR_BLOCK = 4096
+
+
+def shear_frame_quadrature(x1, x2, q, xp=np):
+    """
+    ``(gamma_1, gamma_2)`` of the unit profile (kappa_s = 1, r_s = 1) in its own frame, the trace-free
+    part of `jacobian_quadrature`: ``gamma_1 = (J11 - J22) / 2``, ``gamma_2 = J12``. Regular at the
+    foci, where the Heyrovsky & Karamazov (2024) closed-form shear is a 0/0; used by
+    ``NFW.shear_yx_2d_from`` in `shear_quadrature_region` (NumPy) and for ``xi < XI_Q`` (JAX). With
+    NumPy the points are evaluated in blocks of ``SHEAR_BLOCK``; under JAX the series of
+    `_g_and_dg` is unrolled.
+    """
+    if xp is np:
+        x1, x2 = np.broadcast_arrays(
+            np.asarray(x1, dtype=float), np.asarray(x2, dtype=float)
+        )
+        gamma_1 = np.empty(x1.shape)
+        gamma_2 = np.empty(x1.shape)
+        for start in range(0, x1.shape[0], SHEAR_BLOCK):
+            block = slice(start, start + SHEAR_BLOCK)
+            j11, j12, _, j22 = jacobian_quadrature(x1[block], x2[block], q, xp=np)
+            gamma_1[block] = 0.5 * (j11 - j22)
+            gamma_2[block] = j12
+        return gamma_1, gamma_2
+    j11, j12, _, j22 = jacobian_quadrature(x1, x2, q, xp=xp, unroll=True)
+    return 0.5 * (j11 - j22), j12
 
 
 # Next to a focus the Jacobian is a quartic polynomial in the offset from the focus, used within
