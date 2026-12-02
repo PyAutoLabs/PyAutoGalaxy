@@ -3069,7 +3069,7 @@
   ],
   "prior_count": 0,
   "priors": {},
-  "signature": "(profile_list: List[Union[autogalaxy.profiles.light.abstract.LightProfile, autogalaxy.profiles.mass.abstract.abstract.MassProfile]], regularization: Optional[autoarray.inversion.regularization.abstract.AbstractRegularization] = None)"
+  "signature": "(profile_list: List[autogalaxy.profiles.light.abstract.LightProfile | autogalaxy.profiles.mass.abstract.abstract.MassProfile], regularization: autoarray.inversion.regularization.abstract.AbstractRegularization | None = None)"
  },
  "lp_basis.LightProfile": {
   "class_path": "autogalaxy.profiles.light.abstract.LightProfile",
@@ -3546,7 +3546,7 @@
    "autoarray.inversion.linear_obj.linear_obj.LinearObj",
    "builtins.object"
   ],
-  "signature": "(grid: Union[numpy.ndarray, autoarray.structures.grids.uniform_1d.Grid1D, autoarray.structures.grids.uniform_2d.Grid2D, autoarray.structures.grids.irregular_2d.Grid2DIrregular], blurring_grid: Union[numpy.ndarray, autoarray.structures.grids.uniform_1d.Grid1D, autoarray.structures.grids.uniform_2d.Grid2D, autoarray.structures.grids.irregular_2d.Grid2DIrregular], psf: Optional[autoarray.operators.convolver.Convolver], light_profile_list: List[autogalaxy.profiles.light.linear.abstract.LightProfileLinear], regularization=typing.Optional[autoarray.inversion.regularization.abstract.AbstractRegularization], settings=<autoarray.settings.Settings object>, xp=<module 'numpy'>)"
+  "signature": "(grid: numpy.ndarray | autoarray.structures.grids.uniform_1d.Grid1D | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, blurring_grid: numpy.ndarray | autoarray.structures.grids.uniform_1d.Grid1D | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, psf: autoarray.operators.convolver.Convolver | None, light_profile_list: List[autogalaxy.profiles.light.linear.abstract.LightProfileLinear], regularization=autoarray.inversion.regularization.abstract.AbstractRegularization | None, settings=<autoarray.settings.Settings object>, xp=<module 'numpy'>)"
  },
  "lp_linear.Moffat": {
   "class_path": "autogalaxy.profiles.light.linear.moffat.Moffat",
@@ -5675,7 +5675,7 @@
    "autogalaxy.profiles.geometry_profiles.GeometryProfile",
    "builtins.object"
   ],
-  "signature": "(deflections_y: numpy.ndarray, deflections_x: numpy.ndarray, image_plane_grid: Union[numpy.ndarray, autoarray.structures.grids.uniform_2d.Grid2D, autoarray.structures.grids.irregular_2d.Grid2DIrregular], mask: autoarray.mask.mask_2d.Mask2D, extrapolate: str = 'nearest', Hy: Optional[scipy.sparse._matrix.spmatrix] = None, Hx: Optional[scipy.sparse._matrix.spmatrix] = None)"
+  "signature": "(deflections_y: numpy.ndarray, deflections_x: numpy.ndarray, image_plane_grid: numpy.ndarray | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, mask: autoarray.mask.mask_2d.Mask2D, extrapolate: str = 'nearest', Hy: scipy.sparse._matrix.spmatrix | None = None, Hx: scipy.sparse._matrix.spmatrix | None = None)"
  },
  "mp.InputPotential": {
   "class_path": "autogalaxy.profiles.mass.input.input_potential.InputPotential",
@@ -5688,7 +5688,7 @@
    "autogalaxy.profiles.geometry_profiles.GeometryProfile",
    "builtins.object"
   ],
-  "signature": "(lensing_potential: numpy.ndarray, image_plane_grid: Union[numpy.ndarray, autoarray.structures.grids.uniform_2d.Grid2D, autoarray.structures.grids.irregular_2d.Grid2DIrregular], mask: autoarray.mask.mask_2d.Mask2D, extrapolate: str = 'nearest', Hy: Optional[scipy.sparse._matrix.spmatrix] = None, Hx: Optional[scipy.sparse._matrix.spmatrix] = None, Hyy: Optional[scipy.sparse._matrix.spmatrix] = None, Hxx: Optional[scipy.sparse._matrix.spmatrix] = None)"
+  "signature": "(lensing_potential: numpy.ndarray, image_plane_grid: numpy.ndarray | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, mask: autoarray.mask.mask_2d.Mask2D, extrapolate: str = 'nearest', Hy: scipy.sparse._matrix.spmatrix | None = None, Hx: scipy.sparse._matrix.spmatrix | None = None, Hyy: scipy.sparse._matrix.spmatrix | None = None, Hxx: scipy.sparse._matrix.spmatrix | None = None)"
  },
  "mp.Isothermal": {
   "class_path": "autogalaxy.profiles.mass.total.isothermal.Isothermal",
