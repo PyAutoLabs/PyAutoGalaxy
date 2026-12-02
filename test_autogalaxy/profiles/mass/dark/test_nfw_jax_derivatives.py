@@ -64,9 +64,10 @@ def _equation_count(jaxpr):
 
 def test__second_order_gradient_graph_stays_small():
     """
-    The jaxpr of grad (w.r.t. kappa_s and ell_comps) of a sum of inverse magnifications has 7831
-    equations with the fitted focus model, against 24841 with #820's nested-jacfwd Taylor
-    coefficients (~110 s to compile on the benchmark of the fix) and 3261 before #820.
+    The jaxpr of grad (w.r.t. kappa_s and ell_comps) of a sum of inverse magnifications has 5657
+    equations with the fitted focus model and the shared-geometry kernel, against 7831 with the
+    fitted model on #820's kernel, 24841 with #820's nested-jacfwd Taylor coefficients (~110 s to
+    compile on the benchmark of the fix) and 3261 before #820.
     """
     import jax
     import jax.numpy as jnp
@@ -78,7 +79,7 @@ def test__second_order_gradient_graph_stays_small():
             jnp.float64(0.2), jnp.float64(0.25)
         )
 
-    assert _equation_count(jaxpr.jaxpr) < 12000
+    assert _equation_count(jaxpr.jaxpr) < 7000
 
 
 def test__frame_second_derivatives_match_finite_differences_of_quadrature():

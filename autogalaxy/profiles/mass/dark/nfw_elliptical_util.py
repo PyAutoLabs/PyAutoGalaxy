@@ -25,8 +25,8 @@ together with ``z^2 - e^2``, so the singularity is removable. The library's form
 formed ``N`` as a sum of O(1) terms that cancel there and divided by ``|z^2 - e^2|^2``: it returned
 0, NaN or a value wrong by more than the deflection itself within ~1e-9 r_s of a focus.
 
-Stable form (``_n_stable``)
----------------------------
+Stable form
+-----------
 For ``xi < 1``, with ``s = sqrt(1 - xi^2)``, ``lambda = ln(xi / |z|) = (1/2) log1p(e^2 x2^2 / (q^2
 |z|^2))``, ``Ds = s - q = (e^2 - xi^2) / (s + q)``, ``xi^2 - e^2 = (x1 - e)(x1 + e) + x2^2 / q^2`` and
 ``DPsi = ln(1 + s) / s - ln(1 + q) / q = [q log1p(Ds / (1 + q)) - Ds ln(1 + q)] / (q s)``,
@@ -36,16 +36,21 @@ For ``xi < 1``, with ``s = sqrt(1 - xi^2)``, ``lambda = ln(xi / |z|) = (1/2) log
 holds exactly (substitute ``F = [ln(1 + s) - ln xi] / s`` and ``ln|z| = ln xi - lambda`` and use
 ``q^2 + e^2 = 1``). Every term is a factor that vanishes at both foci times a smooth one, each formed
 from exactly computed small quantities, so ``N`` is accurate to a few ulp of its own size; ``z^2 -
-e^2`` is formed as ``(z - e)(z + e)`` and the quotient taken by Smith's complex division. The same
-form has no cancellation at the centre or as ``q -> 1`` (it reduces to the spherical ``h(x) / x``).
-For ``s <= S_SW`` (``xi >= 0.995``, at least 0.015 r_s from a focus for ``q >= 0.2``) the plain ``N``
-is used, with ``F`` from its series near ``xi = 1``. At the exact floating-point focus the limit
+e^2`` is formed as ``(z - e)(z + e)`` and the quotient taken as ``N conj(D) / |D|^2``, with ``D``
+scaled by a power of 2 where ``|D|^2`` would underflow or overflow. The same form has no
+cancellation at the centre or as ``q -> 1`` (it reduces to the spherical ``h(x) / x``). For ``s <=
+S_SW`` (``xi >= 0.995``, at least 0.015 r_s from a focus for ``q >= 0.2``) the plain ``N`` is used,
+with ``F`` from its series near ``xi = 1``. Both forms share one evaluation of the geometry (``|z|``,
+``lambda``, ``xi``, ``f3``): the kernel is differentiated to second order under JAX (gradients of
+magnifications), where every duplicated operation multiplies the compile time. At the exact
+floating-point focus the limit
 
     alpha(+-e, 0) = +-(2 e / q) [ln((1 + q) / e) - q / (1 + q)]   along x1,   alpha_y = 0,
 
 is used, and ``alpha = 0`` at ``z = 0``, each through a double ``where`` (every branch is evaluated on
 safe inputs) so JAX derivatives stay finite. Measured against a 40-digit mpmath evaluation of
-Keeton's (2001) 1-D integrals: a few ulp of ``|alpha|`` everywhere, foci and centre included.
+Keeton's (2001) 1-D integrals: a few ulp of ``|alpha|`` everywhere, foci and centre included, rising
+to ~1.4e-14 of ``|alpha|`` just inside the switch ``s = S_SW``, where the stable form divides by ``s``.
 
 Position derivative (``nfw_frame_jax``)
 ---------------------------------------
@@ -88,70 +93,51 @@ import numpy as np
 
 # Stable form for s = sqrt(1 - xi^2) > S_SW, plain closed form (with the F series) otherwise.
 S_SW = 0.1
-# F(xi) by its series in sigma = 1 - xi^2 for |sigma| < SIG_SER; N_SER terms (error < 0.1^26 / 53).
+# F(xi) by its series sum_k sigma^k / (2k + 1) in sigma = 1 - xi^2 for -SIG_SER < sigma <= S_SW^2,
+# truncated after the sigma^N_SER term. For -0.1 <= sigma < 0 the series alternates, so the truncation
+# error is below the first omitted term; relative to F > 0.96, F' > 0.29 and F'' > 0.32 it is at most
+# 0.1^19 / 39 = 3e-21 (F), 19 0.1^18 / (39 0.29) = 1.7e-18 (F') and 19 18 0.1^17 / (39 0.32) = 2.7e-16
+# (F''), far smaller for 0 <= sigma <= 0.01: F and its first two derivatives stay at their rounding
+# floor (measured against mpmath: 1.1e-16, 7.4e-16, 8.5e-16; 16 terms leave F'' at 2e-14).
 SIG_SER = 0.1
-N_SER = 26
+N_SER = 18
 
 
-def _F_plain(xi, xp=np):
-    """F(xi) for xi >= sqrt(1 - S_SW^2) (> 0.99): series near 1, arctanh / arctan otherwise."""
-    sig = (1.0 - xi) * (1.0 + xi)
-    sn = xp.clip(sig, -SIG_SER, SIG_SER)
+def _F_plain(sig, xp=np):
+    """
+    F(xi) of ``sigma = 1 - xi^2 <= S_SW^2`` (the plain branch of `nfw_frame`): its series near
+    ``xi = 1``, ``arctan(sqrt(-sigma)) / sqrt(-sigma)`` beyond.
+    """
+    # `where`, not `clip` / `maximum`, so the derivative is whole at sigma = -SIG_SER itself.
+    series = sig > -SIG_SER
+    sn = xp.where(series, sig, 0.0)
     f = 1.0 / (2.0 * N_SER + 1.0)
     for k in range(N_SER - 1, -1, -1):
         f = f * sn + 1.0 / (2.0 * k + 1.0)
-    sl = xp.sqrt(xp.maximum(sig, SIG_SER))
-    f_lo = xp.arctanh(xp.minimum(sl, 1.0 - 1e-16)) / sl
-    tg = xp.sqrt(xp.maximum(-sig, SIG_SER))
-    f_hi = xp.arctan(tg) / tg
-    return xp.where(xp.abs(sig) < SIG_SER, f, xp.where(sig > 0, f_lo, f_hi))
+    tg = xp.sqrt(xp.where(series, SIG_SER, -sig))
+    return xp.where(series, f, xp.arctan(tg) / tg)
 
 
 def _norm(x1, x2, xp=np):
     """
-    |z|: the plain sqrt(x1^2 + x2^2) wherever x1^2 + x2^2 does not underflow, a scaled form below
-    (the plain form underflows to 0 for |z| < ~1e-154).
+    |z|: the plain sqrt(x1^2 + x2^2) wherever x1^2 + x2^2 does not underflow; below that (|z| <
+    ~1e-145) the same with x1, x2 scaled by 2^600, which is exact, so |z| keeps full precision down to
+    the smallest subnormals.
     """
     r2 = x1 * x1 + x2 * x2
-    m = xp.maximum(xp.abs(x1), xp.abs(x2))
-    ms = xp.where(m > 0, m, 1.0)
-    scaled = ms * xp.sqrt((x1 / ms) ** 2 + (x2 / ms) ** 2)
-    return xp.where(r2 > 1e-290, xp.sqrt(xp.where(r2 > 1e-290, r2, 1.0)), scaled)
+    scale = xp.where(r2 > 1e-290, 1.0, 2.0**600)
+    return xp.sqrt((x1 * scale) ** 2 + (x2 * scale) ** 2) / scale
 
 
 def _geometry(x1, x2, q, e2, xp=np):
     """|z|, lambda = ln(xi / |z|), xi and f3 (module docstring)."""
     r = _norm(x1, x2, xp=xp)
     u1, u2 = x1 / r, x2 / r
-    lam = 0.5 * xp.log1p(e2 * u2 * u2 / (q * q))
-    xi = r * xp.sqrt(1.0 + e2 * u2 * u2 / (q * q))
+    t = e2 * u2 * u2 / (q * q)
+    lam = 0.5 * xp.log1p(t)
+    xi = r * xp.sqrt(1.0 + t)
     f3 = xp.arctan(u1 * u2 * (e2 / (1.0 + q)) / (q * u1 * u1 + u2 * u2))
     return r, lam, xi, f3
-
-
-def _n_stable(x1, x2, q, e2, e, xp=np):
-    """(Re N, Im N) in the cancellation-free form, for s = sqrt(1 - xi^2) > S_SW."""
-    r, lam, xi, f3 = _geometry(x1, x2, q, e2, xp=xp)
-    lnxi = xp.log(r) + lam
-    lq1 = xp.log1p(q)
-    s = xp.sqrt((1.0 - xi) * (1.0 + xi))
-    dxe = (x1 - e) * (x1 + e) + x2 * x2 / (q * q)  # xi^2 - e^2, accurate next to either focus
-    ds = -dxe / (s + q)  # s - q
-    dpsi = (q * xp.log1p(ds / (1.0 + q)) - ds * lq1) / (q * s)
-    k = lnxi * ds / (q * s) + dpsi
-    nr = k * q * q * x1 - q * (x1 * lam - x2 * f3)
-    ni = k * x2 - (e2 * x2 / q) * (lnxi - lq1) - q * (x2 * lam + x1 * f3)
-    return nr, ni
-
-
-def _n_plain(x1, x2, q, e2, xp=np):
-    """(Re N, Im N) of the closed form N = F(xi) A + q z [ln|z| - ln(1 + q) - i f3], for s <= S_SW."""
-    r, lam, xi, f3 = _geometry(x1, x2, q, e2, xp=xp)
-    F = _F_plain(xi, xp=xp)
-    lr = xp.log(r) - xp.log1p(q)
-    nr = q * q * x1 * F + q * (x1 * lr + x2 * f3)
-    ni = x2 * F + q * (x2 * lr - x1 * f3)
-    return nr, ni
 
 
 def nfw_frame(x1, x2, q, xp=np):
@@ -168,30 +154,46 @@ def nfw_frame(x1, x2, q, xp=np):
     x1s = xp.where(special, 0.5, x1)
     x2s = xp.where(special, 0.5, x2)
 
-    r0 = _norm(x1s, x2s, xp=xp)
-    xi0 = r0 * xp.sqrt(1.0 + e2 * (x2s / r0) ** 2 / (q * q))
-    stable = (1.0 - xi0) * (1.0 + xi0) > S_SW * S_SW
+    # One geometry for both branches. N = q^2 x1 a + q (x1 b + x2 f3) + i [x2 c + q (x2 b - x1 f3)]
+    # with (a, b, c) from the stable form (s > S_SW) or the plain closed form (s <= S_SW).
+    r, lam, xi, f3 = _geometry(x1s, x2s, q, e2, xp=xp)
+    lr = xp.log(r)
+    lq1 = xp.log1p(q)
+    sig = (1.0 - xi) * (1.0 + xi)
+    stable = sig > S_SW * S_SW
 
-    # Each branch on its own safe inputs, so the unselected one has no NaN / inf (or NaN derivative).
-    nr_s, ni_s = _n_stable(
-        xp.where(stable, x1s, 0.05), xp.where(stable, x2s, 0.01), q, e2, e, xp=xp
-    )
-    nr_p, ni_p = _n_plain(
-        xp.where(stable, 2.0, x1s), xp.where(stable, 1.0, x2s), q, e2, xp=xp
-    )
-    nr = xp.where(stable, nr_s, nr_p)
-    ni = xp.where(stable, ni_s, ni_p)
+    # Stable form, on safe values where it is not used (so it has no NaN / inf, or NaN derivative).
+    lnxi = lr + lam
+    s = xp.sqrt(xp.where(stable, sig, 1.0))
+    # xi^2 - e^2, accurate next to either focus
+    dxe = xp.where(stable, (x1s - e) * (x1s + e) + x2s * x2s / (q * q), 0.0)
+    ds = -dxe / (s + q)  # s - q
+    # k = ln(xi) Ds / (q s) + DPsi, DPsi = [q log1p(Ds / (1 + q)) - Ds ln(1 + q)] / (q s)
+    lnxi_q = lnxi - lq1
+    k = (ds * lnxi_q + q * xp.log1p(ds / (1.0 + q))) / (q * s)
 
-    # N / ((z - e)(z + e)), by Smith's complex division.
+    # Plain closed form: N = F(xi) A + q z [ln|z| - ln(1 + q) - i f3].
+    F = _F_plain(sig, xp=xp)
+
+    a = xp.where(stable, k, F)
+    b = xp.where(stable, -lam, lr - lq1)
+    c = xp.where(stable, k - (e2 / q) * lnxi_q, F)
+    nr = q * q * x1s * a + q * (x1s * b + x2s * f3)
+    ni = x2s * c + q * (x2s * b - x1s * f3)
+
+    # N / ((z - e)(z + e)) = N conj(D) / |D|^2, with D scaled by a power of 2 (exact) wherever |D|^2
+    # would underflow (within ~1e-154 of a focus) or overflow.
     ar, ai = x1s - e, x2s
     br, bi = x1s + e, x2s
     dr = ar * br - ai * bi
     di = ar * bi + ai * br
-    big = xp.abs(dr) >= xp.abs(di)
-    t = xp.where(big, di / xp.where(big, dr, 1.0), dr / xp.where(big, 1.0, di))
-    den = xp.where(big, dr + di * t, di + dr * t)
-    wr = xp.where(big, nr + ni * t, nr * t + ni) / den
-    wi = xp.where(big, ni - nr * t, ni * t - nr) / den
+    d2 = dr * dr + di * di
+    scale = xp.where(d2 < 1e-290, 2.0**600, xp.where(d2 > 1e290, 2.0**-600, 1.0))
+    dr = dr * scale
+    di = di * scale
+    den = (dr * dr + di * di) / scale
+    wr = (nr * dr + ni * di) / den
+    wi = (ni * dr - nr * di) / den
     alpha_x = 4.0 * wr
     alpha_y = -4.0 * wi
 
@@ -252,8 +254,8 @@ def _g_and_dg(xi, xp=np, unroll=False):
         for k in range(N_GSER, 1, -1):
             dgs = dgs * sn + (k - 1.0) / (2.0 * k + 1.0)
     else:
-        # A rolled Horner loop: unrolled, the nested derivatives of `_focus_taylor_coefficients`
-        # made a graph that took tens of seconds to compile.
+        # A rolled Horner loop: a smaller graph when the quadrature is differentiated to high
+        # order, but slower to run (`_focus_fit_coefficients` and the JAX shear unroll it).
         import jax
 
         def horner(i, carry):
@@ -421,7 +423,7 @@ def _focus_fit_coefficients(q, e, radius):
 
     x1 = e + radius * jnp.asarray(FOCUS_FIT_NODES[:, 0])
     x2 = radius * jnp.asarray(FOCUS_FIT_NODES[:, 1])
-    jac = jnp.stack(jacobian_quadrature(x1, x2, q, xp=jnp), -1)
+    jac = jnp.stack(jacobian_quadrature(x1, x2, q, xp=jnp, unroll=True), -1)
     return jnp.asarray(FOCUS_FIT_OPERATOR) @ jac
 
 
