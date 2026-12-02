@@ -63,6 +63,7 @@ KNOWN_FAILURES = {
     "psi_centre_np": set(),
 }
 
+
 def _params(check):
     params = []
     for name, cls in CLASSES:
@@ -174,28 +175,10 @@ ELLIPTICAL = [
 ]
 
 
-# Profiles that cannot take traced ell_comps at all (not a centre issue): skipped with the reason.
-ELL_COMPS_NOT_TRACEABLE = {
-    "PowerLawBroken": "computes its axis ratio with NumPy in __init__, so ell_comps cannot be traced",
-}
-
-
 @requires_jax
 @pytest.mark.parametrize(
     "name, cls",
-    [
-        pytest.param(
-            name,
-            cls,
-            id=name,
-            marks=(
-                [pytest.mark.skip(reason=ELL_COMPS_NOT_TRACEABLE[name])]
-                if name in ELL_COMPS_NOT_TRACEABLE
-                else []
-            ),
-        )
-        for name, cls in ELLIPTICAL
-    ],
+    [pytest.param(name, cls, id=name) for name, cls in ELLIPTICAL],
 )
 def test__jax_grad_wrt_ell_comps_finite_at_zero_ellipticity(name, cls):
     import jax
