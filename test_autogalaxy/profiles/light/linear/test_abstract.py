@@ -26,6 +26,17 @@ def test__params__two_light_profiles__equals_two(
     assert lp_linear_obj_func_list.params == 2
 
 
+def test__regularization__defaults_to_none(grid_2d_7x7, blurring_grid_2d_7x7, psf_3x3):
+    lp_linear_obj_func_list = LightProfileLinearObjFuncList(
+        grid=grid_2d_7x7,
+        blurring_grid=blurring_grid_2d_7x7,
+        psf=psf_3x3,
+        light_profile_list=[ag.lp_linear.Sersic(effective_radius=1.0)],
+    )
+
+    assert lp_linear_obj_func_list.regularization is None
+
+
 def test__mapping_matrix__columns_match_individual_profile_images(
     grid_2d_7x7, blurring_grid_2d_7x7, psf_3x3
 ):

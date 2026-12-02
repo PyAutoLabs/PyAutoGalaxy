@@ -3546,7 +3546,7 @@
    "autoarray.inversion.linear_obj.linear_obj.LinearObj",
    "builtins.object"
   ],
-  "signature": "(grid: numpy.ndarray | autoarray.structures.grids.uniform_1d.Grid1D | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, blurring_grid: numpy.ndarray | autoarray.structures.grids.uniform_1d.Grid1D | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, psf: autoarray.operators.convolver.Convolver | None, light_profile_list: List[autogalaxy.profiles.light.linear.abstract.LightProfileLinear], regularization=autoarray.inversion.regularization.abstract.AbstractRegularization | None, settings=<autoarray.settings.Settings object>, xp=<module 'numpy'>)"
+  "signature": "(grid: numpy.ndarray | autoarray.structures.grids.uniform_1d.Grid1D | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, blurring_grid: numpy.ndarray | autoarray.structures.grids.uniform_1d.Grid1D | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, psf: autoarray.operators.convolver.Convolver | None, light_profile_list: List[autogalaxy.profiles.light.linear.abstract.LightProfileLinear], regularization: autoarray.inversion.regularization.abstract.AbstractRegularization | None = None, settings=<autoarray.settings.Settings object>, xp=<module 'numpy'>)"
  },
  "lp_linear.Moffat": {
   "class_path": "autogalaxy.profiles.light.linear.moffat.Moffat",
