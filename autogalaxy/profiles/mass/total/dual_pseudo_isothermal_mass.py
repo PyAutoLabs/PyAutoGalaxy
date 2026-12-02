@@ -66,69 +66,82 @@ def _xp_from(*values):
 # The dPIEPotential and dPIEPotentialSph profiles are modified from the original `dPIEPotential` and `dPIEPotentialSph`, which were implemented to PyAutoLens by Jackson O'Donnell.
 
 
-# |t| below which log(1 + t) / t is evaluated from its Taylor series; the series is truncated at
-# t^5 / 6, so its error is below |t|^6 / 7 ~ 1e-19 there.
-_LOG1P_OVER_T_SERIES_MAX = 1.0e-3
+# e^2 = 1 - q^2 below which arctan(e w) / e and arctanh(e w) / e are evaluated from their Taylor
+# series in e^2 w^2. Every w they are called with has |w| <= 1 / q, so e^2 w^2 < 1.1e-4 there and the
+# series, truncated after the w^7 term, has a relative error below (e^2 w^2)^4 / 9 ~ 2e-17.
+_PIE_SERIES_E2_MAX = 1.0e-4
 
 
-def _log1p_over_t(t, xp=np):
+def _arctan_e_over_e(w, e, e2, small, xp=np):
     """
-    Returns ``g(t) = log(1 + t) / t`` for complex ``t``, regular (and equal to 1) at ``t = 0``.
-
-    Small ``|t|`` use the series ``1 - t/2 + t^2/3 - t^3/4 + t^4/5 - t^5/6``; the rest use
-    ``_complex_log1p``. This is a double-``where``: the series points are swapped for a safe value
-    before the division, so the value and the JAX gradient are finite at ``t = 0``.
+    ``arctan(e w) / e``, regular at ``e = 0`` (where it is ``w``): the series
+    ``w (1 - u / 3 + u^2 / 5 - u^3 / 7)``, ``u = e^2 w^2``, where ``small`` (``e^2`` below
+    ``_PIE_SERIES_E2_MAX``), the closed form elsewhere. ``e`` is a safe non-zero value where
+    ``small``, so the unselected branch, and its JAX derivative, stay finite.
     """
-    small = xp.abs(t) < _LOG1P_OVER_T_SERIES_MAX
-    series = 1.0 + t * (
-        -1.0 / 2.0
-        + t * (1.0 / 3.0 + t * (-1.0 / 4.0 + t * (1.0 / 5.0 + t * (-1.0 / 6.0))))
-    )
-    t_safe = xp.where(small, 0.5, t)
-    return xp.where(small, series, _complex_log1p(t_safe, xp=xp) / t_safe)
+    u = -e2 * w * w
+    series = w * (1.0 + u * (1.0 / 3.0 + u * (1.0 / 5.0 + u / 7.0)))
+    return xp.where(small, series, xp.arctan(xp.where(small, 0.0, e * w)) / e)
 
 
-def _v_over_zden(x, y, eps, sqe, rem2, rcore, xp=np):
+def _arctanh_e_over_e(w, e, e2, small, xp=np):
+    """``arctanh(e w) / e``, regular at ``e = 0``; see ``_arctan_e_over_e``."""
+    u = e2 * w * w
+    series = w * (1.0 + u * (1.0 / 3.0 + u * (1.0 / 5.0 + u / 7.0)))
+    return xp.where(small, series, xp.arctanh(xp.where(small, 0.0, e * w)) / e)
+
+
+def _pie_psi(x, y, q2, s, xp=np):
     """
-    Returns ``v / zden`` with ``v = (znum - zden) / sqrt(eps)`` for one core radius of the Kassiola &
-    Kovner (1993) Eq. 4.1.2 integral (see ``_ci05``), written without a division by ``sqrt(eps)``.
-
-    With ``q = (1 - eps) / (1 + eps)``, ``w = sqrt(rcore^2 + rem2)``,
-    ``znum = q x + i (2 sqrt(eps) w - y / q)`` and ``zden = x + i (2 rcore sqrt(eps) - y)``:
-
-        znum - zden = sqrt(eps) * [-2 sqrt(eps) x / (1 + eps) + i (2 (w - rcore) - 2 sqrt(eps) y / (1 - eps))],
-
-    since ``q - 1 = -2 eps / (1 + eps)`` and ``1 / q - 1 = 2 eps / (1 - eps)``. ``w - rcore`` is written
-    as ``rem2 / (w + rcore)``, which does not cancel at small ``rem2``.
+    ``psi = sqrt(q^2 (s^2 + x^2) + y^2)``: the plain form wherever the sum does not underflow (so
+    values are unchanged there), a form scaled by ``max(|x|, |y|, s)`` below ~1e-145, where a zero
+    core (``s = 0``) would otherwise give ``psi = 0`` and a 0/0 for radii below ~1e-154.
     """
-    w = xp.sqrt(rcore * rcore + rem2)
-    w_minus_rcore = rem2 / (w + rcore)
-    zden = x + 1j * (2.0 * rcore * sqe - y)
-    v = -2.0 * sqe * x / (1.0 + eps) + 1j * (
-        2.0 * w_minus_rcore - 2.0 * sqe * y / (1.0 - eps)
-    )
-    return v / zden
+    psi2 = q2 * (s * s + x * x) + y * y
+    plain = psi2 > 1.0e-290
+    m = xp.maximum(xp.maximum(xp.abs(x), xp.abs(y)), s)
+    ms = xp.where(m > 0.0, m, 1.0)
+    scaled = ms * xp.sqrt(q2 * ((s / ms) ** 2 + (x / ms) ** 2) + (y / ms) ** 2)
+    return xp.where(plain, xp.sqrt(xp.where(plain, psi2, 1.0)), scaled)
+
+
+def _pie_geometry(eps, xp=np):
+    """
+    The constants of the unit cored isothermal ellipsoid (``_ci05``) for the Kassiola & Kovner
+    ellipticity ``eps``: ``q = (1 - eps) / (1 + eps)``, ``e^2 = 1 - q^2 = 4 eps / (1 + eps)^2``, a safe
+    ``e`` (1 where the series is used), the series switch, and the amplitude
+    ``A = 2 q / (1 + q) = 1 - eps``.
+    """
+    q = (1.0 - eps) / (1.0 + eps)
+    e2 = 4.0 * eps / ((1.0 + eps) * (1.0 + eps))
+    small = e2 < _PIE_SERIES_E2_MAX
+    e = xp.sqrt(xp.where(small, 1.0, e2))
+    return q, e2, e, small, 1.0 - eps
 
 
 def _ci05(x, y, eps, rcore, xp=np):
     """
     Returns the first derivatives of the lens potential as complex number I'* = (∂ψ/∂x + i ∂ψ/∂y) / E0 for PIEMass at any positions (x,y),
-    see Kassiola & Kovner(1993) Eq. 4.1.2, which is the integral of Eq. 2.3.8.
-    Note here b0(or called E0) is out of the `_ci05`.
+    the integral of Kassiola & Kovner (1993) Eq. 2.3.8 (their Eq. 4.1.2). Note here b0 (or called E0) is out of the `_ci05`.
 
-    Eq. 4.1.2 is ``I'* = zci * log(znum / zden)`` with ``zci = -i (1 - eps^2) / (2 sqrt(eps))``. At
-    ``eps = 0``, ``znum = zden``, so as written it is ``inf * log(1)`` (NaN), and at small ``eps`` the
-    logarithm of a ratio near 1 cancels. It is evaluated here in a form regular at ``eps = 0``:
-    with ``znum - zden = sqrt(eps) v`` (see ``_v_over_zden``) and ``t = sqrt(eps) v / zden``,
+    This is the unit (b0 = 1) cored isothermal ellipsoid. Kassiola & Kovner's Eq. 4.1.2 writes it as
+    ``-i (1 - eps^2) / (2 sqrt(eps)) log(znum / zden)``; that form has a removable 0/0 on the minor axis
+    at ``(x, y) = (0, 2 rcore sqrt(eps))``, where ``znum`` and ``zden`` vanish together (NaN exactly there,
+    and an error ~ 1e-16 rcore / delta at distance delta), and at the centre of a zero-core profile.
+    It is evaluated here in the equivalent arctan / arctanh form of the softened isothermal ellipsoid
+    (Keeton 2001, "A catalog of mass models for gravitational lensing", Sec. 3), which has neither:
+    with ``q = (1 - eps) / (1 + eps)``, core ``s = rcore (1 + eps)``, ``e = sqrt(1 - q^2)`` and
+    ``psi = sqrt(q^2 (s^2 + x^2) + y^2)``,
 
-        log(znum / zden) = log1p(t) = t g(t),    g(t) = log1p(t) / t,
+        ∂ψ/∂x = (1 - eps) arctan(e x / (psi + s)) / e,
+        ∂ψ/∂y = (1 - eps) arctanh(e y / (psi + q^2 s)) / e.
 
-    so ``I'* = -i (1 - eps^2) / 2 * g(t) * v / zden``. The ``1 / sqrt(eps)`` cancels analytically, and at
-    ``eps = 0`` this is exactly the circular PIE, ``(sqrt(r^2 + rcore^2) - rcore) / r^2 * (x + i y)``. For
-    ``eps >= 1e-5`` (Lenstool's clamp) it is the same principal-branch value as Eq. 4.1.2, to rounding.
-
-    Where ``zden`` is zero at the centre (``eps = 0`` or ``rcore = 0``) the centre is evaluated on a
-    safe input and set to its limit 0 afterwards (a double-``where``, so the JAX gradient is finite).
+    Every argument is a bounded ratio of positive quantities, so nothing cancels anywhere. Small ``e^2``
+    uses the Taylor series of arctan(e w) / e (``_arctan_e_over_e``), so ``eps = 0`` is exact (the circular
+    PIE, ``(sqrt(r^2 + rcore^2) - rcore) / r^2 * (x + i y)``) and the ``eps`` derivative is finite there
+    (PyAutoGalaxy#777). With ``rcore = 0`` it is the library's ``Isothermal`` (unit Einstein radius), whose
+    centre is 0: the centre is evaluated on a safe input and set to 0 afterwards (a double-``where``, so
+    the JAX gradient is finite).
 
     Parameters
     ----------
@@ -141,40 +154,46 @@ def _ci05(x, y, eps, rcore, xp=np):
     complex
         The value of the I'* term.
     """
-    sqe = xp.sqrt(eps)
+    q, e2, e, small, amplitude = _pie_geometry(eps, xp=xp)
 
-    is_degenerate_centre = (x == 0.0) & (y == 0.0) & (rcore * sqe == 0.0)
+    is_degenerate_centre = (x == 0.0) & (y == 0.0) & (rcore == 0.0)
     x = xp.where(is_degenerate_centre, 1.0, x)
-    y = xp.where(is_degenerate_centre, 0.0, y)
 
-    rem2 = x * x / ((1.0 + eps) * (1.0 + eps)) + y * y / ((1.0 - eps) * (1.0 - eps))
+    s = rcore * (1.0 + eps)
+    psi = _pie_psi(x, y, q * q, s, xp=xp)
 
-    v_over_zden = _v_over_zden(x=x, y=y, eps=eps, sqe=sqe, rem2=rem2, rcore=rcore, xp=xp)
+    alpha_x = amplitude * _arctan_e_over_e(x / (psi + s), e, e2, small, xp=xp)
+    alpha_y = amplitude * _arctanh_e_over_e(y / (psi + q * q * s), e, e2, small, xp=xp)
 
-    # I'* = zci * log1p(t) = -i (1 - eps^2) / 2 * g(t) * v / zden
-    t = sqe * v_over_zden
-    zres = -0.5j * (1.0 - eps * eps) * _log1p_over_t(t, xp=xp) * v_over_zden
+    zres = alpha_x + 1j * alpha_y
 
     return xp.where(is_degenerate_centre, 0.0, zres)
 
 
 def _ci05f(x, y, eps, rcore, rcut, xp=np):
     """
-    Returns the first derivatives of the lens potential as complex number I'* = (∂ψ/∂x + i ∂ψ/∂y) / (b0 * ra / (rs - ra)) for dPIEMass at any positions (x,y),
+    Returns the first derivatives of the lens potential as complex number I'* = (∂ψ/∂x + i ∂ψ/∂y) / (b0 * rs / (rs - ra)) for dPIEMass at any positions (x,y),
     which is the integral of Eq. 2.3.8 in  Kassiola & Kovner(1993).
 
-    Note here (b0 * ra / (rs - ra)) is out of the `_ci05f`. The only difference of integral of Eq. 2.3.8 between dPIEMass and PIEMass is the \\kappa:
-    \\kappa(r_{em})_{dPIEMass} = rs / (rs - ra) * (\\kappa_{PIEMass,ra} - \\kappa_{PIEMass,rs}).
-    I*_{dPIEMass} = ra / (rs - ra) * (I*_{PIEMass}(ra) - I*_{PIEMass}(ra))
+    Note here (b0 * rs / (rs - ra)) is out of the `_ci05f`. The only difference of integral of Eq. 2.3.8 between dPIEMass and PIEMass is the \\kappa:
+    \\kappa(r_{em})_{dPIEMass} = rs / (rs - ra) * (\\kappa_{PIEMass,ra} - \\kappa_{PIEMass,rs}), so
 
-    As in Lenstool this is ``zci * log(zis_rc / zis_rcut)``, the logarithm of the ratio of the two
-    ``znum / zden`` (one principal branch), evaluated in the form regular at ``eps = 0`` of ``_ci05``:
-    with ``zis = 1 + sqrt(eps) v / zden`` for each radius,
+        I'*_{dPIEMass} = I'*_{PIEMass}(rcore) - I'*_{PIEMass}(rcut)
 
-        zis_rc / zis_rcut - 1 = sqrt(eps) V,    V = (v_rc / zden_rc - v_rcut / zden_rcut) / zis_rcut,
+    with ``I'*_{PIEMass}`` the unit cored isothermal ellipsoid of ``_ci05``. Lenstool (``ci05f``) and this
+    function before PyAutoGalaxy#819 took this as the logarithm of the ratio of the two Eq. 4.1.2
+    arguments; that form is 0/0 on the minor axis at ``(0, 2 c sqrt(eps))`` for c = rcore and for c = rcut
+    (NaN there, and wrong next to it) and NaN at the centre of a zero-core profile.
 
-    so ``I'* = -i (1 - eps^2) / 2 * g(sqrt(eps) V) * V``, which at ``eps = 0`` is exactly the circular
-    dPIE difference of ``_ci05``.
+    Here the two arctan / arctanh pieces of ``_ci05`` are subtracted through the identities
+
+        arctan(a) - arctan(b) = arctan((a - b) / (1 + a b)),     (a b >= 0 here)
+        arctanh(a) - arctanh(b) = arctanh((a - b) / (1 - a b)),
+
+    with ``a - b`` formed without cancellation (``psi_rcut - psi_rcore = q^2 (s_rcut^2 - s_rcore^2) /
+    (psi_rcore + psi_rcut)``), so the difference keeps full relative precision far outside ``rcut``, where
+    each piece tends to the same constant and their plain difference would lose ``log10(r / rcut)``
+    digits. ``eps = 0`` is exact (the circular dPIE) and the zero-core centre is 0, as in ``_ci05``.
 
     Parameters
     ----------
@@ -189,27 +208,41 @@ def _ci05f(x, y, eps, rcore, rcut, xp=np):
     complex
         The value of the I'* term.
     """
-    sqe = xp.sqrt(eps)
+    q, e2, e, small, amplitude = _pie_geometry(eps, xp=xp)
+    q2 = q * q
 
-    # rcore < rcut, so zden_rc (and, at eps = 0, zden_rcut) is the one that vanishes at the centre.
-    is_degenerate_centre = (x == 0.0) & (y == 0.0) & (rcore * sqe == 0.0)
+    # Only the zero-core piece is singular at the centre (rcore < rcut, or rcut > 0 if swapped).
+    is_degenerate_centre = (x == 0.0) & (y == 0.0) & (rcore * rcut == 0.0)
     x = xp.where(is_degenerate_centre, 1.0, x)
-    y = xp.where(is_degenerate_centre, 0.0, y)
 
-    rem2 = x * x / ((1.0 + eps) * (1.0 + eps)) + y * y / ((1.0 - eps) * (1.0 - eps))
+    s_a = rcore * (1.0 + eps)
+    s_b = rcut * (1.0 + eps)
+    ds = (rcut - rcore) * (1.0 + eps)  # s_b - s_a
 
-    v_over_zden_rc = _v_over_zden(
-        x=x, y=y, eps=eps, sqe=sqe, rem2=rem2, rcore=rcore, xp=xp
-    )
-    v_over_zden_rcut = _v_over_zden(
-        x=x, y=y, eps=eps, sqe=sqe, rem2=rem2, rcore=rcut, xp=xp
-    )
+    psi_a = _pie_psi(x, y, q2, s_a, xp=xp)
+    psi_b = _pie_psi(x, y, q2, s_b, xp=xp)
+    dpsi = q2 * ds * (s_a + s_b) / (psi_a + psi_b)  # psi_b - psi_a
 
-    # zis_tot - 1 = (zis_rc - zis_rcut) / zis_rcut = sqrt(eps) * big_v
-    big_v = (v_over_zden_rc - v_over_zden_rcut) / (1.0 + sqe * v_over_zden_rcut)
+    den_xa = psi_a + s_a
+    den_xb = psi_b + s_b
+    den_ya = psi_a + q2 * s_a
+    den_yb = psi_b + q2 * s_b
 
-    # I'* = zci * log(zis_tot) = -i (1 - eps^2) / 2 * g(sqrt(eps) big_v) * big_v
-    zres = -0.5j * (1.0 - eps * eps) * _log1p_over_t(sqe * big_v, xp=xp) * big_v
+    # zx_c = x / (psi_c + s_c), zy_c = y / (psi_c + q^2 s_c); their differences, without cancellation.
+    zx_a = x / den_xa
+    zx_b = x / den_xb
+    zy_a = y / den_ya
+    zy_b = y / den_yb
+    dzx = x * (dpsi + ds) / (den_xa * den_xb)
+    dzy = y * (dpsi + q2 * ds) / (den_ya * den_yb)
+
+    wx = dzx / (1.0 + e2 * zx_a * zx_b)
+    wy = dzy / (1.0 - e2 * zy_a * zy_b)
+
+    alpha_x = amplitude * _arctan_e_over_e(wx, e, e2, small, xp=xp)
+    alpha_y = amplitude * _arctanh_e_over_e(wy, e, e2, small, xp=xp)
+
+    zres = alpha_x + 1j * alpha_y
 
     return xp.where(is_degenerate_centre, 0.0, zres)
 

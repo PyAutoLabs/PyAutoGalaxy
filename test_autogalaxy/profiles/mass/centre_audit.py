@@ -11,7 +11,13 @@ For each profile this evaluates, with the profile centred on the origin:
   free parameter.
 
 and flags NaN / inf, exact zeros at r > 0 (cancellation), and abrupt changes in the log-log slope
-of |alpha|(r) (jumps, false cores, precision loss). It changes no library code; run it with
+of |alpha|(r) (jumps, false cores, precision loss).
+
+PyAutoGalaxy#819 adds the isolated off-centre points where a closed form has a removable 0/0
+(``off_centre_points``): the minor-axis points at 2 c sqrt(eps) of the elliptical dPIE family (c = ra
+and c = rs) and the foci (+-e r_s, 0) of the elliptical NFW family. The deflection and ``jax.grad``
+are checked for NaN / inf at each of them and at offsets of 1e-12" to 1e-3" in both axes (their
+accuracy is tested in ``test_off_centre_singularities.py``). It changes no library code; run it with
 
     python test_autogalaxy/profiles/mass/centre_audit.py [--markdown]
 """
@@ -172,6 +178,85 @@ def jax_grad_check(name, cls, kwargs, point, centre_only=False):
     return ("ok" if not bad else "NaN: " + ",".join(bad)), g
 
 
+OFF_CENTRE_OFFSETS = (0.0, 1e-12, 1e-9, 1e-6, 1e-3)
+
+
+def off_centre_points(profile):
+    """
+    The (y, x) points away from the centre where the profile's closed form has (or had) a removable
+    0/0: the elliptical dPIE family on its minor axis at 2 c sqrt(eps) (c = ra, rs), the elliptical
+    NFW family at its foci (+-e r_s, 0). Empty for every other profile.
+    """
+    import math
+
+    from autogalaxy.profiles.mass.dark.nfw import NFW
+    from autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass import (
+        PIEMass,
+        dPIEMassB0,
+    )
+
+    if not isinstance(profile, (NFW, PIEMass, dPIEMassB0)):
+        return []
+    ell = tuple(float(v) for v in profile.ell_comps)
+    eps = math.hypot(*ell)
+    if eps == 0.0:
+        return []
+    _, angle = ag.convert.axis_ratio_and_angle_from(ell_comps=ell, xp=np)
+    phi = math.radians(float(angle))
+    if isinstance(profile, NFW):
+        e = 2.0 * math.sqrt(eps) / (1.0 + eps) * float(profile.scale_radius)
+        frame = [(e, 0.0), (-e, 0.0)]
+    else:
+        cores = [float(profile.ra)] + ([float(profile.rs)] if hasattr(profile, "rs") else [])
+        frame = [(0.0, 2.0 * c * math.sqrt(min(eps, 0.99999))) for c in cores if c > 0.0]
+    cy, cx = (float(c) for c in profile.centre)
+    return [
+        (cy + xf * math.sin(phi) + yf * math.cos(phi), cx + xf * math.cos(phi) - yf * math.sin(phi))
+        for xf, yf in frame
+    ]
+
+
+def axis_aligned_kwargs(kwargs):
+    """
+    The same profile rotated to position angle 0, where `off_centre_points` are exact floating-point
+    points (at other angles the rotation rounds them off the singular point by ~1e-16).
+    """
+    import math
+
+    aligned = dict(kwargs)
+    if "ell_comps" in aligned:
+        aligned["ell_comps"] = (0.0, math.hypot(*aligned["ell_comps"]))
+    elif "angle_pos" in aligned:
+        aligned["angle_pos"] = 0.0
+    return aligned
+
+
+def off_centre_issues(name, cls, kwargs, profile):
+    """NaN / inf in the deflection (NumPy, JAX) or its JAX gradient at and next to `off_centre_points`."""
+    issues = []
+    for kw in (kwargs, axis_aligned_kwargs(kwargs)):
+        issues.extend(_off_centre_issues_one(name, cls, kw, cls(**kw)))
+    return issues
+
+
+def _off_centre_issues_one(name, cls, kwargs, profile):
+    import jax.numpy as jnp
+
+    issues = []
+    for point in off_centre_points(profile):
+        pts = [(point[0] + d, point[1]) for d in OFF_CENTRE_OFFSETS] + [
+            (point[0], point[1] + d) for d in OFF_CENTRE_OFFSETS[1:]
+        ]
+        for xp_label, xp in (("np", np), ("jax", jnp)):
+            _, d = deflection_magnitude(profile, np.array(pts), xp=xp)
+            if not np.all(np.isfinite(d)):
+                issues.append(f"NaN/inf off-centre {xp_label} at {point}")
+        status, _ = jax_grad_check(name, cls, kwargs, point)
+        if status != "ok" and not status.startswith("error"):
+            issues.append(f"d/dparams off-centre {point}: {status}")
+    return issues
+
+
 def audit_one(name, cls):
     import jax.numpy as jnp
 
@@ -266,6 +351,8 @@ def audit_one(name, cls):
                 bad = ",".join(n for n in status[5:].split(",") if not n.startswith("centre"))
                 if bad:
                     issues.append(f"d/dparams {label}: NaN {bad}")
+
+    issues.extend(off_centre_issues(name, cls, kwargs, profile))
 
     row["issues"] = issues
     return row
