@@ -62,15 +62,23 @@ Keeton's 1-D Jacobian integrals, which are regular at the foci,
 
 evaluated with a fixed-node tanh-sinh rule (``N_QUAD`` nodes). They are not evaluated per point:
 under ``jit`` / ``vmap`` a ``where`` evaluates both of its branches, which made the per-point
-quadrature 64x the cost of the former closed-form derivative. Instead the integrals and their
-position derivatives to third order (nested ``jax.jacfwd``) are evaluated once per call at the focus
-``(e, 0)``, where they depend on ``q`` only, and the Jacobian within
-``min(TAYLOR_RADIUS, TAYLOR_RADIUS_Q2 q^2) e`` of either focus is that cubic Taylor polynomial (the
-other focus by the symmetry ``alpha(-z) = -alpha(z)``, so ``J(-z) = J(z)``). Everywhere else the
-position tangents are autodiff of the kernel; within ``R_TINY`` of the centre, where the Jacobian
-diverges like ``ln(1 / r)``, the Jacobian at ``(R_TINY, 0)`` is returned. The ``q`` tangent (used by
-``ell_comps`` gradients) is autodiff of the kernel everywhere, so it keeps the ~1e-16 e / delta
-error within ``delta`` of a focus; it is finite.
+quadrature 64x the cost of the former closed-form derivative. Instead the quadrature Jacobian is
+evaluated once per call at 29 fixed nodes on the disk of radius
+``min(TAYLOR_RADIUS, TAYLOR_RADIUS_Q2 q^2) e`` about the focus ``(e, 0)`` (they depend on ``q``
+only), and within that disk of either focus the Jacobian is the least-squares quartic polynomial
+through them, accurate to ~1e-14 of ``|J|`` (the other focus by the symmetry
+``alpha(-z) = -alpha(z)``, so ``J(-z) = J(z)``). Everywhere else the position tangents are autodiff
+of the kernel; within ``R_TINY`` of the centre, where the Jacobian diverges like ``ln(1 / r)``, the
+Jacobian at ``(R_TINY, 0)`` is returned. The ``q`` tangent (used by ``ell_comps`` gradients) is
+autodiff of the kernel everywhere, so it keeps the ~1e-16 e / delta error within ``delta`` of a
+focus; it is finite.
+
+The rule is itself differentiable (second derivatives, e.g. gradients of magnifications): the
+polynomial model's derivatives are those of the fit, whose ``q`` dependence is one pass through the
+quadrature at the nodes. #819 first used a cubic Taylor polynomial whose coefficients came from
+nested ``jax.jacfwd`` of the quadrature at the focus; that graph took ~13 s to compile for first
+derivatives and minutes for second-order gradients with respect to ``ell_comps``
+(PyAutoGalaxy#820 follow-up).
 The values are the kernel's, bit for bit.
 """
 
@@ -297,76 +305,85 @@ def jacobian_quadrature(x1, x2, q, xp=np):
     return j11, j12, j12, j22
 
 
-# Next to a focus the Jacobian is a cubic Taylor polynomial about the focus, used within
-# min(TAYLOR_RADIUS, TAYLOR_RADIUS_Q2 q^2) e of it. Measured against the quadrature Jacobian: the
-# truncation error grows like (delta / e)^4 with a constant that grows as q falls (the factor
-# (1 - e^2 u)^(-1/2) of the integrands nears a singularity at u = 1 as q -> 0), and the autodiff
-# error outside like ~1e-15 e / delta; this radius keeps both below ~1e-11 for q >= 0.2.
-TAYLOR_ORDER = 3
+# Next to a focus the Jacobian is a quartic polynomial in the offset from the focus, used within
+# FOCUS_RADIUS(q) = min(TAYLOR_RADIUS, TAYLOR_RADIUS_Q2 q^2) e of it, the radius chosen for #819's
+# cubic Taylor model (beyond it the autodiff error, ~1e-15 e / delta, is below ~1e-11). The
+# polynomial is the least-squares fit, in coordinates scaled to that disk, to the quadrature
+# Jacobian at FOCUS_FIT_NODES (a centre and three rings); measured against the quadrature
+# Jacobian over the disk it is within ~7e-15 of |J| for 0.2 <= q < 1 (Lebesgue constant 2.8).
 TAYLOR_RADIUS = 1.0e-3
 TAYLOR_RADIUS_Q2 = 6.0e-3
+FOCUS_FIT_DEGREE = 4
+
+
+def _focus_fit_nodes():
+    nodes = [(0.0, 0.0)]
+    for radius, count, offset in ((0.45, 6, 0.5), (0.85, 10, 0.0), (1.0, 12, 0.25)):
+        theta = 2.0 * np.pi * (np.arange(count) + offset) / count
+        nodes += list(zip(radius * np.cos(theta), radius * np.sin(theta)))
+    return np.array(nodes)
+
+
+# The monomials (z1^a z2^b, a + b <= FOCUS_FIT_DEGREE) of the scaled offset z = d / FOCUS_RADIUS.
+FOCUS_FIT_MONOMIALS = [
+    (a, k - a) for k in range(FOCUS_FIT_DEGREE + 1) for a in range(k, -1, -1)
+]
+FOCUS_FIT_NODES = _focus_fit_nodes()
+# Least-squares fit operator: monomial coefficients = FOCUS_FIT_OPERATOR @ (J at the nodes).
+FOCUS_FIT_OPERATOR = np.linalg.pinv(
+    np.stack(
+        [
+            FOCUS_FIT_NODES[:, 0] ** a * FOCUS_FIT_NODES[:, 1] ** b
+            for a, b in FOCUS_FIT_MONOMIALS
+        ],
+        -1,
+    )
+)
 
 _nfw_frame_jax = None
 
 
-def _focus_taylor_coefficients(q, order):
+def _focus_fit_coefficients(q, e, radius):
     """
-    The Jacobian at the focus (e, 0) and its position derivatives up to ``order``, from
-    `jacobian_quadrature` (regular at the focus) and nested ``jax.jacfwd``. ``q`` is a scalar, so
-    this is evaluated once per call, not per grid point.
+    The monomial coefficients, shape ``(len(FOCUS_FIT_MONOMIALS), 4)``, of the polynomial model of
+    the Jacobian ``(J11, J12, J21, J22)`` about the focus ``(e, 0)`` in the scaled offset
+    ``d / radius``: one vectorised `jacobian_quadrature` call at the ``FOCUS_FIT_NODES``, then a
+    fixed linear map. ``q`` is a scalar, so this is evaluated once per call, not per grid point.
+
+    #819 used the cubic Taylor polynomial from nested ``jax.jacfwd`` of the quadrature at the focus
+    instead; that graph took ~13 s to compile even for first derivatives, and differentiating it
+    again (second-order gradients, e.g. w.r.t. ``ell_comps`` of a magnification) took minutes. The
+    fit has no nested derivatives, so its ``q`` derivative is one more pass through the quadrature.
     """
-    import jax
     import jax.numpy as jnp
 
-    e = jnp.sqrt((1.0 - q) * (1.0 + q))
-
-    def jac(p):
-        return jnp.stack(jacobian_quadrature(p[0], p[1], q, xp=jnp))
-
-    focus = jnp.stack([e, jnp.zeros_like(e)])
-
-    # One nested pass: each level carries every lower-order derivative as auxiliary output, so no
-    # lower order is recomputed.
-    def with_value_in_aux(f):
-        def g(p):
-            out, lower = f(p)
-            return out, lower + (out,)
-
-        return g
-
-    derivative = lambda p: (jac(p), ())
-    for _ in range(order):
-        derivative = jax.jacfwd(with_value_in_aux(derivative), has_aux=True)
-    highest, lower = derivative(focus)
-    return list(lower) + [highest]
+    x1 = e + radius * jnp.asarray(FOCUS_FIT_NODES[:, 0])
+    x2 = radius * jnp.asarray(FOCUS_FIT_NODES[:, 1])
+    jac = jnp.stack(jacobian_quadrature(x1, x2, q, xp=jnp), -1)
+    return jnp.asarray(FOCUS_FIT_OPERATOR) @ jac
 
 
-def _taylor_jacobian(coefficients, d1, d2):
+def _focus_fit_jacobian(coefficients, z1, z2):
     """
-    ``sum_k D^k J [d, ..., d] / k!`` at offsets ``d = (d1, d2)`` from the focus, for the
-    coefficients of `_focus_taylor_coefficients`, as four arrays (J11, J12, J21, J22).
-
-    The symmetric derivative tensors are first reduced (scalar work) to the coefficients of the
-    monomials ``d1^a d2^b``, ``T[0 (a times), 1 (b times)] / (a! b!)``; per point this is then a
-    short polynomial, which is much faster under XLA than contracting the tensors per point.
+    The polynomial model of `_focus_fit_coefficients` at scaled offsets ``(z1, z2)`` from the
+    focus, as four arrays (J11, J12, J21, J22).
     """
-    entries = [0.0 * d1 + coefficients[0][i] for i in range(4)]
-    for k, c in enumerate(coefficients[1:], start=1):
-        for a in range(k + 1):
-            b = k - a
-            index = (slice(None),) + (0,) * a + (1,) * b
-            monomial = d1**a * d2**b
-            weight = c[index] / (math.factorial(a) * math.factorial(b))
-            for i in range(4):
-                entries[i] = entries[i] + weight[i] * monomial
-    return entries
+    import jax.numpy as jnp
+
+    # One stack and one matrix product (few, larger XLA ops), not a sum over monomials: the rule
+    # is differentiated again for second derivatives, where the op count sets the cost.
+    powers1, powers2 = [1.0 + 0.0 * z1], [1.0 + 0.0 * z2]
+    for _ in range(FOCUS_FIT_DEGREE):
+        powers1.append(powers1[-1] * z1)
+        powers2.append(powers2[-1] * z2)
+    monomials = jnp.stack([powers1[a] * powers2[b] for a, b in FOCUS_FIT_MONOMIALS], -1)
+    entries = monomials @ coefficients
+    return [entries[..., i] for i in range(4)]
 
 
 def _build_nfw_frame_jax():
     import jax
     import jax.numpy as jnp
-
-    order = TAYLOR_ORDER
 
     def raw(x1, x2, q):
         return nfw_frame(x1, x2, q, xp=jnp)
@@ -375,14 +392,25 @@ def _build_nfw_frame_jax():
     def frame(x1, x2, q):
         return raw(x1, x2, q)
 
-    @frame.defjvp
     def frame_jvp(primals, tangents):
+        # Zero tangents arrive as `SymbolicZero` (``symbolic_zeros=True``), so a position-only
+        # derivative (``jacfwd`` w.r.t. the grid) does not trace the ``q`` tangent of the kernel and
+        # a ``q``-only one skips the focus model: the rule is differentiated again for second
+        # derivatives, where every unneeded tangent multiplies the graph.
+        from jax.custom_derivatives import SymbolicZero
+
         x1, x2, q = primals
         t1, t2, tq = tangents
         x1, x2 = jnp.broadcast_arrays(x1, x2)
+        has_t = not (isinstance(t1, SymbolicZero) and isinstance(t2, SymbolicZero))
+        has_tq = not isinstance(tq, SymbolicZero)
+        out = raw(x1, x2, q)
+        if not (has_t or has_tq):
+            return out, (jnp.zeros_like(out[0]), jnp.zeros_like(out[1]))
+        t1 = jnp.zeros_like(x1) if isinstance(t1, SymbolicZero) else t1
+        t2 = jnp.zeros_like(x1) if isinstance(t2, SymbolicZero) else t2
         t1 = jnp.broadcast_to(t1, x1.shape)
         t2 = jnp.broadcast_to(t2, x1.shape)
-        out = raw(x1, x2, q)
 
         e2 = (1.0 - q) * (1.0 + q)
         has_foci = e2 > 0
@@ -400,21 +428,32 @@ def _build_nfw_frame_jax():
         a2 = jnp.where(centre, 0.0, x2)
         u1 = jnp.where(near, 0.0, t1)
         u2 = jnp.where(near, 0.0, t2)
-        _, (ax_t, ay_t) = jax.jvp(raw, (a1, a2, q), (u1, u2, tq))
+        if has_t and has_tq:
+            _, (ax_t, ay_t) = jax.jvp(raw, (a1, a2, q), (u1, u2, tq))
+        elif has_t:
+            _, (ax_t, ay_t) = jax.jvp(lambda b1, b2: raw(b1, b2, q), (a1, a2), (u1, u2))
+        else:
+            _, (ax_t, ay_t) = jax.jvp(lambda qq: raw(a1, a2, qq), (q,), (tq,))
+            return out, (ax_t, ay_t)
 
-        # Next to a focus: Taylor model of the Jacobian about (e, 0); J(-z) = J(z) for (-e, 0).
-        coefficients = _focus_taylor_coefficients(jnp.where(has_foci, q, 0.5 ** 0.5), order)
+        # Next to a focus: polynomial model of the Jacobian about (e, 0); J(-z) = J(z) for (-e, 0).
+        qf = jnp.where(has_foci, q, 0.5**0.5)
+        ef = jnp.sqrt((1.0 - qf) * (1.0 + qf))
+        radius_f = jnp.minimum(TAYLOR_RADIUS, TAYLOR_RADIUS_Q2 * qf * qf) * ef
+        coefficients = _focus_fit_coefficients(qf, ef, radius_f)
         d1 = jnp.where(near_plus, x1 - e, -(x1 + e))
         d2 = jnp.where(near_plus, x2, -x2)
-        d1 = jnp.where(near, d1, 0.0)
-        d2 = jnp.where(near, d2, 0.0)
-        j11, j12, j21, j22 = _taylor_jacobian(coefficients, d1, d2)
+        z1 = jnp.where(near, d1, 0.0) / radius_f
+        z2 = jnp.where(near, d2, 0.0) / radius_f
+        j11, j12, j21, j22 = _focus_fit_jacobian(coefficients, z1, z2)
         nx_t = j11 * t1 + j12 * t2
         ny_t = j21 * t1 + j22 * t2
         return out, (
             jnp.where(near, ax_t + nx_t, ax_t),
             jnp.where(near, ay_t + ny_t, ay_t),
         )
+
+    frame.defjvp(frame_jvp, symbolic_zeros=True)
 
     return frame
 
