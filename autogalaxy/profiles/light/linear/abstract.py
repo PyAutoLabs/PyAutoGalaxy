@@ -199,7 +199,7 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
         blurring_grid: aa.type.Grid1D2DLike,
         psf: Optional[aa.Convolver],
         light_profile_list: List[LightProfileLinear],
-        regularization=Optional[aa.reg.Regularization],
+        regularization: Optional[aa.reg.Regularization] = None,
         settings=aa.Settings(),
         xp=np,
     ):
