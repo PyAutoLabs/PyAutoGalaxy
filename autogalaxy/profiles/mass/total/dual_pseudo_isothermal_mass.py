@@ -247,16 +247,115 @@ def _ci05f(x, y, eps, rcore, rcut, xp=np):
     return xp.where(is_degenerate_centre, 0.0, zres)
 
 
-# The lowest ellipticity the Hessian (`_mdci05`) and potential (`_pi05`) are evaluated at; both divide
-# by sqrt(eps). Lenstool clamps the ellipticity to this value at setup (set_lens.c).
+# The lowest ellipticity the potential (`_pi05`) is evaluated at; it divides by sqrt(eps). Lenstool
+# clamps the ellipticity to this value at setup (set_lens.c). The Hessian (`_mdci05`, `_mdci05f`) is
+# exact through eps = 0 and needs no floor.
 _HESSIAN_POTENTIAL_MIN_ELLIP = 1.0e-5
+
+
+def _pie_hessian_unit(x, y, q2, s, xp=np):
+    """
+    The second derivatives ``(psi_xx, psi_yy, psi_xy) / A`` of the unit cored isothermal ellipsoid
+    (``_ci05``, amplitude ``A = 1 - eps`` divided out), for ``q^2`` and core ``s = rcore (1 + eps)``.
+
+    Differentiating the arctan / arctanh deflections of ``_ci05`` (Keeton 2001, Sec. 3), both
+    arguments' ``1 + u^2`` and ``1 - v^2`` reduce to the same positive denominator, and ``e`` cancels:
+
+        psi_xx = A (q^2 s^2 + y^2 + s psi) / (psi D),
+        psi_yy = A (s^2 + x^2 + s psi) / (psi D),
+        psi_xy = -A x y / (psi D),
+        D = (1 + q^2) s^2 + 2 s psi + x^2 + y^2,
+
+    with ``psi = sqrt(q^2 (s^2 + x^2) + y^2)``. Every term is a sum of non-negative quantities, so there
+    is no cancellation anywhere (in particular none at the minor-axis points ``(0, 2 rcore sqrt(eps))``
+    where Kassiola & Kovner's Eq. 4.1.4 is 0/0) and ``eps = 0`` is exact (the circular PIE). Lengths are
+    scaled by ``max(|x|, |y|, s)`` so nothing underflows at tiny radii of a zero core.
+
+    A zero core (``s = 0``, the singular isothermal ellipsoid) diverges like ``1 / r`` at its centre,
+    where the convergence is infinite and the direction undefined: the exact centre returns
+    ``psi_xx = psi_yy = inf`` (so ``(psi_xx + psi_yy) / 2`` is the profile's infinite convergence, and
+    the magnification there is 0) and ``psi_xy = 0``. It is evaluated on a safe input and set
+    afterwards (a double-``where``, so the JAX gradient elsewhere is finite).
+    """
+    is_degenerate_centre = (x == 0.0) & (y == 0.0) & (s == 0.0)
+    x = xp.where(is_degenerate_centre, 1.0, x)
+
+    m = xp.maximum(xp.maximum(xp.abs(x), xp.abs(y)), s)
+    xn = x / m
+    yn = y / m
+    sn = s / m
+
+    psi = xp.sqrt(q2 * (sn * sn + xn * xn) + yn * yn)
+    s_psi = sn * psi
+    inv = 1.0 / (m * psi * ((1.0 + q2) * sn * sn + 2.0 * s_psi + xn * xn + yn * yn))
+
+    hxx = (q2 * sn * sn + yn * yn + s_psi) * inv
+    hyy = (sn * sn + xn * xn + s_psi) * inv
+    hxy = -xn * yn * inv
+
+    hxx = xp.where(is_degenerate_centre, xp.inf, hxx)
+    hyy = xp.where(is_degenerate_centre, xp.inf, hyy)
+    hxy = xp.where(is_degenerate_centre, 0.0, hxy)
+
+    return hxx, hyy, hxy
+
+
+def _pie_hessian_unit_difference(x, y, q2, s_a, s_b, ds, xp=np):
+    """
+    ``_pie_hessian_unit(s_a) - _pie_hessian_unit(s_b)`` (``ds = s_a - s_b``), formed without the
+    cancellation of the plain difference far outside both cores, where each piece is ``~ 1 / r`` but
+    their difference is ``~ s / r^2`` (so the plain difference loses ``log10(r / s)`` digits).
+
+    Writing each piece as ``N_c / P_c`` with ``P_c = psi_c D_c``, every difference is built from ``ds``
+    and ``psi_a - psi_b = q^2 ds (s_a + s_b) / (psi_a + psi_b)``:
+
+        N_a / P_a - N_b / P_b = (N_a - N_b) / P_a - N_b (P_a - P_b) / (P_a P_b).
+
+    Only for ``max(|x|, |y|) > max(s_a, s_b)`` (``_mdci05f`` selects it there): lengths are scaled by
+    ``max(|x|, |y|)``. Closer in, the two pieces differ at O(1) and their plain difference is accurate,
+    whereas this form cancels near the centre of a small core.
+    """
+    m = xp.maximum(xp.abs(x), xp.abs(y))
+    xn = x / m
+    yn = y / m
+    a = s_a / m
+    b = s_b / m
+    d = ds / m
+    sigma = a + b
+    r2 = xn * xn + yn * yn
+
+    psi_a = xp.sqrt(q2 * (a * a + xn * xn) + yn * yn)
+    psi_b = xp.sqrt(q2 * (b * b + xn * xn) + yn * yn)
+    dpsi = q2 * d * sigma / (psi_a + psi_b)  # psi_a - psi_b
+    d_s_psi = d * psi_a + b * dpsi  # s_a psi_a - s_b psi_b
+
+    den_a = (1.0 + q2) * a * a + 2.0 * a * psi_a + r2
+    den_b = (1.0 + q2) * b * b + 2.0 * b * psi_b + r2
+    p_a = psi_a * den_a
+    p_b = psi_b * den_b
+    dp = dpsi * den_a + psi_b * ((1.0 + q2) * d * sigma + 2.0 * d_s_psi)  # p_a - p_b
+    dinv = -dp / (p_a * p_b)  # 1 / p_a - 1 / p_b
+
+    hxx = (
+        (q2 * d * sigma + d_s_psi) / p_a + (q2 * b * b + yn * yn + b * psi_b) * dinv
+    ) / m
+    hyy = ((d * sigma + d_s_psi) / p_a + (b * b + xn * xn + b * psi_b) * dinv) / m
+    hxy = -xn * yn * dinv / m
+
+    return hxx, hyy, hxy
 
 
 def _mdci05(x, y, eps, rcore, b0, xp=np):
     """
-    Returns the second derivatives (Hessian matrix) of the lens potential as complex number for PIEMass at any positions (x,y):
-    ∂²ψ/∂x² = Re(∂I*/∂x), ∂²ψ/∂y² = Im(∂I*/∂y), ∂²ψ/∂x∂y = ∂²ψ/∂y∂x = Im(∂I*/∂x) = Re(∂I*/∂y)
-    see Kassiola & Kovner(1993) Eq. 4.1.4.
+    Returns the second derivatives (Hessian matrix) of the lens potential of PIEMass at positions (x, y),
+    ``(psi_xx, psi_xy, psi_yx, psi_yy)``, i.e. ``∂²ψ/∂x² = Re(∂I*/∂x)``, ``∂²ψ/∂y² = Im(∂I*/∂y)``,
+    ``∂²ψ/∂x∂y = ∂²ψ/∂y∂x = Im(∂I*/∂x) = Re(∂I*/∂y)`` with ``I*`` of ``_ci05`` times ``b0``.
+
+    Lenstool (and this function previously) evaluated Kassiola & Kovner (1993) Eq. 4.1.4,
+    which divides by ``sqrt(eps)`` and is 0/0 on the minor axis at ``(0, 2 rcore sqrt(eps))`` (NaN there,
+    wrong next to it). Here it is the closed-form derivative of the arctan / arctanh deflections of
+    ``_ci05`` (``_pie_hessian_unit``), which has no cancellation and is exact through ``eps = 0``, so no
+    ellipticity floor is applied.
 
     Parameters
     ----------
@@ -264,86 +363,52 @@ def _mdci05(x, y, eps, rcore, b0, xp=np):
         The ellipticity of the corresponding profiles.
     rcore
         The inner core radius.
-    Returns
-    -------
-    complex
-        The value of the I'* term.
-
-    Notes
-    -----
-    This expression divides by ``sqrt(eps)`` (through ``ci``), so it is degenerate at ``eps = 0``.
-    The deflections (``_ci05`` / ``_ci05f``) are exact through ``eps = 0``, but the Hessian keeps a
-    local floor ``eps >= 1e-5`` (Lenstool's clamp, previously applied in ``_ellip``), so its values
-    are unchanged: below the floor it is that of the 1e-5 ellipse.
+    b0
+        The lens strength.
     """
-    eps = xp.maximum(eps, _HESSIAN_POTENTIAL_MIN_ELLIP)
+    q = (1.0 - eps) / (1.0 + eps)
+    amplitude = b0 * (1.0 - eps)
 
-    # Calculate intermediate values
-    # I*(x,y) = b0 * ci * (-i) * (ln{ q * x + (2.0 * sqe * wrem - y * 1/q )*i} - ln{ x + (2.0 * rcore * sqe - y)*i})
-    #         = b0 * ci * (-i) * (ln{ q * x + num1*i} - ln{ x + num2*i})
-    #         = b0 * ci * (-i) * (ln{u(x,y)} - ln{v(x,y)})
-    sqe = xp.sqrt(eps)
-    axis_ratio = (1.0 - eps) / (1.0 + eps)
-    axis_ratio_inv = 1.0 / axis_ratio
-    cxro = (1.0 + eps) * (1.0 + eps)
-    cyro = (1.0 - eps) * (1.0 - eps)
-    ci = 0.5 * (1.0 - eps * eps) / sqe
-    wrem = xp.sqrt(rcore * rcore + x * x / cxro + y * y / cyro)  # √(w(x,y))
-    num1 = 2.0 * sqe * wrem - y * axis_ratio_inv
-    den1 = axis_ratio * axis_ratio * x * x + num1 * num1  # |q * x + num1*i|^2
-    num2 = 2.0 * rcore * sqe - y
-    den2 = x * x + num2 * num2  # |x + num2*i|^2
+    hxx, hyy, hxy = _pie_hessian_unit(x, y, q * q, rcore * (1.0 + eps), xp=xp)
 
-    # eg.
-    # ∂²ψ/∂x² = Re(∂I*/∂x) = b0 * didxre
-    # ∂I*/∂x = b0 * ci * (-i) * ∂(ln{u(x,y)} - ln{v(x,y)})∂x
-    #        = b0 * ci * (-i) * (1/u * ∂u/∂x - 1/v * ∂v/∂x)
-    # ∂u/∂x = q + ∂(num1)/∂x * i
-    #       = q + [2.0 * sqe * ∂(wrem)/∂x] * i
-    #       = q + [2.0 * sqe * ∂(√(w(x,y)))/∂x] * i
-    #       = q + [2.0 * sqe * x / cxro / wrem] * i
-    # 1/u * ∂u/∂x = {q + [2.0 * sqe * x / cxro / wrem] * i}  /  {q * x + num1*i}
-    #             = {q + [2.0 * sqe * x / cxro / wrem] * i} * {q * x - num1*i}  /  |q * x + num1*i|^2
-    #             = {q + [2.0 * sqe * x / cxro / wrem] * i} * {q * x - (2.0 * sqe * wrem - y / q)*i}  /  den1
-    #             = {q^2 * x + 4.0 * sqe^2 * x - y / q * 2.0 * sqe * x / cxro / wrem} / den1 + q * { (2.0 * sqe * x^2 / cxro / wrem) - (2.0 * sqe * wrem - y / q)} / den1 * i
-    #             = {x - 2.0 * sqe * x * y * q / cyro / wrem} / den1 + q * { (2.0 * sqe * x^2 / cxro / wrem) - (2.0 * sqe * wrem - y / q)} / den1 * i
-    # (-i) * (1/u * ∂u/∂x) = (2.0 * sqe * x * y * q / cyro / wrem - x) / den1 * i
-    #                      + q * { (2.0 * sqe * x^2 / cxro / wrem) - (2.0 * sqe * wrem - y / q)} / den1
-    # ∂v/∂x = 1 + ∂(num2)/∂x * i
-    #       = 1
-    # 1/v * ∂v/∂x = 1 / (x + num2*i)
-    #             = (x - num2*i) / |x + num2*i|^2
-    #             = (x - num2*i) / den2
-    # -(-i) * (1/v * ∂v/∂x) = (x*i + num2) / den2
+    return amplitude * hxx, amplitude * hxy, amplitude * hxy, amplitude * hyy
 
-    # ∂I*/∂x = b0 * ci * {(-i) * (1/u * ∂u/∂x) - (-i) * (1/v * ∂v/∂x)}
 
-    # Compute second derivatives
-    didxre = ci * (
-        axis_ratio
-        * (2.0 * sqe * x * x / cxro / wrem - 2.0 * sqe * wrem + y * axis_ratio_inv)
-        / den1
-        + num2 / den2
-    )
-    didyre = ci * ((2.0 * sqe * x * y * axis_ratio / cyro / wrem - x) / den1 + x / den2)
-    didyim = ci * (
-        (
-            2.0 * sqe * wrem * axis_ratio_inv
-            - y * axis_ratio_inv * axis_ratio_inv
-            - 4.0 * eps * y / cyro
-            + 2.0 * sqe * y * y / cyro / wrem * axis_ratio_inv
-        )
-        / den1
-        - num2 / den2
-    )
+def _mdci05f(x, y, eps, rcore, rcut, xp=np):
+    """
+    The Hessian ``(psi_xx, psi_xy, psi_yx, psi_yy) / (b0 * rs / (rs - ra))`` of dPIEMass, the derivative
+    of ``_ci05f``: ``_mdci05(rcore) - _mdci05(rcut)`` at ``b0 = 1``.
 
-    # Construct Hessian matrix components
-    a = b0 * didxre  # ∂²ψ/∂x²
-    b = b0 * didyre  # ∂²ψ/∂x∂y
-    c = b0 * didyre  # ∂²ψ/∂y∂x
-    d = b0 * didyim  # ∂²ψ/∂y²
+    Inside ``max(|x|, |y|) <= max(s_rcore, s_rcut)`` (``s_c = c (1 + eps)``) the two PIE pieces are
+    subtracted directly; outside it, through ``_pie_hessian_unit_difference``, so the result keeps full
+    relative precision far outside ``rcut``. The zero-core centre follows ``_pie_hessian_unit``
+    (``psi_xx = psi_yy = inf``, ``psi_xy = 0``).
+    """
+    q = (1.0 - eps) / (1.0 + eps)
+    q2 = q * q
+    amplitude = 1.0 - eps
 
-    return a, b, c, d
+    s_a = rcore * (1.0 + eps)
+    s_b = rcut * (1.0 + eps)
+    ds = (rcore - rcut) * (1.0 + eps)  # s_a - s_b
+    s_max = xp.maximum(s_a, s_b)
+
+    outside = xp.maximum(xp.abs(x), xp.abs(y)) > s_max
+
+    hxx_a, hyy_a, hxy_a = _pie_hessian_unit(x, y, q2, s_a, xp=xp)
+    hxx_b, hyy_b, hxy_b = _pie_hessian_unit(x, y, q2, s_b, xp=xp)
+
+    # The difference form is evaluated on a safe input inside (a double-`where`; it cancels, and can
+    # divide by zero, near the centre of a zero core), so its JAX gradient never leaks a NaN.
+    x_out = xp.where(outside, x, 1.0 + 2.0 * s_max)
+    y_out = xp.where(outside, y, 0.0)
+    dxx, dyy, dxy = _pie_hessian_unit_difference(x_out, y_out, q2, s_a, s_b, ds, xp=xp)
+
+    hxx = amplitude * xp.where(outside, dxx, hxx_a - hxx_b)
+    hyy = amplitude * xp.where(outside, dyy, hyy_a - hyy_b)
+    hxy = amplitude * xp.where(outside, dxy, hxy_a - hxy_b)
+
+    return hxx, hxy, hxy, hyy
 
 
 def _complex_log1p(w, xp=np):
@@ -486,7 +551,7 @@ class PIEMass(MassProfile):
         ellip = xp.sqrt(self.ell_comps[0] ** 2 + ell_comps_1**2)
         # No lower clamp: the deflections (`_ci05` / `_ci05f`) are exact through ellip = 0, so
         # value and ell_comps gradient follow the e -> 0 limit (PyAutoGalaxy#777). Lenstool's
-        # 1e-5 clamp (set_lens.c) is kept locally in the Hessian and potential (`_mdci05`, `_pi05`).
+        # 1e-5 clamp (set_lens.c) is kept locally in the potential (`_pi05`); the Hessian needs none.
         MAX_ELLIP = 0.99999
         return xp.minimum(ellip, MAX_ELLIP)
 
@@ -558,7 +623,7 @@ class PIEMass(MassProfile):
 
         if grid.ndim != 2 or grid.shape[1] != 2:
             raise ValueError("Grid must be a 2D array with shape (n, 2)")
-        ellip = self._ellip()
+        ellip = self._ellip(xp)
 
         hessian_xx, hessian_xy, hessian_yx, hessian_yy = _mdci05(
             x=grid.array[:, 1],
@@ -576,7 +641,7 @@ class PIEMass(MassProfile):
     ):
 
         hessian_yy, hessian_xy, hessian_yx, hessian_xx = (
-            self.analytical_hessian_2d_from(grid=grid, xp=np)
+            self.analytical_hessian_2d_from(grid=grid, xp=xp)
         )
 
         det_A = (1 - hessian_xx) * (1 - hessian_yy) - hessian_xy * hessian_yx
@@ -771,7 +836,9 @@ class dPIEMassB0(MassProfile):
 
         xp = _xp_from(ellipticity, angle_pos)
         axis_ratio = xp.sqrt((1.0 - ellipticity) / (1.0 + ellipticity))
-        ell_comps = convert.ell_comps_from(axis_ratio=axis_ratio, angle=angle_pos, xp=xp)
+        ell_comps = convert.ell_comps_from(
+            axis_ratio=axis_ratio, angle=angle_pos, xp=xp
+        )
 
         b0 = _b0_from_lenstool_sigma(
             sigma=sigma,
@@ -797,7 +864,7 @@ class dPIEMassB0(MassProfile):
         ellip = xp.sqrt(self.ell_comps[0] ** 2 + ell_comps_1**2)
         # No lower clamp: the deflections (`_ci05` / `_ci05f`) are exact through ellip = 0, so
         # value and ell_comps gradient follow the e -> 0 limit (PyAutoGalaxy#777). Lenstool's
-        # 1e-5 clamp (set_lens.c) is kept locally in the Hessian and potential (`_mdci05`, `_pi05`).
+        # 1e-5 clamp (set_lens.c) is kept locally in the potential (`_pi05`); the Hessian needs none.
         MAX_ELLIP = 0.99999
         return xp.minimum(ellip, MAX_ELLIP)
 
@@ -871,7 +938,8 @@ class dPIEMassB0(MassProfile):
     def analytical_hessian_2d_from(self, grid: "aa.type.Grid2DLike", xp=np, **kwargs):
         """
         Calculate the hessian matrix on a grid of (y,x) arc-second coordinates.
-        Hessian_dPIEMass = rs * (rs - ra) * ( Hessian_PIEMass(ra) - Hessian_PIEMass(rs))
+        Hessian_dPIEMass = rs / (rs - ra) * ( Hessian_PIEMass(ra) - Hessian_PIEMass(rs)), with the
+        difference formed without cancellation far outside rs (``_mdci05f``).
 
         Parameters
         ----------
@@ -881,31 +949,22 @@ class dPIEMassB0(MassProfile):
 
         if grid.ndim != 2 or grid.shape[1] != 2:
             raise ValueError("Grid must be a 2D array with shape (n, 2)")
-        ellip = self._ellip()
+        ellip = self._ellip(xp)
 
-        t05 = self.rs / (self.rs - self.ra)
-        g05c_a, g05c_b, g05c_c, g05c_d = _mdci05(
+        factor = self.b0 * self.rs / (self.rs - self.ra)
+        h_xx, h_xy, h_yx, h_yy = _mdci05f(
             x=grid.array[:, 1],
             y=grid.array[:, 0],
             eps=ellip,
             rcore=self.ra,
-            b0=self.b0,
-            xp=xp,
-        )
-        g05cut_a, g05cut_b, g05cut_c, g05cut_d = _mdci05(
-            x=grid.array[:, 1],
-            y=grid.array[:, 0],
-            eps=ellip,
-            rcore=self.rs,
-            b0=self.b0,
+            rcut=self.rs,
             xp=xp,
         )
 
-        # Compute Hessian matrix components
-        hessian_xx = t05 * (g05c_a - g05cut_a)
-        hessian_xy = t05 * (g05c_b - g05cut_b)
-        hessian_yx = t05 * (g05c_c - g05cut_c)
-        hessian_yy = t05 * (g05c_d - g05cut_d)
+        hessian_xx = factor * h_xx
+        hessian_xy = factor * h_xy
+        hessian_yx = factor * h_yx
+        hessian_yy = factor * h_yy
 
         return hessian_yy, hessian_xy, hessian_yx, hessian_xx
 
@@ -1019,7 +1078,7 @@ class dPIEMassB0Sph(
                     = b_0 / 2 * rs / (rs - ra) * ( \frac{1}{\sqrt{ ra^2 + r_{em}^2}} - \frac{1}{\sqrt{ rs^2 + r_{em}^2}} )
     where r_{em}^2 = x^2 / (1 + \epsilon)^2 + y^2 / (1 - \epsilon)^2.
     Note in Eliasdottir (2007), E0 = 6\pi * \sigma_{dPIEPotential}^2 / c^2 * (D_{LS} / D_{S}). Eliasdottir's E0 is not the same as E0 in Kassiola & Kovner(1993) which is also b0.
-    There is \frac{\sigma_{dPIEPotential}^2}{\sigma_0^2} = \frac{2}{3} 
+    There is \frac{\sigma_{dPIEPotential}^2}{\sigma_0^2} = \frac{2}{3}
     rac{rs^2}{rs^2-ra^2},
     thus E0(Kassiola & Kovner(1993)) = b0 = E0(Eliasdottir (2007)) * (rs^2 - ra^2) / rs^2. So when s->\infty and a->0, they are equivalent.
 
@@ -1344,7 +1403,9 @@ class dPIEMass(dPIEMassB0):
 
         xp = _xp_from(ellipticity, angle_pos)
         axis_ratio = xp.sqrt((1.0 - ellipticity) / (1.0 + ellipticity))
-        ell_comps = convert.ell_comps_from(axis_ratio=axis_ratio, angle=angle_pos, xp=xp)
+        ell_comps = convert.ell_comps_from(
+            axis_ratio=axis_ratio, angle=angle_pos, xp=xp
+        )
 
         b0 = _b0_from_lenstool_sigma(
             sigma=sigma,
