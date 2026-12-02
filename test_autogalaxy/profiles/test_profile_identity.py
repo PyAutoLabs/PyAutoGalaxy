@@ -64,6 +64,55 @@ def _normalise(text: str) -> str:
     return text
 
 
+# `Union[`, `Optional[` or `typing.Union[`..., not part of a longer dotted name.
+_UNION_HEAD = re.compile(r"(?<![\w.])(?:typing\.)?(Union|Optional)\[")
+
+
+def _split_top_level(text: str) -> list:
+    """
+    Split `text` at the commas that are not inside brackets or parentheses.
+    """
+    parts, depth, start = [], 0, 0
+    for i, char in enumerate(text):
+        if char in "[(":
+            depth += 1
+        elif char in "])":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return [part.strip() for part in parts]
+
+
+def _pep604(text: str) -> str:
+    """
+    Print every `Union[A, B]` as `A | B` and every `Optional[A]` as `A | None`,
+    nested ones included.
+
+    Python 3.14 prints unions this way and 3.12/3.13 do not, so the recorded
+    signature would otherwise depend on the Python version (PyAutoGalaxy#815).
+    Rewriting to the 3.14 form gives one golden file for every supported Python.
+    """
+    out, i = [], 0
+    while True:
+        match = _UNION_HEAD.search(text, i)
+        if match is None:
+            out.append(text[i:])
+            return "".join(out)
+        out.append(text[i : match.start()])
+        depth, j = 1, match.end()
+        while depth:
+            depth += {"[": 1, "]": -1}.get(text[j], 0)
+            j += 1
+        args = [_pep604(arg) for arg in _split_top_level(text[match.end() : j - 1])]
+        args = ["None" if arg == "NoneType" else arg for arg in args]
+        if match.group(1) == "Optional":
+            args.append("None")
+        out.append(" | ".join(args))
+        i = j
+
+
 def _class_path(cls) -> str:
     return f"{cls.__module__}.{cls.__qualname__}"
 
@@ -81,7 +130,7 @@ def _class_record(cls) -> dict:
     }
 
     try:
-        record["signature"] = _normalise(str(inspect.signature(cls)))
+        record["signature"] = _pep604(_normalise(str(inspect.signature(cls))))
     except (TypeError, ValueError) as e:
         record["signature"] = f"ERROR {type(e).__name__}"
 
@@ -165,6 +214,41 @@ def test__public_profile_names_are_unchanged():
         f"Public profile names changed. Missing: {missing}. Added: {added}. "
         "If intended, regenerate the golden file (see this module's docstring)."
     )
+
+
+# Signatures as Python 3.12/3.13 and Python 3.14 print them, from the
+# PyAutoHands Python Version Matrix run 46424517429 (PyAutoGalaxy#815).
+_SIGNATURES_PY313_PY314 = [
+    (
+        "(deflections_y: numpy.ndarray, deflections_x: numpy.ndarray, image_plane_grid: Union[numpy.ndarray, autoarray.structures.grids.uniform_2d.Grid2D, autoarray.structures.grids.irregular_2d.Grid2DIrregular], mask: autoarray.mask.mask_2d.Mask2D, extrapolate: str = 'nearest', Hy: Optional[scipy.sparse._matrix.spmatrix] = None, Hx: Optional[scipy.sparse._matrix.spmatrix] = None)",
+        "(deflections_y: numpy.ndarray, deflections_x: numpy.ndarray, image_plane_grid: numpy.ndarray | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, mask: autoarray.mask.mask_2d.Mask2D, extrapolate: str = 'nearest', Hy: scipy.sparse._matrix.spmatrix | None = None, Hx: scipy.sparse._matrix.spmatrix | None = None)",
+    ),
+    (
+        "(grid: Union[numpy.ndarray, autoarray.structures.grids.uniform_1d.Grid1D, autoarray.structures.grids.uniform_2d.Grid2D, autoarray.structures.grids.irregular_2d.Grid2DIrregular], blurring_grid: Union[numpy.ndarray, autoarray.structures.grids.uniform_1d.Grid1D, autoarray.structures.grids.uniform_2d.Grid2D, autoarray.structures.grids.irregular_2d.Grid2DIrregular], psf: Optional[autoarray.operators.convolver.Convolver], light_profile_list: List[autogalaxy.profiles.light.linear.abstract.LightProfileLinear], regularization=typing.Optional[autoarray.inversion.regularization.abstract.AbstractRegularization], settings=<autoarray.settings.Settings object>, xp=<module 'numpy'>)",
+        "(grid: numpy.ndarray | autoarray.structures.grids.uniform_1d.Grid1D | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, blurring_grid: numpy.ndarray | autoarray.structures.grids.uniform_1d.Grid1D | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, psf: autoarray.operators.convolver.Convolver | None, light_profile_list: List[autogalaxy.profiles.light.linear.abstract.LightProfileLinear], regularization=autoarray.inversion.regularization.abstract.AbstractRegularization | None, settings=<autoarray.settings.Settings object>, xp=<module 'numpy'>)",
+    ),
+    (
+        "(lensing_potential: numpy.ndarray, image_plane_grid: Union[numpy.ndarray, autoarray.structures.grids.uniform_2d.Grid2D, autoarray.structures.grids.irregular_2d.Grid2DIrregular], mask: autoarray.mask.mask_2d.Mask2D, extrapolate: str = 'nearest', Hy: Optional[scipy.sparse._matrix.spmatrix] = None, Hx: Optional[scipy.sparse._matrix.spmatrix] = None, Hyy: Optional[scipy.sparse._matrix.spmatrix] = None, Hxx: Optional[scipy.sparse._matrix.spmatrix] = None)",
+        "(lensing_potential: numpy.ndarray, image_plane_grid: numpy.ndarray | autoarray.structures.grids.uniform_2d.Grid2D | autoarray.structures.grids.irregular_2d.Grid2DIrregular, mask: autoarray.mask.mask_2d.Mask2D, extrapolate: str = 'nearest', Hy: scipy.sparse._matrix.spmatrix | None = None, Hx: scipy.sparse._matrix.spmatrix | None = None, Hyy: scipy.sparse._matrix.spmatrix | None = None, Hxx: scipy.sparse._matrix.spmatrix | None = None)",
+    ),
+    (
+        "(profile_list: List[Union[autogalaxy.profiles.light.abstract.LightProfile, autogalaxy.profiles.mass.abstract.abstract.MassProfile]], regularization: Optional[autoarray.inversion.regularization.abstract.AbstractRegularization] = None)",
+        "(profile_list: List[autogalaxy.profiles.light.abstract.LightProfile | autogalaxy.profiles.mass.abstract.abstract.MassProfile], regularization: autoarray.inversion.regularization.abstract.AbstractRegularization | None = None)",
+    ),
+]
+
+
+@pytest.mark.parametrize("py313, py314", _SIGNATURES_PY313_PY314)
+def test__signature_text_is_the_same_on_python_313_and_314(py313, py314):
+    assert _pep604(py313) == py314
+    assert _pep604(py314) == py314
+
+
+def test__pep604_rewrites_nested_and_none_unions():
+    assert _pep604("(a: Union[int, NoneType, str])") == "(a: int | None | str)"
+    assert _pep604("(a: Optional[Tuple[float, float]])") == "(a: Tuple[float, float] | None)"
+    assert _pep604("(a: List[Optional[Union[int, str]]])") == "(a: List[int | str | None])"
+    assert _pep604("(a: mymodule.Union[int])") == "(a: mymodule.Union[int])"
 
 
 @pytest.mark.parametrize("key", sorted(GOLDEN))
