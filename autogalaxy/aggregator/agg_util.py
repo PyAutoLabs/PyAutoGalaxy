@@ -170,17 +170,25 @@ def adapt_images_from(
 
             galaxy_name_image_dict[value.header["EXTNAME"].lower()] = adapt_image
 
-        galaxy_name_image_plane_mesh_grid_dict = {}
+        # `fits_adapt_images` writes `adapt_image_plane_mesh_grids.fits` only when the adapt images hold
+        # image-plane mesh grids. Meshes that need none (e.g. the rectangular adapt meshes) write no file, so
+        # the reload keeps the dictionary `None`, as it was when the search saved it.
+        galaxy_name_image_plane_mesh_grid_dict = None
 
-        for i, value in enumerate(fit.value(name="adapt_image_plane_mesh_grids")[1:]):
+        mesh_grid_hdu_list = fit.value(name="adapt_image_plane_mesh_grids")
 
-            adapt_image_plane_mesh_grid = aa.Grid2DIrregular(
-                values=value.data.astype("float"),
-            )
+        if mesh_grid_hdu_list is not None:
+            galaxy_name_image_plane_mesh_grid_dict = {}
 
-            galaxy_name_image_plane_mesh_grid_dict[value.header["EXTNAME"].lower()] = (
-                adapt_image_plane_mesh_grid
-            )
+            for value in mesh_grid_hdu_list[1:]:
+
+                adapt_image_plane_mesh_grid = aa.Grid2DIrregular(
+                    values=value.data.astype("float"),
+                )
+
+                galaxy_name_image_plane_mesh_grid_dict[
+                    value.header["EXTNAME"].lower()
+                ] = adapt_image_plane_mesh_grid
 
         instance = fit.model.instance_from_prior_medians(ignore_assertions=True)
 
