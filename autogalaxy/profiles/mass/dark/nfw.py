@@ -11,6 +11,18 @@ from autogalaxy.profiles.mass.dark import nfw_hk24_util
 from autogalaxy.profiles.mass.dark import nfw_elliptical_util
 from autogalaxy.profiles.mass.dark.abstract import nfw_h_over_x_from
 
+# Radius (units of r_s) below which the convergence and shear are evaluated at (CENTRE_FLOOR, 0) in the
+# profile frame. Both diverge like ln(1 / r) at the centre; the closed-form convergence and the quadrature
+# shear are accurate to ~1e-15 relative down to this radius (the quadrature returns NaN by ~1e-200 r_s), and
+# the floor keeps the value and its JAX gradient finite at the exact centre.
+CENTRE_FLOOR = 1.0e-15
+
+
+def _floor_centre(x1, x2, xp=np):
+    """Move points within ``CENTRE_FLOOR`` of the centre (unit profile frame) to ``(CENTRE_FLOOR, 0)``."""
+    centre = x1 * x1 + x2 * x2 < CENTRE_FLOOR * CENTRE_FLOOR
+    return xp.where(centre, CENTRE_FLOOR, x1), xp.where(centre, 0.0, x2)
+
 
 class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
     r"""
@@ -171,9 +183,13 @@ class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
         - JAX: for ``xi < XI_Q`` the same quadrature shear, the closed form beyond. Both branches are evaluated on safe inputs and then selected, so
           gradients stay finite.
 
-        A circular profile keeps the closed form on the clipped coordinates, as before. Within 1e-6
-        r_s of the centre in both coordinates, where the shear diverges like ln(1 / r), the closed
-        form at (1e-6, 1e-6) r_s is returned, as before.
+        A circular profile uses the same rule (the quadrature is exact at q = 1; the closed form at
+        e = 0 is 0/0 on the axes and loses all its digits near the centre). The shear diverges like
+        ln(1 / r) at the centre of an elliptical profile; within ``CENTRE_FLOOR`` (1e-15) r_s of it the
+        value at (``CENTRE_FLOOR``, 0) r_s in the profile frame is returned. Before PyAutoGalaxy#837
+        every point within 1e-6 r_s of the centre in both coordinates returned the value at
+        (1e-6, 1e-6) r_s (up to 57 % wrong at 1e-12 r_s), and the circular profile clipped each
+        coordinate at 1e-6 r_s.
 
         Parameters
         ----------
@@ -190,41 +206,31 @@ class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
 
         # Define dimensionless length coords
 
-        x1_frame = grid.array[:, 1] / self.scale_radius
-        x2_frame = grid.array[:, 0] / self.scale_radius
+        x1, x2 = _floor_centre(
+            grid.array[:, 1] / self.scale_radius,
+            grid.array[:, 0] / self.scale_radius,
+            xp=xp,
+        )
 
-        is_circular = e_hk24 == 0.0
-        q = xp.where(is_circular, 0.5, (1.0 - e_autolens) / (1.0 + e_autolens))
-
-        # The closed form's inputs: the unclipped coordinates, except within 1e-6 r_s of the centre
-        # (both coordinates), and for a circular profile, where |x| < 1e-6 is clipped as before.
-        clip_1 = xp.abs(x1_frame) < 1e-6
-        clip_2 = xp.abs(x2_frame) < 1e-6
-        centre = clip_1 & clip_2
-        x1 = xp.where((centre | is_circular) & clip_1, 1e-6, x1_frame)
-        x2 = xp.where((centre | is_circular) & clip_2, 1e-6, x2_frame)
+        q = (1.0 - e_autolens) / (1.0 + e_autolens)
 
         if xp is np:
             with np.errstate(divide="ignore", invalid="ignore"):
                 g1, g2 = nfw_hk24_util.g1_g2_from(
                     x1=x1, x2=x2, e=e_hk24, k_s=self.kappa_s, xp=xp
                 )
-            use_quadrature = (
-                nfw_elliptical_util.shear_quadrature_region(x1_frame, x2_frame, q)
-                & ~centre
-                & ~is_circular
-            )
+            use_quadrature = nfw_elliptical_util.shear_quadrature_region(x1, x2, q)
             if np.any(use_quadrature):
                 g1_q, g2_q = nfw_elliptical_util.shear_frame_quadrature(
-                    x1_frame[use_quadrature], x2_frame[use_quadrature], q, xp=np
+                    x1[use_quadrature], x2[use_quadrature], q, xp=np
                 )
                 g1 = np.array(g1, dtype=float)
                 g2 = np.array(g2, dtype=float)
                 g1[use_quadrature] = self.kappa_s * g1_q
                 g2[use_quadrature] = self.kappa_s * g2_q
         else:
-            xi = xp.sqrt(x1_frame**2 + (x2_frame / q) ** 2)
-            use_quadrature = (xi < nfw_elliptical_util.XI_Q) & ~centre & ~is_circular
+            xi = xp.sqrt(x1**2 + (x2 / q) ** 2)
+            use_quadrature = xi < nfw_elliptical_util.XI_Q
             # Each branch on its own safe inputs (xi >= 3 for the closed form, xi < 2 for the
             # quadrature at q >= 0.2), so the unselected one has no NaN / inf gradient.
             g1_c, g2_c = nfw_hk24_util.g1_g2_from(
@@ -235,8 +241,8 @@ class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
                 xp=xp,
             )
             g1_q, g2_q = nfw_elliptical_util.shear_frame_quadrature(
-                xp.where(use_quadrature, x1_frame, 0.5),
-                xp.where(use_quadrature, x2_frame, 0.25),
+                xp.where(use_quadrature, x1, 0.5),
+                xp.where(use_quadrature, x2, 0.25),
                 q,
                 xp=xp,
             )
@@ -276,13 +282,16 @@ class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
 
         # Define dimensionless length coords
 
-        x1 = grid.array[:, 1] / self.scale_radius
-        x2 = grid.array[:, 0] / self.scale_radius
+        # The closed form is exact for every semi-major radius a > 0. Only the centre, where the
+        # convergence diverges like ln(1 / a), is moved (see `CENTRE_FLOOR`); before
+        # PyAutoGalaxy#837 each coordinate was clipped at 1e-6 r_s, which froze the convergence
+        # within 1e-6 r_s of the centre and shifted it slightly on the profile's axes.
 
-        # Avoid nans due to x=0
-
-        x1 = xp.where(xp.abs(x1) < 1e-6, 1e-6, x1)
-        x2 = xp.where(xp.abs(x2) < 1e-6, 1e-6, x2)
+        x1, x2 = _floor_centre(
+            grid.array[:, 1] / self.scale_radius,
+            grid.array[:, 0] / self.scale_radius,
+            xp=xp,
+        )
 
         # Calculate convergence from nfw_HK24.py
         a = nfw_hk24_util.semi_major_axis_from(x1, x2, e_hk24, xp=xp)
