@@ -196,45 +196,17 @@ dPIEMass:
       lower: 0.0
       upper: inf
   redshift_object:
-    type: Uniform
-    lower_limit: 0.0
-    upper_limit: 1.0
-    width_modifier:
-      type: Relative
-      value: 0.5
-    limits:
-      lower: 0.0
-      upper: inf
+    type: Constant
+    value: 0.5
   redshift_source:
-    type: Uniform
-    lower_limit: 0.0
-    upper_limit: 1.0
-    width_modifier:
-      type: Relative
-      value: 0.5
-    limits:
-      lower: 0.0
-      upper: inf
+    type: Constant
+    value: 1.0
   H0:
-    type: Uniform
-    lower_limit: 50.0
-    upper_limit: 100.0
-    width_modifier:
-      type: Relative
-      value: 0.25
-    limits:
-      lower: 0.0
-      upper: inf
+    type: Constant
+    value: 67.66
   Om0:
-    type: Uniform
-    lower_limit: 0.1
-    upper_limit: 0.5
-    width_modifier:
-      type: Relative
-      value: 0.25
-    limits:
-      lower: 0.0
-      upper: 1.0
+    type: Constant
+    value: 0.30966
 dPIEMassSph:
   centre_0:
     type: Gaussian
@@ -287,42 +259,14 @@ dPIEMassSph:
       lower: 0.0
       upper: inf
   redshift_object:
-    type: Uniform
-    lower_limit: 0.0
-    upper_limit: 1.0
-    width_modifier:
-      type: Relative
-      value: 0.5
-    limits:
-      lower: 0.0
-      upper: inf
+    type: Constant
+    value: 0.5
   redshift_source:
-    type: Uniform
-    lower_limit: 0.0
-    upper_limit: 1.0
-    width_modifier:
-      type: Relative
-      value: 0.5
-    limits:
-      lower: 0.0
-      upper: inf
+    type: Constant
+    value: 1.0
   H0:
-    type: Uniform
-    lower_limit: 50.0
-    upper_limit: 100.0
-    width_modifier:
-      type: Relative
-      value: 0.25
-    limits:
-      lower: 0.0
-      upper: inf
+    type: Constant
+    value: 67.66
   Om0:
-    type: Uniform
-    lower_limit: 0.1
-    upper_limit: 0.5
-    width_modifier:
-      type: Relative
-      value: 0.25
-    limits:
-      lower: 0.0
-      upper: 1.0
+    type: Constant
+    value: 0.30966
