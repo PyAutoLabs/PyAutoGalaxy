@@ -5862,7 +5862,7 @@
  },
  "mp.KaplinghatCoredNFWMCRLudlowSph": {
   "class_path": "autogalaxy.profiles.mass.dark.kaplinghat_mcr.KaplinghatCoredNFWMCRLudlowSph",
-  "identifier": "d574f28f5654e58577c7efa2bee13100",
+  "identifier": "03f668be1afb074e780e6a6cacbca406",
   "mro": [
    "autogalaxy.profiles.mass.dark.kaplinghat_mcr.KaplinghatCoredNFWMCRLudlowSph",
    "autogalaxy.profiles.mass.dark.kaplinghat.KaplinghatCoredNFWSph",
@@ -5873,7 +5873,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 7,
+  "prior_count": 5,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -5889,16 +5889,6 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "sigma_over_m": {
     "lower_limit": 0.0,
@@ -6089,7 +6079,7 @@
  },
  "mp.NFWMCRDuffySph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_mcr.NFWMCRDuffySph",
-  "identifier": "533b7480064e5adb48ecd341b53c681a",
+  "identifier": "a12383c6466722094135b1a5fb57bd57",
   "mro": [
    "autogalaxy.profiles.mass.dark.nfw_mcr.NFWMCRDuffySph",
    "autogalaxy.profiles.mass.dark.nfw.NFWSph",
@@ -6105,7 +6095,7 @@
    "abc.ABC",
    "builtins.object"
   ],
-  "prior_count": 5,
+  "prior_count": 3,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -6121,23 +6111,13 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
  },
  "mp.NFWMCRLudlow": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_mcr.NFWMCRLudlow",
-  "identifier": "d682b2ff784dfc36afbf42aeac3b5ad0",
+  "identifier": "6eebb57c3d7c0d164c83a97b4abb6718",
   "mro": [
    "autogalaxy.profiles.mass.dark.nfw_mcr.NFWMCRLudlow",
    "autogalaxy.profiles.mass.dark.nfw.NFW",
@@ -6152,7 +6132,7 @@
    "abc.ABC",
    "builtins.object"
   ],
-  "prior_count": 7,
+  "prior_count": 5,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -6182,23 +6162,13 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
  },
  "mp.NFWMCRLudlowSph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_mcr.NFWMCRLudlowSph",
-  "identifier": "eb4adf8f3c33f8017c3f2674f211c84f",
+  "identifier": "f677b6691560f3edf29c886e42f69240",
   "mro": [
    "autogalaxy.profiles.mass.dark.nfw_mcr.NFWMCRLudlowSph",
    "autogalaxy.profiles.mass.dark.nfw_mcr_scatter.NFWMCRScatterLudlowSph",
@@ -6215,7 +6185,7 @@
    "abc.ABC",
    "builtins.object"
   ],
-  "prior_count": 5,
+  "prior_count": 3,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -6231,16 +6201,6 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
@@ -6293,7 +6253,7 @@
  },
  "mp.NFWMCRScatterLudlowSph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_mcr_scatter.NFWMCRScatterLudlowSph",
-  "identifier": "8345015af51f698d2806da5e6c695c9c",
+  "identifier": "0ee3f7e0a9c847e556a7c761ab4e4162",
   "mro": [
    "autogalaxy.profiles.mass.dark.nfw_mcr_scatter.NFWMCRScatterLudlowSph",
    "autogalaxy.profiles.mass.dark.nfw.NFWSph",
@@ -6309,7 +6269,7 @@
    "abc.ABC",
    "builtins.object"
   ],
-  "prior_count": 6,
+  "prior_count": 4,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -6325,16 +6285,6 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "scatter_sigma": {
     "mean": 0.0,
@@ -6388,7 +6338,7 @@
  },
  "mp.NFWTruncatedMCRDuffySph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_truncated_mcr.NFWTruncatedMCRDuffySph",
-  "identifier": "78653557d9f6a98411a494c4245e8de1",
+  "identifier": "ab00e8f6accf079a804833fd38fd485e",
   "mro": [
    "autogalaxy.profiles.mass.dark.nfw_truncated_mcr.NFWTruncatedMCRDuffySph",
    "autogalaxy.profiles.mass.dark.nfw_truncated.NFWTruncatedSph",
@@ -6400,7 +6350,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 5,
+  "prior_count": 3,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -6416,23 +6366,13 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
  },
  "mp.NFWTruncatedMCRLudlowSph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_truncated_mcr.NFWTruncatedMCRLudlowSph",
-  "identifier": "f56761d8aa072313d43f5d31447ec575",
+  "identifier": "cc3c6b2ac793ab079ef491a40ca8c34a",
   "mro": [
    "autogalaxy.profiles.mass.dark.nfw_truncated_mcr.NFWTruncatedMCRLudlowSph",
    "autogalaxy.profiles.mass.dark.nfw_truncated_mcr_scatter.NFWTruncatedMCRScatterLudlowSph",
@@ -6445,7 +6385,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 5,
+  "prior_count": 3,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -6461,23 +6401,13 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
  },
  "mp.NFWTruncatedMCRScatterLudlowSph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_truncated_mcr_scatter.NFWTruncatedMCRScatterLudlowSph",
-  "identifier": "bf38cd19e4c473db9d93123ba867c1a0",
+  "identifier": "bb61b8c5defc3f5507086c104c594117",
   "mro": [
    "autogalaxy.profiles.mass.dark.nfw_truncated_mcr_scatter.NFWTruncatedMCRScatterLudlowSph",
    "autogalaxy.profiles.mass.dark.nfw_truncated.NFWTruncatedSph",
@@ -6489,7 +6419,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 6,
+  "prior_count": 4,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -6505,16 +6435,6 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "scatter_sigma": {
     "mean": 0.0,
@@ -6569,7 +6489,7 @@
  },
  "mp.NFWVirialMassConcSph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_virial_mass_conc.NFWVirialMassConcSph",
-  "identifier": "ebd207c3049a63d2ccb2cd33363049a2",
+  "identifier": "dff64805569240964543b5b40fb036af",
   "mro": [
    "autogalaxy.profiles.mass.dark.nfw_virial_mass_conc.NFWVirialMassConcSph",
    "autogalaxy.profiles.mass.dark.nfw.NFWSph",
@@ -6585,7 +6505,7 @@
    "abc.ABC",
    "builtins.object"
   ],
-  "prior_count": 7,
+  "prior_count": 5,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -6601,16 +6521,6 @@
     "lower_limit": 0.0,
     "type": "Uniform",
     "upper_limit": 12.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "virial_mass": {
     "lower_limit": 100000000.0,
@@ -7064,7 +6974,7 @@
  },
  "mp.SMBH": {
   "class_path": "autogalaxy.profiles.mass.point.smbh.SMBH",
-  "identifier": "9c1c2d3398c33cdab564ef84e67a9857",
+  "identifier": "c6226311730b8bb881923946048694bc",
   "mro": [
    "autogalaxy.profiles.mass.point.smbh.SMBH",
    "autogalaxy.profiles.mass.point.point.PointMass",
@@ -7074,7 +6984,7 @@
    "autogalaxy.profiles.geometry_profiles.GeometryProfile",
    "builtins.object"
   ],
-  "prior_count": 5,
+  "prior_count": 3,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -7090,23 +7000,13 @@
     "lower_limit": 1000000.0,
     "type": "LogUniform",
     "upper_limit": 10000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass: float = 10000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
  },
  "mp.SMBHBinary": {
   "class_path": "autogalaxy.profiles.mass.point.smbh_binary.SMBHBinary",
-  "identifier": "8b19572d83ee4533dba567fd6db8da82",
+  "identifier": "fb63a50e3684ac7876d609ab8807c1ce",
   "mro": [
    "autogalaxy.profiles.mass.point.smbh_binary.SMBHBinary",
    "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
@@ -7115,7 +7015,7 @@
    "autogalaxy.profiles.geometry_profiles.GeometryProfile",
    "builtins.object"
   ],
-  "prior_count": 8,
+  "prior_count": 6,
   "priors": {
    "angle_binary": {
     "lower_limit": 0.0,
@@ -7141,16 +7041,6 @@
     "lower_limit": 1.0,
     "type": "Uniform",
     "upper_limit": 10.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "separation": {
     "lower_limit": 0.0,
@@ -7519,7 +7409,7 @@
  },
  "mp.YangSIDMMCRLudlowSph": {
   "class_path": "autogalaxy.profiles.mass.dark.yang24_mcr.YangSIDMMCRLudlowSph",
-  "identifier": "158e6ef4a4dfebc3f76bb2789e646e51",
+  "identifier": "890d1c903c448b5f704fb1216cd134e2",
   "mro": [
    "autogalaxy.profiles.mass.dark.yang24_mcr.YangSIDMMCRLudlowSph",
    "autogalaxy.profiles.mass.dark.yang24.YangSIDMSph",
@@ -7530,7 +7420,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 9,
+  "prior_count": 7,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -7546,16 +7436,6 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "sigma_over_m": {
     "lower_limit": 0.0,
@@ -7681,75 +7561,10 @@
  },
  "mp.cNFWMCRLudlow": {
   "class_path": "autogalaxy.profiles.mass.dark.cnfw_mcr.cNFWMCRLudlow",
-  "identifier": "b20a002959d42a51a16517c1791e7030",
+  "identifier": "155fcbb854da1c809d3610135457aa1f",
   "mro": [
    "autogalaxy.profiles.mass.dark.cnfw_mcr.cNFWMCRLudlow",
    "autogalaxy.profiles.mass.dark.cnfw_mcr_scatter.cNFWMCRScatterLudlow",
-   "autogalaxy.profiles.mass.dark.cnfw.cNFW",
-   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
-   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
-   "autogalaxy.profiles.geometry_profiles.EllProfile",
-   "autogalaxy.profiles.geometry_profiles.SphProfile",
-   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
-   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
-   "builtins.object"
-  ],
-  "prior_count": 8,
-  "priors": {
-   "centre.centre_0": {
-    "mean": 0.0,
-    "sigma": 0.1,
-    "type": "Gaussian"
-   },
-   "centre.centre_1": {
-    "mean": 0.0,
-    "sigma": 0.1,
-    "type": "Gaussian"
-   },
-   "ell_comps.ell_comps_0": {
-    "lower_limit": -1.0,
-    "mean": 0.0,
-    "sigma": 0.3,
-    "type": "TruncatedGaussian",
-    "upper_limit": 1.0
-   },
-   "ell_comps.ell_comps_1": {
-    "lower_limit": -1.0,
-    "mean": 0.0,
-    "sigma": 0.3,
-    "type": "TruncatedGaussian",
-    "upper_limit": 1.0
-   },
-   "f_c": {
-    "lower_limit": 0.0001,
-    "type": "Uniform",
-    "upper_limit": 0.5
-   },
-   "mass_at_200": {
-    "lower_limit": 100000000.0,
-    "type": "LogUniform",
-    "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   }
-  },
-  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, f_c: float = 0.01, redshift_object: float = 0.5, redshift_source: float = 1.0)"
- },
- "mp.cNFWMCRLudlowSph": {
-  "class_path": "autogalaxy.profiles.mass.dark.cnfw_mcr.cNFWMCRLudlowSph",
-  "identifier": "ab6f6cdf2212c55b919e02c9908483ca",
-  "mro": [
-   "autogalaxy.profiles.mass.dark.cnfw_mcr.cNFWMCRLudlowSph",
-   "autogalaxy.profiles.mass.dark.cnfw_mcr_scatter.cNFWMCRScatterLudlowSph",
-   "autogalaxy.profiles.mass.dark.cnfw.cNFWSph",
    "autogalaxy.profiles.mass.dark.cnfw.cNFW",
    "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
    "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
@@ -7771,6 +7586,20 @@
     "sigma": 0.1,
     "type": "Gaussian"
    },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
    "f_c": {
     "lower_limit": 0.0001,
     "type": "Uniform",
@@ -7780,23 +7609,54 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, f_c: float = 0.01, redshift_object: float = 0.5, redshift_source: float = 1.0)"
+ },
+ "mp.cNFWMCRLudlowSph": {
+  "class_path": "autogalaxy.profiles.mass.dark.cnfw_mcr.cNFWMCRLudlowSph",
+  "identifier": "fbce786f2dd40042d5a1e90aa54c4d15",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.cnfw_mcr.cNFWMCRLudlowSph",
+   "autogalaxy.profiles.mass.dark.cnfw_mcr_scatter.cNFWMCRScatterLudlowSph",
+   "autogalaxy.profiles.mass.dark.cnfw.cNFWSph",
+   "autogalaxy.profiles.mass.dark.cnfw.cNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "builtins.object"
+  ],
+  "prior_count": 4,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
    },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
    },
-   "redshift_source": {
-    "lower_limit": 0.0,
+   "f_c": {
+    "lower_limit": 0.0001,
     "type": "Uniform",
-    "upper_limit": 1.0
+    "upper_limit": 0.5
+   },
+   "mass_at_200": {
+    "lower_limit": 100000000.0,
+    "type": "LogUniform",
+    "upper_limit": 1000000000000000.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, f_c: float = 0.01, redshift_object: float = 0.5, redshift_source: float = 1.0)"
  },
  "mp.cNFWMCRScatterLudlow": {
   "class_path": "autogalaxy.profiles.mass.dark.cnfw_mcr_scatter.cNFWMCRScatterLudlow",
-  "identifier": "9a8a6a53f129c827c7176aa4a0418899",
+  "identifier": "2bd7f2fed088ff402b8647147eace542",
   "mro": [
    "autogalaxy.profiles.mass.dark.cnfw_mcr_scatter.cNFWMCRScatterLudlow",
    "autogalaxy.profiles.mass.dark.cnfw.cNFW",
@@ -7808,7 +7668,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 9,
+  "prior_count": 7,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -7844,16 +7704,6 @@
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
    },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
    "scatter_sigma": {
     "mean": 0.0,
     "sigma": 3.0,
@@ -7864,7 +7714,7 @@
  },
  "mp.cNFWMCRScatterLudlowSph": {
   "class_path": "autogalaxy.profiles.mass.dark.cnfw_mcr_scatter.cNFWMCRScatterLudlowSph",
-  "identifier": "72c4cb6e3b82f1ea1c3c31be383ea05c",
+  "identifier": "f813457b8b24fabe65af551213ff7ae7",
   "mro": [
    "autogalaxy.profiles.mass.dark.cnfw_mcr_scatter.cNFWMCRScatterLudlowSph",
    "autogalaxy.profiles.mass.dark.cnfw.cNFWSph",
@@ -7877,7 +7727,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 7,
+  "prior_count": 5,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -7898,16 +7748,6 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "scatter_sigma": {
     "mean": 0.0,
@@ -7963,7 +7803,7 @@
  },
  "mp.dPIEMass": {
   "class_path": "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMass",
-  "identifier": "58c7d1528515d238cad9ff4454bd7db3",
+  "identifier": "5d7e714f4c76e03ac2699ae2292863a8",
   "mro": [
    "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMass",
    "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassB0",
@@ -7973,18 +7813,8 @@
    "autogalaxy.profiles.geometry_profiles.GeometryProfile",
    "builtins.object"
   ],
-  "prior_count": 11,
+  "prior_count": 7,
   "priors": {
-   "H0": {
-    "lower_limit": 50.0,
-    "type": "Uniform",
-    "upper_limit": 100.0
-   },
-   "Om0": {
-    "lower_limit": 0.1,
-    "type": "Uniform",
-    "upper_limit": 0.5
-   },
    "angle_pos": {
     "lower_limit": 0.0,
     "type": "Uniform",
@@ -8014,16 +7844,6 @@
     "lower_limit": 0.0,
     "type": "Uniform",
     "upper_limit": 100.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "sigma": {
     "lower_limit": 0.0,
@@ -8132,7 +7952,7 @@
  },
  "mp.dPIEMassSph": {
   "class_path": "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassSph",
-  "identifier": "35bf4c637900bc6abe5b2c9ce97e6905",
+  "identifier": "9e43a13e1d38d5ad78060cf614e1466d",
   "mro": [
    "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassSph",
    "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassB0Sph",
@@ -8143,18 +7963,8 @@
    "autogalaxy.profiles.geometry_profiles.GeometryProfile",
    "builtins.object"
   ],
-  "prior_count": 9,
+  "prior_count": 5,
   "priors": {
-   "H0": {
-    "lower_limit": 50.0,
-    "type": "Uniform",
-    "upper_limit": 100.0
-   },
-   "Om0": {
-    "lower_limit": 0.1,
-    "type": "Uniform",
-    "upper_limit": 0.5
-   },
    "centre.centre_0": {
     "mean": 0.0,
     "sigma": 0.1,
@@ -8174,16 +7984,6 @@
     "lower_limit": 0.0,
     "type": "Uniform",
     "upper_limit": 100.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    },
    "sigma": {
     "lower_limit": 0.0,
@@ -8349,7 +8149,7 @@
  },
  "mp.gNFWMCRLudlow": {
   "class_path": "autogalaxy.profiles.mass.dark.gnfw_mcr.gNFWMCRLudlow",
-  "identifier": "bc66bb9d7723c146d4b7fe117a465105",
+  "identifier": "300f024752bd74f27742258222a1e535",
   "mro": [
    "autogalaxy.profiles.mass.dark.gnfw_mcr.gNFWMCRLudlow",
    "autogalaxy.profiles.mass.dark.gnfw.gNFW",
@@ -8361,7 +8161,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 8,
+  "prior_count": 6,
   "priors": {
    "centre.centre_0": {
     "mean": 0.0,
@@ -8396,16 +8196,6 @@
     "lower_limit": 100000000.0,
     "type": "LogUniform",
     "upper_limit": 1000000000000000.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 1000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0, inner_slope: float = 1.0)"
@@ -8456,7 +8246,7 @@
  },
  "mp.gNFWVirialMassConcSph": {
   "class_path": "autogalaxy.profiles.mass.dark.gnfw_virial_mass_conc.gNFWVirialMassConcSph",
-  "identifier": "8053e9faa524ab0798a0701498a07a1e",
+  "identifier": "a72cf50c7ec2477dee7d7cd8820dee84",
   "mro": [
    "autogalaxy.profiles.mass.dark.gnfw_virial_mass_conc.gNFWVirialMassConcSph",
    "autogalaxy.profiles.mass.dark.gnfw.gNFWSph",
@@ -8469,7 +8259,7 @@
    "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
    "builtins.object"
   ],
-  "prior_count": 8,
+  "prior_count": 6,
   "priors": {
    "c_2": {
     "lower_limit": 1.0,
@@ -8500,16 +8290,6 @@
     "lower_limit": 100.0,
     "type": "Uniform",
     "upper_limit": 250.0
-   },
-   "redshift_object": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
-   },
-   "redshift_source": {
-    "lower_limit": 0.0,
-    "type": "Uniform",
-    "upper_limit": 1.0
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), log10m_vir: float = 12.0, c_2: float = 10.0, overdens: float = 0.0, redshift_object: float = 0.5, redshift_source: float = 1.0, inner_slope: float = 1.0)"

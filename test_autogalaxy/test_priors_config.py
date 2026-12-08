@@ -246,10 +246,76 @@ def test__every_prior_parameter_is_an_init_argument():
     )
 
 
+# Constructor arguments that are fixed model constants (cosmology and the
+# redshifts used to convert to physical units): `af.Model(profile)` must never
+# sample them unless a user sets a prior explicitly.
+CONSTANT_ARGUMENTS = ("H0", "Om0", "redshift_object", "redshift_source")
+
+
+def test__cosmology_and_redshift_arguments_are_constant_at_constructor_default():
+    misses = []
+
+    for path, relative, key, block in prior_blocks():
+        suffix = class_path_suffix(relative, key)
+
+        if suffix in ALLOWLIST or not isinstance(block, dict):
+            continue
+
+        for parameter in CONSTANT_ARGUMENTS:
+            if parameter not in block:
+                continue
+
+            prior = block[parameter]
+            location = f"{path.relative_to(PRIORS_PATH)} :: {key} :: {parameter}"
+
+            if not isinstance(prior, dict) or prior.get("type") != "Constant":
+                misses.append(f"{location} (prior is not `type: Constant`)")
+                continue
+
+            for name in matching_classes(suffix):
+                signature = inspect.signature(class_census()[name].__init__)
+                argument = signature.parameters.get(parameter)
+
+                if argument is None or argument.default is argument.empty:
+                    continue
+
+                if prior.get("value") != argument.default:
+                    misses.append(
+                        f"{location} (value {prior.get('value')} differs from "
+                        f"{name} default {argument.default})"
+                    )
+
+    assert not misses, (
+        "Cosmology / redshift constructor arguments must be `type: Constant` at "
+        "the constructor default:\n  " + "\n  ".join(misses)
+    )
+
+
+def test__dpie_mass_sph_model_has_no_free_cosmology_or_redshift():
+    # Use the packaged defaults rather than the suite's test config overrides.
+    original_configs = conf.instance.configs.copy()
+    conf.instance.push(new_path=PRIORS_PATH.parent)
+    try:
+        model = af.Model(ag.mp.dPIEMassSph)
+
+        # centre (x2), sigma, r_core, r_cut.
+        assert model.prior_count == 5
+
+        instance = model.instance_from_prior_medians()
+
+        assert instance.H0 == 67.66
+        assert instance.Om0 == 0.30966
+        assert instance.redshift_object == 0.5
+        assert instance.redshift_source == 1.0
+    finally:
+        conf.instance.configs = original_configs
+
+
 def test__nfw_truncated_mcr_scatter_ludlow_sph_model_resolves():
     model = af.Model(ag.mp.NFWTruncatedMCRScatterLudlowSph)
 
-    assert model.prior_count == 6
+    # centre (x2), mass_at_200, scatter_sigma; the redshifts are Constant.
+    assert model.prior_count == 4
 
     model.instance_from_prior_medians()
 

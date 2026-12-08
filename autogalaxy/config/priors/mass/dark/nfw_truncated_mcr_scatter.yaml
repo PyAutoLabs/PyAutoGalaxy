@@ -30,25 +30,11 @@ NFWTruncatedMCRScatterLudlowSph:
       lower: 0.0
       upper: inf
   redshift_object:
-    type: Uniform
-    lower_limit: 0.0
-    upper_limit: 1.0
-    width_modifier:
-      type: Relative
-      value: 0.5
-    limits:
-      lower: 0.0
-      upper: inf
+    type: Constant
+    value: 0.5
   redshift_source:
-    type: Uniform
-    lower_limit: 0.0
-    upper_limit: 1.0
-    width_modifier:
-      type: Relative
-      value: 0.5
-    limits:
-      lower: 0.0
-      upper: inf
+    type: Constant
+    value: 1.0
   scatter_sigma:
     type: Gaussian
     mean: 0.0

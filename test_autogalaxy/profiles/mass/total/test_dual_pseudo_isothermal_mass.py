@@ -391,14 +391,16 @@ def test__default_class__matches_from_lenstool_classmethod():
 
 def test__default_class__supports_model_composition():
     # Fitting in Lenstool parameters: af.Model must resolve priors for every __init__
-    # arg from the config, and fixing the redshifts must leave the Lenstool free
-    # parameters (centre_0, centre_1, ellipticity, angle, sigma, r_core, r_cut).
+    # arg from the config. The redshifts and cosmology are Constant by default, so
+    # only the Lenstool free parameters remain (centre_0, centre_1, ellipticity,
+    # angle, sigma, r_core, r_cut), and setting them by hand still overrides the
+    # defaults.
 
     import autofit as af
 
     model = af.Model(ag.mp.dPIEMass)
 
-    assert model.prior_count == 11
+    assert model.prior_count == 7
 
     model.redshift_object = 0.5
     model.redshift_source = 2.0
@@ -411,10 +413,13 @@ def test__default_class__supports_model_composition():
 
     assert isinstance(instance, ag.mp.dPIEMass)
     assert instance.b0 > 0.0
+    assert instance.redshift_source == 2.0
+    assert instance.H0 == 70.0
+    assert instance.Om0 == 0.3
 
     model_sph = af.Model(ag.mp.dPIEMassSph)
 
-    assert model_sph.prior_count == 9
+    assert model_sph.prior_count == 5
 
 
 def test__ra_rs_have_notation_labels_not_the_first_letter_fallback():
