@@ -58,6 +58,221 @@ def _maybe_optional_dep_warn(import_name: str, feature_name: str) -> bool:
         return True
 
 
+class _Unfingerprintable(Exception):
+    """Raised while building a Hessian cache key when an input cannot be keyed exactly (the call is not cached)."""
+
+
+# Attributes that never change a deflection angle: model-object bookkeeping (``af.ModelObject`` ``id`` and
+# ``_label``) and memo caches filled in as a side effect of a calculation (``_dist_cache`` of the cosmology).
+# Leaving them out of the key lets equal mass objects built separately share a cached Hessian.
+_FINGERPRINT_SKIP_ATTRIBUTES = frozenset({"id", "_label", "_dist_cache"})
+
+# Arrays up to this many bytes are keyed by their bytes, larger ones by a BLAKE2b digest of them.
+_FINGERPRINT_INLINE_BYTES = 1024
+
+
+def _is_jax_tracer(value) -> bool:
+    """True if ``value`` is a JAX tracer (inside ``jax.jit`` / ``grad`` / ``vmap``). JAX is not imported here."""
+    jax = __import__("sys").modules.get("jax")
+    if jax is None:
+        return False
+    return isinstance(value, jax.core.Tracer)
+
+
+def _has_slot_attributes(cls) -> bool:
+    """True if ``cls`` keeps instance state in ``__slots__`` (outside ``__dict__``)."""
+    for klass in cls.__mro__:
+        slots = klass.__dict__.get("__slots__", ())
+        if isinstance(slots, str):
+            slots = (slots,)
+        if any(slot not in ("__dict__", "__weakref__") for slot in slots):
+            return True
+    return False
+
+
+def _array_fingerprint(values) -> tuple:
+    values = np.ascontiguousarray(values)
+    if values.dtype.hasobject:
+        raise _Unfingerprintable("object array")
+    data = values.tobytes()
+    if len(data) > _FINGERPRINT_INLINE_BYTES:
+        import hashlib
+
+        data = hashlib.blake2b(data, digest_size=32).digest()
+    return ("ndarray", values.dtype.str, values.shape, data)
+
+
+def _content_fingerprint(value, _active=None, _budget=None) -> tuple:
+    """
+    Returns a hashable key that is equal for two values if and only if they hold exactly the same content.
+
+    Floats are keyed by ``float.hex`` (so ``0.0`` and ``-0.0`` differ and NaN equals NaN), numbers keep their
+    type, arrays are keyed by dtype, shape and bytes, and objects by their class and every attribute in their
+    ``__dict__`` (except the bookkeeping attributes in ``_FINGERPRINT_SKIP_ATTRIBUTES``). Anything that cannot be
+    keyed exactly (a JAX tracer, a function, an object without ``__dict__``, a reference cycle, ...) raises
+    ``_Unfingerprintable``, and the caller then does not cache.
+    """
+    if _active is None:
+        _active = set()
+        _budget = [200_000]
+
+    _budget[0] -= 1
+    if _budget[0] < 0:
+        raise _Unfingerprintable("object too large to fingerprint")
+
+    if value is None or isinstance(value, (bool, str, bytes)):
+        return (type(value).__name__, value)
+    if isinstance(value, float):
+        return ("float", float.hex(value))
+    if isinstance(value, int):
+        return ("int", value)
+    if isinstance(value, complex):
+        return ("complex", float.hex(value.real), float.hex(value.imag))
+    if isinstance(value, np.generic):
+        return ("np", value.dtype.str, value.tobytes())
+    if isinstance(value, np.ndarray):
+        return _array_fingerprint(value)
+    if _is_jax_tracer(value):
+        raise _Unfingerprintable("JAX tracer")
+    if type(value).__module__.split(".")[0] in ("jax", "jaxlib"):
+        if hasattr(value, "shape") and hasattr(value, "dtype"):
+            return ("jax",) + _array_fingerprint(np.asarray(value))
+        raise _Unfingerprintable(f"JAX object {type(value)}")
+    if isinstance(value, type(np)):
+        return ("module", value.__name__)
+
+    if id(value) in _active:
+        raise _Unfingerprintable("reference cycle")
+    _active.add(id(value))
+    try:
+        if isinstance(value, (list, tuple)):
+            return (type(value).__name__,) + tuple(
+                _content_fingerprint(v, _active, _budget) for v in value
+            )
+        if isinstance(value, dict):
+            items = []
+            for k, v in value.items():
+                if not isinstance(k, (str, int)):
+                    raise _Unfingerprintable("dict key")
+                items.append((type(k).__name__, k, _content_fingerprint(v, _active, _budget)))
+            return ("dict", tuple(sorted(items, key=lambda item: (item[0], str(item[1])))))
+        if callable(value) or isinstance(value, type):
+            raise _Unfingerprintable(f"callable {type(value)}")
+        attributes = getattr(value, "__dict__", None)
+        if attributes is None or _has_slot_attributes(type(value)):
+            raise _Unfingerprintable(f"state outside __dict__ {type(value)}")
+        cls = type(value)
+        return (
+            "object",
+            cls.__module__,
+            cls.__qualname__,
+            tuple(
+                (name, _content_fingerprint(attributes[name], _active, _budget))
+                for name in sorted(attributes)
+                if name not in _FINGERPRINT_SKIP_ATTRIBUTES
+            ),
+        )
+    finally:
+        _active.discard(id(value))
+
+
+def _callable_fingerprint(func) -> tuple:
+    """
+    The content key of a ``LensCalc`` deflection callable: a bound method keyed by its function and the content of
+    the object it is bound to (a mass profile, galaxy, galaxies or tracer), a ``functools.partial`` (the
+    multi-plane ``deflections_between_planes_from`` with ``plane_i`` / ``plane_j``) by that plus its bound
+    arguments. Any other callable (a lambda, a closure) cannot be keyed and raises ``_Unfingerprintable``.
+    """
+    from functools import partial
+
+    if isinstance(func, partial):
+        return (
+            "partial",
+            _callable_fingerprint(func.func),
+            _content_fingerprint(func.args),
+            _content_fingerprint(dict(func.keywords)),
+        )
+    owner = getattr(func, "__self__", None)
+    function = getattr(func, "__func__", None)
+    if owner is None or function is None or isinstance(owner, type(np)):
+        raise _Unfingerprintable(f"deflection callable {func!r}")
+    return (
+        "method",
+        function.__module__,
+        function.__qualname__,
+        _content_fingerprint(owner),
+    )
+
+
+class _HessianCache:
+    """
+    A small least-recently-used cache of ``LensCalc.hessian_from`` results, keyed on content (see
+    ``LensCalc._hessian_cache_key``).
+
+    Visualization asks for the same Hessian many times through different ``LensCalc`` objects: every
+    ``subplot_tracer`` of the same tracer builds a new one for its critical curves (a 10^6-point
+    calculation on a cluster), and a point fit computes the Hessian at its observed positions once for the
+    precision tensor and again for the magnifications, in ``visualize`` and again in ``visualize_combined``.
+    Keying on the mass object's content rather than on the ``LensCalc`` object lets all of these share one
+    calculation, with bit-identical results.
+
+    It is bounded both by entry count and by bytes: one 10^6-point Hessian is 32 MB, while a Hessian at a
+    handful of observed positions is a few hundred bytes. A result larger than ``max_bytes`` is not cached.
+    """
+
+    def __init__(self, max_entries: int = 64, max_bytes: int = 128 * 1024**2):
+        from collections import OrderedDict
+
+        self.max_entries = max_entries
+        self.max_bytes = max_bytes
+        self._entries = OrderedDict()
+        self._bytes = 0
+        self.hits = 0
+        self.misses = 0
+
+    def __len__(self):
+        return len(self._entries)
+
+    @property
+    def nbytes(self) -> int:
+        return self._bytes
+
+    def clear(self):
+        self._entries.clear()
+        self._bytes = 0
+        self.hits = 0
+        self.misses = 0
+
+    def get(self, key):
+        entry = self._entries.get(key)
+        if entry is None:
+            self.misses += 1
+            return None
+        self._entries.move_to_end(key)
+        self.hits += 1
+        return entry[0]
+
+    def put(self, key, hessian):
+        size = int(sum(getattr(component, "nbytes", 0) for component in hessian))
+        if size > self.max_bytes:
+            return
+        if key in self._entries:
+            self._bytes -= self._entries.pop(key)[1]
+        self._entries[key] = (hessian, size)
+        self._bytes += size
+        while len(self._entries) > self.max_entries or self._bytes > self.max_bytes:
+            _, (_, evicted) = self._entries.popitem(last=False)
+            self._bytes -= evicted
+
+
+_hessian_cache = _HessianCache()
+
+
+def hessian_cache_clear():
+    """Empty the content-keyed ``LensCalc.hessian_from`` cache (see ``_HessianCache``)."""
+    _hessian_cache.clear()
+
+
 def grid_scaled_2d_for_marching_squares_from(
     grid_pixels_2d: aa.Grid2D,
     shape_native: Tuple[int, int],
@@ -514,10 +729,85 @@ class LensCalc:
         xp
             The array module (``numpy`` or ``jax.numpy``). Controls which computational path is
             used and the type of the returned arrays.
+
+        Results computed from concrete inputs are kept in a small content-keyed cache (``_HessianCache``), so a
+        repeat call for the same mass object content, ``LensCalc`` configuration, grid and ``xp`` -- even through
+        a different ``LensCalc`` or a separately built but equal mass object -- returns the same values without
+        recomputing them. Under ``jax.jit`` / ``grad`` / ``vmap`` (any JAX tracer in the inputs or outputs) the
+        cache is bypassed entirely. NumPy results are returned as fresh copies, so callers may modify them.
         """
+        key = self._hessian_cache_key(grid=grid, xp=xp)
+
+        if key is not None:
+            cached = _hessian_cache.get(key)
+            if cached is not None:
+                return self._hessian_cache_output(cached, xp=xp)
+
         if xp is np:
-            return self._hessian_via_richardson(grid=grid)
-        return self._hessian_via_jax(grid=grid, xp=xp)
+            hessian = self._hessian_via_richardson(grid=grid)
+        else:
+            hessian = self._hessian_via_jax(grid=grid, xp=xp)
+
+        if key is not None and not any(_is_jax_tracer(component) for component in hessian):
+            stored = tuple(
+                np.array(component, copy=True) if xp is np else component
+                for component in hessian
+            )
+            _hessian_cache.put(key, stored)
+            return self._hessian_cache_output(stored, xp=xp)
+
+        return hessian
+
+    @staticmethod
+    def _hessian_cache_output(hessian: Tuple, xp) -> Tuple:
+        """Return a cached Hessian: NumPy components as copies (callers may modify them), JAX arrays as they are."""
+        if xp is np:
+            return tuple(np.array(component, copy=True) for component in hessian)
+        return hessian
+
+    def _hessian_cache_key(self, grid, xp) -> Optional[tuple]:
+        """
+        The content key of a ``hessian_from`` call, or ``None`` if the call must not be cached.
+
+        The key holds the ``LensCalc`` class, the content of the deflection callable (the class and every
+        parameter of the mass object it is bound to -- each mass-profile parameter, galaxy redshift, the
+        cosmology and the plane structure of a tracer -- plus the bound ``plane_i`` / ``plane_j`` of a multi-plane
+        ``LensCalc``), the grid (class, coordinate values, pixel scales, shape and origin) and ``xp``. ``None`` is
+        returned when any of these holds a JAX tracer, or anything that cannot be keyed exactly.
+        """
+        values = grid.array if hasattr(grid, "array") else grid
+
+        if _is_jax_tracer(values) or _is_jax_tracer(grid):
+            return None
+
+        try:
+            grid_key = (
+                type(grid).__module__,
+                type(grid).__qualname__,
+                _content_fingerprint(np.asarray(values)),
+                _content_fingerprint(self._grid_attribute(grid, "pixel_scales")),
+                _content_fingerprint(self._grid_attribute(grid, "shape_native")),
+                _content_fingerprint(self._grid_attribute(grid, "origin")),
+            )
+            return (
+                type(self).__module__,
+                type(self).__qualname__,
+                _callable_fingerprint(self.deflections_yx_2d_from),
+                grid_key,
+                getattr(xp, "__name__", repr(xp)),
+            )
+        except _Unfingerprintable:
+            return None
+
+    @staticmethod
+    def _grid_attribute(grid, name):
+        try:
+            value = getattr(grid, name, None)
+        except Exception:
+            return None
+        if value is None:
+            return None
+        return tuple(value) if isinstance(value, (list, tuple)) else value
 
     def _hessian_via_richardson(
         self,
