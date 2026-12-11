@@ -161,6 +161,9 @@ class LensCalc:
         # repeat zero_contour calls reuse JAX's compile cache, since that
         # cache is keyed on callable identity.
         self._zero_contour_cache: dict = {}
+        # The last NumPy Hessian computed on an evaluation grid, stored as
+        # (key, grid values, hessian); see ``_eigen_value_hessian_from``.
+        self._evaluation_grid_hessian: Optional[tuple] = None
 
     @classmethod
     def from_mass_obj(cls, mass_obj):
@@ -305,13 +308,16 @@ class LensCalc:
             and ``shear_yx_2d_via_hessian_from``. When ``xp`` is not ``numpy`` the result is a raw array rather
             than an ``aa.Array2D`` wrapper.
         """
-        convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
-        shear_yx = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
-
         if xp is np:
+            convergence, shear_yx = self._convergence_and_shear_for_eigen_values_from(
+                grid=grid
+            )
             return aa.Array2D(
                 values=1 - convergence - shear_yx.magnitudes, mask=grid.mask
             )
+
+        convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
+        shear_yx = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
         magnitudes = xp.sqrt(shear_yx[:, 0] ** 2 + shear_yx[:, 1] ** 2)
         return 1 - convergence - magnitudes
 
@@ -330,15 +336,79 @@ class LensCalc:
             and ``shear_yx_2d_via_hessian_from``. When ``xp`` is not ``numpy`` the result is a raw array rather
             than an ``aa.Array2D`` wrapper.
         """
-        convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
-        shear = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
-
         if xp is np:
+            convergence, shear = self._convergence_and_shear_for_eigen_values_from(
+                grid=grid
+            )
             return aa.Array2D(
                 values=1 - convergence + shear.magnitudes, mask=grid.mask
             )
+
+        convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
+        shear = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
         magnitudes = xp.sqrt(shear[:, 0] ** 2 + shear[:, 1] ** 2)
         return 1 - convergence + magnitudes
+
+    def _eigen_value_hessian_from(self, grid) -> Tuple:
+        """
+        Returns the NumPy Hessian used by the eigen values, reusing it on a repeated evaluation grid.
+
+        A critical-curve figure asks for the tangential curve, the radial-curve area, the radial curve and
+        both caustics. Each goes through the ``evaluation_grid`` decorator, which builds a new (but equal)
+        grid every call, and each needs the same Hessian. On a cluster-scale lens that Hessian is a
+        10^6-point adaptive finite-difference calculation taking minutes, so this instance keeps the last one
+        computed on an evaluation grid and returns it when the next evaluation grid has the same shape,
+        pixel scales, origin and coordinate values.
+
+        Only grids flagged ``is_evaluation_grid`` are cached, so every other call goes straight to
+        ``hessian_from``. The JAX path never comes here. The cache is per ``LensCalc`` instance; as the
+        instance captures the mass object's deflection callable, build a new ``LensCalc`` if the mass
+        object's parameters change.
+
+        The cached arrays are returned as they are, so callers must not modify them in place.
+        """
+        if not getattr(grid, "is_evaluation_grid", False):
+            return self.hessian_from(grid=grid, xp=np)
+
+        key = (
+            tuple(grid.shape_native),
+            tuple(grid.pixel_scales),
+            tuple(grid.origin),
+        )
+        values = np.asarray(grid.array)
+
+        if self._evaluation_grid_hessian is not None:
+            cached_key, cached_values, cached_hessian = self._evaluation_grid_hessian
+            if cached_key == key and np.array_equal(cached_values, values):
+                return cached_hessian
+
+        hessian = self.hessian_from(grid=grid, xp=np)
+        self._evaluation_grid_hessian = (key, values.copy(), hessian)
+        return hessian
+
+    def _convergence_and_shear_for_eigen_values_from(self, grid):
+        """
+        Returns the convergence and shear the NumPy eigen values need, from a single Hessian.
+
+        The arithmetic and the returned types are exactly those of ``convergence_2d_via_hessian_from`` and
+        ``shear_yx_2d_via_hessian_from`` with ``xp=np``, so the eigen values are bit-identical to computing
+        the two separately, but the Hessian is computed once instead of twice (and reused across calls on
+        the same evaluation grid, see ``_eigen_value_hessian_from``).
+        """
+        hessian_yy, hessian_xy, hessian_yx, hessian_xx = self._eigen_value_hessian_from(
+            grid=grid
+        )
+
+        convergence = aa.ArrayIrregular(values=0.5 * (hessian_yy + hessian_xx))
+
+        gamma_1 = 0.5 * (hessian_xx - hessian_yy)
+        gamma_2 = hessian_xy
+
+        shear_yx = ShearYX2DIrregular(
+            values=np.stack([gamma_2, gamma_1], axis=-1), grid=grid
+        )
+
+        return convergence, shear_yx
 
     def magnification_2d_from(self, grid, xp=np) -> aa.Array2D:
         """
@@ -1148,18 +1218,9 @@ class LensCalc:
             grid=grid, pixel_scale=pixel_scale
         )
 
-        tangential_caustic_list = []
-
-        for tangential_critical_curve in tangential_critical_curve_list:
-            deflections_critical_curve = self.deflections_yx_2d_from(
-                grid=tangential_critical_curve
-            )
-
-            tangential_caustic_list.append(
-                tangential_critical_curve - deflections_critical_curve
-            )
-
-        return tangential_caustic_list
+        return self._caustic_list_from(
+            critical_curve_list=tangential_critical_curve_list
+        )
 
     @evaluation_grid
     def radial_caustic_list_from(
@@ -1190,18 +1251,34 @@ class LensCalc:
             grid=grid, pixel_scale=pixel_scale
         )
 
-        radial_caustic_list = []
+        return self._caustic_list_from(critical_curve_list=radial_critical_curve_list)
 
-        for radial_critical_curve in radial_critical_curve_list:
+    def _caustic_list_from(
+        self, critical_curve_list: List[aa.Grid2DIrregular]
+    ) -> List[aa.Grid2DIrregular]:
+        """
+        Returns the caustics of a list of critical curves, by ray-tracing each curve to the source plane.
+
+        Each caustic is ``critical_curve - deflections(critical_curve)``. ``tangential_caustic_list_from`` and
+        ``radial_caustic_list_from`` use it, and so does a plotter that already has the critical curves and
+        should not find them again.
+
+        Parameters
+        ----------
+        critical_curve_list
+            The image-plane critical curves, as returned by ``tangential_critical_curve_list_from`` or
+            ``radial_critical_curve_list_from``.
+        """
+        caustic_list = []
+
+        for critical_curve in critical_curve_list:
             deflections_critical_curve = self.deflections_yx_2d_from(
-                grid=radial_critical_curve
+                grid=critical_curve
             )
 
-            radial_caustic_list.append(
-                radial_critical_curve - deflections_critical_curve
-            )
+            caustic_list.append(critical_curve - deflections_critical_curve)
 
-        return radial_caustic_list
+        return caustic_list
 
     @evaluation_grid
     def radial_critical_curve_area_list_from(
