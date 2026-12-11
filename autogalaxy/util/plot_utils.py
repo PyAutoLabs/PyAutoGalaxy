@@ -493,6 +493,71 @@ def _caustics_from(mass_obj, grid):
     return tan_ca, rad_ca
 
 
+def _critical_curves_and_caustics_from(mass_obj, grid):
+    """Compute the critical curves and caustics of a mass object together, from one ``LensCalc``.
+
+    Returns exactly what ``_critical_curves_from(mass_obj, grid)`` followed by
+    ``_caustics_from(mass_obj, grid)`` return, but on the default
+    ``"marching_squares"`` path it computes the lensing Hessian once instead of
+    once per curve:
+
+    - one ``LensCalc`` is shared, so its evaluation-grid Hessian cache serves the
+      tangential curve, the radial curve and the radial-curve area check;
+    - the caustics are traced from the critical curves already found
+      (``critical_curve - deflections(critical_curve)``), not found again.
+
+    As in ``_critical_curves_from``, the radial critical curves are ``None``
+    unless at least one radial critical-curve area exceeds the grid pixel scale.
+    As in ``_caustics_from``, the radial caustics are traced from every radial
+    critical curve, without that check.
+
+    The ``"zero_contour"`` path calls the same four methods the two separate
+    helpers call, on the one ``LensCalc``. With ``PYAUTO_FAST_PLOTS=1`` all four
+    are empty lists.
+
+    Parameters
+    ----------
+    mass_obj
+        Any object understood by ``LensCalc.from_mass_obj`` (e.g. a
+        :class:`~autogalaxy.galaxy.galaxies.Galaxies` or autolens ``Tracer``).
+    grid : aa.type.Grid2DLike
+        Evaluation grid (used only for the ``"marching_squares"`` path).
+
+    Returns
+    -------
+    tuple[list, list or None, list, list]
+        ``(tangential_critical_curves, radial_critical_curves,
+        tangential_caustics, radial_caustics)``.
+    """
+    if os.environ.get("PYAUTO_FAST_PLOTS") == "1":
+        return [], [], [], []
+
+    from autogalaxy.operate.lens_calc import LensCalc
+
+    od = LensCalc.from_mass_obj(mass_obj)
+    method = _critical_curves_method()
+
+    if method == "zero_contour":
+        tan_cc = od.tangential_critical_curve_list_via_zero_contour_from()
+        rad_cc = od.radial_critical_curve_list_via_zero_contour_from()
+        tan_ca = od.tangential_caustic_list_via_zero_contour_from()
+        rad_ca = od.radial_caustic_list_via_zero_contour_from()
+        return tan_cc, rad_cc, tan_ca, rad_ca
+
+    tan_cc = od.tangential_critical_curve_list_from(grid=grid)
+    rad_cc_all = od.radial_critical_curve_list_from(grid=grid)
+
+    rad_cc = None
+    rc_area = od.area_within_curve_list_from(curve_list=rad_cc_all)
+    if any(area > grid.pixel_scale for area in rc_area):
+        rad_cc = rad_cc_all
+
+    tan_ca = od._caustic_list_from(critical_curve_list=tan_cc)
+    rad_ca = od._caustic_list_from(critical_curve_list=rad_cc_all)
+
+    return tan_cc, rad_cc, tan_ca, rad_ca
+
+
 def _critical_curves_from(mass_obj, grid, tc=None, rc=None):
     """Compute tangential and radial critical curves for a mass object.
 
