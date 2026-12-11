@@ -5,6 +5,7 @@ import autoarray as aa
 from autonerves.fitsable import hdu_list_for_output_from
 from autoarray.plot import plot_visibilities_1d
 from autoarray.plot.utils import subplots, conf_subplot_figsize, tight_layout
+from autoarray.plot.utils import cb_unit_interferometer_dirty
 
 from autogalaxy.interferometer.fit_interferometer import FitInterferometer
 from autogalaxy.galaxy.plot import galaxies_plots
@@ -13,10 +14,11 @@ from autogalaxy.util.plot_utils import plot_array, _save_subplot
 
 def _natural_panels(fit: FitInterferometer, _pf):
     """
-    The natural-weighted dirty image, dirty model image and dirty residual map panels of a fit on an
-    array-free dataset (``fit.dataset.is_array_free``, built by ``Interferometer.from_stream`` /
-    ``from_sparse_terms``), which has no visibilities, transformer or visibility-space residuals: every
-    quantity is formed from the dataset's sparse terms and the fit's real-space model image.
+    The natural-weighted, normalised (Jy/beam) dirty image, dirty model image and dirty residual map panels
+    of a fit. On an array-free dataset (``fit.dataset.is_array_free``, built by ``Interferometer.from_stream``
+    / ``from_sparse_terms``), which has no visibilities, transformer or visibility-space residuals, every
+    quantity is formed from the dataset's sparse terms and the fit's real-space model image; on an in-memory
+    dataset from the visibilities.
     """
     return [
         (fit.dataset.dirty_image_natural, _pf("Dirty Image (Natural)")),
@@ -50,6 +52,7 @@ def _subplot_natural(
             title=title,
             colormap=colormap,
             use_log10=use_log10 if i < 2 else False,
+            cb_unit=cb_unit_interferometer_dirty(),
             ax=axes_flat[i],
         )
 
@@ -135,6 +138,11 @@ def subplot_fit_dirty_images(
     dirty signal-to-noise map, dirty model image, dirty residual map, dirty
     normalised residual map, and dirty chi-squared map.
 
+    The dirty images are naturally weighted and normalised (Jy/beam). The S/N and
+    normalised residual maps are divided by the dirty noise level
+    ``fit.dirty_noise_level`` (S/N per beam; pure noise has unit rms), and the
+    chi-squared map is the normalised residual map squared.
+
     On an array-free dataset (``fit.dataset.is_array_free``) the unweighted dirty images cannot be formed,
     so the natural-weighted dirty image, dirty model image and dirty residual map are plotted instead.
 
@@ -165,13 +173,15 @@ def subplot_fit_dirty_images(
         )
 
     _pf = (lambda t: f"{title_prefix.rstrip()} {t}") if title_prefix else (lambda t: t)
+    dirty_unit = cb_unit_interferometer_dirty()
+    dirty_normalized_residual_map = fit.dirty_normalized_residual_map
     panels = [
-        (fit.dirty_image, _pf("Dirty Image"), None),
-        (fit.dirty_signal_to_noise_map, _pf("Dirty Signal-To-Noise Map"), None),
-        (fit.dirty_model_image, _pf("Dirty Model Image"), None),
-        (fit.dirty_residual_map, _pf("Dirty Residual Map"), None),
-        (fit.dirty_normalized_residual_map, _pf("Dirty Normalized Residual Map"), r"$\sigma$"),
-        (fit.dirty_chi_squared_map, _pf("Dirty Chi-Squared Map"), r"$\chi^2$"),
+        (fit.dataset.dirty_image_natural, _pf("Dirty Image"), dirty_unit),
+        (fit.dirty_signal_to_noise_map, _pf("Dirty Signal-To-Noise Map"), ""),
+        (fit.dirty_model_image_natural, _pf("Dirty Model Image"), dirty_unit),
+        (fit.dirty_residual_map_natural, _pf("Dirty Residual Map"), dirty_unit),
+        (dirty_normalized_residual_map, _pf("Dirty Normalized Residual Map"), r"$\sigma$"),
+        (dirty_normalized_residual_map**2.0, _pf("Dirty Chi-Squared Map"), r"$\chi^2$"),
     ]
     n = len(panels)
     fig, axes = subplots(1, n, figsize=conf_subplot_figsize(1, n))
@@ -209,9 +219,9 @@ def subplot_fit_real_space(
       grid.
     - **With pixelization**: shows three dirty-image panels (dirty image, dirty
       model image, dirty residual map), which are the best real-space
-      representation available when a pixelized source is used. On an array-free
-      dataset these are the natural-weighted dirty image, dirty model image and
-      dirty residual map.
+      representation available when a pixelized source is used. These are the
+      naturally weighted, normalised (Jy/beam) dirty images, on in-memory and
+      array-free datasets alike.
 
     Parameters
     ----------
@@ -241,14 +251,7 @@ def subplot_fit_real_space(
         )
     else:
         _pf = (lambda t: f"{title_prefix.rstrip()} {t}") if title_prefix else (lambda t: t)
-        if fit.dataset.is_array_free:
-            panels = _natural_panels(fit=fit, _pf=_pf)
-        else:
-            panels = [
-                (fit.dirty_image, _pf("Dirty Image")),
-                (fit.dirty_model_image, _pf("Dirty Model Image")),
-                (fit.dirty_residual_map, _pf("Dirty Residual Map")),
-            ]
+        panels = _natural_panels(fit=fit, _pf=_pf)
         n = len(panels)
         fig, axes = subplots(1, n, figsize=conf_subplot_figsize(1, n))
         axes_flat = list(axes.flatten())
@@ -258,6 +261,7 @@ def subplot_fit_real_space(
                 title=title,
                 colormap=colormap,
                 use_log10=use_log10,
+                cb_unit=cb_unit_interferometer_dirty(),
                 ax=axes_flat[i],
             )
         tight_layout()
