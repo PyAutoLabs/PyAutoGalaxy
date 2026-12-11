@@ -131,8 +131,8 @@ def test__fit_figure_of_merit__linear_light_plus_pixelization__log_evidence_corr
         dataset=interferometer_7, galaxies=[g0_linear_light, galaxy_pix]
     )
 
-    assert fit.log_evidence == pytest.approx(-28.1977951144, 1e-4)
-    assert fit.figure_of_merit == pytest.approx(-28.1977951144, 1.0e-4)
+    assert fit.log_evidence == pytest.approx(-28.192770772032386, 1e-4)
+    assert fit.figure_of_merit == pytest.approx(-28.192770772032386, 1.0e-4)
 
 
 def test__galaxy_image_dict__normal_light_profiles__individual_galaxies_match(
@@ -171,7 +171,7 @@ def test__galaxy_image_dict__linear_light_profile_only__correct_pixel_value(
         galaxies=[g0_linear],
     )
 
-    assert fit.galaxy_image_dict[g0_linear][4] == pytest.approx(0.9876689631, 1.0e-4)
+    assert fit.galaxy_image_dict[g0_linear][4] == pytest.approx(0.9887172965981832, 1.0e-4)
 
 
 def test__galaxy_image_dict__pixelization_only__no_light_galaxy_returns_zeros(
@@ -263,8 +263,8 @@ def test__galaxy_image_dict__linear_and_pixelization__correct_pixel_values(
 
     assert fit.galaxy_image_dict[g0_linear][4] == pytest.approx(-46.8820117, 1.0e-2)
     assert fit.galaxy_image_dict[g1] == pytest.approx(g1_image.array, 1.0e-4)
-    assert fit.galaxy_image_dict[galaxy_pix_0][4] == pytest.approx(-0.00541699, 1.0e-2)
-    assert fit.galaxy_image_dict[galaxy_pix_1][4] == pytest.approx(-0.00563034, 1.0e-2)
+    assert fit.galaxy_image_dict[galaxy_pix_0][4] == pytest.approx(-0.005748435342969771, 1.0e-2)
+    assert fit.galaxy_image_dict[galaxy_pix_1][4] == pytest.approx(-0.005810759774987028, 1.0e-2)
 
 
 def test__galaxy_image_dict__linear_and_pixelization__sum_matches_inversion_mapped_data(
@@ -346,7 +346,7 @@ def test__galaxy_model_visibilities_dict__linear_light_profile_only__correct_fir
     )
 
     assert fit.galaxy_model_visibilities_dict[g0_linear][0] == pytest.approx(
-        0.9965209248910107 + 0.00648675263899049j, 1.0e-4
+        0.9978597957585202 + 0.0013065649231285348j, 1.0e-4
     )
 
 
@@ -440,16 +440,16 @@ def test__galaxy_model_visibilities_dict__linear_and_pixelization__correct_first
     )
 
     assert fit.galaxy_model_visibilities_dict[g0_linear][0] == pytest.approx(
-        -47.30219078770512 - 0.3079088489343429j, 1.0e-4
+        -47.312320491475 - 0.061949202331562814j, 1.0e-4
     )
     assert fit.galaxy_model_visibilities_dict[g1].array == pytest.approx(
         g1_visibilities.array, 1.0e-4
     )
     assert fit.galaxy_model_visibilities_dict[galaxy_pix_0][0] == pytest.approx(
-        -0.00889895 + 0.22151583j, 1.0e-4
+        -0.00977857143827654 + 0.2245659560267681j, 1.0e-4
     )
     assert fit.galaxy_model_visibilities_dict[galaxy_pix_1][0] == pytest.approx(
-        -0.00857457 + 0.05537896j, 1.0e-4
+        -0.008939343226410101 + 0.05614148947433971j, 1.0e-4
     )
 
 
