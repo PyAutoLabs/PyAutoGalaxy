@@ -274,6 +274,10 @@ def galaxy_snr_maps_from(result) -> Dict[str, aa.Array2D]:
     Returns each galaxy's signal-to-noise (S/N) map from a previous fit: the data minus the model images of every
     other galaxy, divided by the noise map, with negative values set to 0 and no other floor.
 
+    For an interferometer fit, which has no per-pixel image-plane noise map, each map is instead the galaxy's
+    model image rescaled so its peak equals the peak of the galaxy's dirty matched-filter S/N (S/N per synthesised
+    beam), from `FitInterferometer.galaxy_signal_to_noise_map_dict`.
+
     This is the input the `HilbertSNR` image mesh and `soft_snr_maps_from` expect. It is
     ``galaxy_name_image_dict_via_result_from(result=result, minimum_percent=0.0)``: the same maps the default adapt
     images are built from (and cached as ``files/galaxy_images_snr.fits``), before the 1% minimum-percent floor,
@@ -487,6 +491,13 @@ class AdaptImages:
         This is the recommended set-up with `HilbertSNR`. For the older peak-normalised set-up (`Hilbert` with
         ``weight_power`` / ``weight_floor`` on the floored S/N map), build `AdaptImages` directly from
         `galaxy_name_image_dict_via_result_from`.
+
+        It works for imaging and interferometer results alike. For an interferometer fit each galaxy's S/N map is
+        its real-space model image rescaled so its peak equals the peak of its dirty matched-filter S/N (the
+        naturally weighted dirty image of its model visibilities divided by the dirty noise level
+        `1 / sqrt(sum_k 1 / sigma_k^2)`, i.e. S/N per synthesised beam; see
+        `FitInterferometer.galaxy_signal_to_noise_map_dict`). The maps are then in absolute S/N, as `HilbertSNR`
+        and `soft_snr_maps_from` expect, so no S/N clip is needed.
 
         Parameters
         ----------

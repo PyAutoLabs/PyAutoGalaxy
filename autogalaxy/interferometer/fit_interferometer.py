@@ -246,6 +246,73 @@ def _require_transformer(fit, quantity: str):
         )
 
 
+def galaxy_dirty_signal_to_noise_map_from(fit, galaxy, image) -> aa.Array2D:
+    """
+    Returns the dirty matched-filter signal-to-noise map of one galaxy of an interferometer fit: the naturally
+    weighted, normalised dirty image (Jy/beam) of the galaxy's model visibilities divided by the dirty noise
+    level `fit.dirty_noise_level` (`1 / sqrt(sum_k 1 / sigma_k^2)`).
+
+    On a dataset with a transformer it is formed from `fit.galaxy_model_visibilities_dict[galaxy]`; on an
+    array-free dataset (no transformer) from the galaxy's real-space `image` with the dataset's `sparse_operator`
+    (`aa.fit.fit_interferometer.dirty_model_image_natural_from`), which is the same quantity.
+    """
+    if fit.dataset.transformer is not None:
+        dirty_image = aa.dataset.interferometer.dataset.dirty_image_natural_from(
+            visibilities=fit.galaxy_model_visibilities_dict[galaxy],
+            noise_map=fit.dataset.noise_map,
+            transformer=fit.dataset.transformer,
+        )
+    else:
+        dirty_image = aa.fit.fit_interferometer.dirty_model_image_natural_from(
+            dataset=fit.dataset, image=image
+        )
+
+    return dirty_image / fit.dirty_noise_level
+
+
+def galaxy_signal_to_noise_map_dict_from(fit) -> Dict[Galaxy, aa.Array2D]:
+    """
+    Returns a dictionary associating every galaxy of an interferometer fit with its "Rpeak" signal-to-noise map:
+    the galaxy's real-space model image (`fit.galaxy_image_dict`) rescaled so its peak equals the peak of the
+    galaxy's dirty matched-filter S/N (`galaxy_dirty_signal_to_noise_map_from`),
+
+        snr_galaxy = image * max(dirty_snr_galaxy) / max(image)
+
+    An interferometer has no per-pixel image-plane noise map, so the S/N of a real-space image is not defined
+    pixel by pixel. The dirty matched-filter S/N (S/N per synthesised beam) is the standard radio detection
+    significance of the galaxy's emission, but it is blurred by the dirty beam and its sidelobes. This map keeps
+    the shape of the deconvolved model image and takes its absolute S/N scale from the dirty S/N peak, so the
+    absolute-S/N adapt schemes (`HilbertSNR`, `soft_snr_maps_from`) see the galaxy at the significance the data
+    detect it with (PyAutoArray#731).
+
+    A galaxy whose model image or dirty S/N has no positive peak (e.g. a galaxy with no light) gets a map of zeros.
+    """
+    galaxy_signal_to_noise_map_dict = {}
+
+    for galaxy, image in fit.galaxy_image_dict.items():
+        image_array = np.asarray(getattr(image, "array", image), dtype=np.float64)
+        image_peak = float(np.max(image_array)) if image_array.size else 0.0
+
+        if image_peak > 0.0:
+            dirty_snr = galaxy_dirty_signal_to_noise_map_from(
+                fit=fit, galaxy=galaxy, image=image
+            )
+            snr_peak = float(np.max(np.asarray(dirty_snr.array)))
+        else:
+            snr_peak = 0.0
+
+        if image_peak > 0.0 and snr_peak > 0.0:
+            values = image_array * (snr_peak / image_peak)
+        else:
+            values = np.zeros_like(image_array)
+
+        galaxy_signal_to_noise_map_dict[galaxy] = aa.Array2D(
+            values=values, mask=fit.dataset.real_space_mask
+        )
+
+    return galaxy_signal_to_noise_map_dict
+
+
 def _require_no_array_free_overrides(fit):
     """
     Raise a typed `aa.exc.DatasetException` when `fit`'s dataset is array-free (built by
@@ -634,6 +701,19 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
         )
 
     @property
+    def galaxy_signal_to_noise_map_dict(self) -> Dict[Galaxy, aa.Array2D]:
+        """
+        A dictionary which associates every galaxy with its signal-to-noise map, used by
+        `AdaptImages.from_result` (via `Result.subtracted_signal_to_noise_map_galaxy_dict`) to set up S/N adapt
+        images for an interferometer fit.
+
+        Each map is the galaxy's model image (`galaxy_image_dict`) rescaled so its peak equals the peak of the
+        galaxy's dirty matched-filter S/N (S/N per synthesised beam, `dirty_noise_level`); see
+        `galaxy_signal_to_noise_map_dict_from`.
+        """
+        return galaxy_signal_to_noise_map_dict_from(fit=self)
+
+    @property
     def model_image_natural(self) -> aa.Array2D:
         """
         The real-space model image `m` of the fit, on the dataset's `real_space_mask`: the image of every
@@ -668,10 +748,13 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
         `autoarray.fit.fit_interferometer.dirty_model_image_natural_from`).
 
         It is the model counterpart of the dataset's `dirty_image_natural` and needs no visibilities, so it is
-        how a fit on an array-free dataset is visualized. It is available on any dataset carrying a
-        `sparse_operator` (array-free, or in-memory after `apply_sparse_operator()`); otherwise it raises an
-        `aa.exc.DatasetException`.
+        how a fit on an array-free dataset is visualized. It uses the `sparse_operator` when the dataset carries one
+        (array-free, or in-memory after `apply_sparse_operator()`); otherwise it is formed from the model visibilities
+        with the dataset's transformer (`aa.FitInterferometer.dirty_model_image_natural`), the same image.
         """
+        if getattr(self.dataset, "sparse_operator", None) is None:
+            return super().dirty_model_image_natural
+
         return aa.fit.fit_interferometer.dirty_model_image_natural_from(
             dataset=self.dataset, image=self.model_image_natural
         )

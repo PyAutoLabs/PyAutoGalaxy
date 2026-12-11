@@ -4,6 +4,7 @@ import numpy as np
 import autofit as af
 import autoarray as aa
 import autogalaxy as ag
+from autogalaxy.interferometer.model.result import ResultInterferometer
 
 
 def test__instance_with_associated_adapt_images_from(masked_imaging_7x7):
@@ -444,3 +445,137 @@ def test__adapt_images_from_result(tmp_path):
         aa.image_mesh.soft_snr_map_from(np.clip(raw_source, 0.0, None)), 1.0e-12
     )
     assert set(adapt_images.galaxy_name_image_dict) == set(image_dict)
+
+
+class _StubInterferometerResult(ResultInterferometer):
+    """
+    An interferometer result whose maximum likelihood fit is given directly, so
+    `Result.subtracted_signal_to_noise_map_galaxy_dict` takes its interferometer branch
+    (`FitInterferometer.galaxy_signal_to_noise_map_dict`).
+    """
+
+    def __init__(self, fit, path_galaxy_tuples):
+        self._fit = fit
+        self._path_galaxy_tuples = path_galaxy_tuples
+        self.paths = _StubCachePaths(None)
+
+    @property
+    def max_log_likelihood_fit(self):
+        return self._fit
+
+    @property
+    def path_galaxy_tuples(self):
+        return self._path_galaxy_tuples
+
+    @property
+    def mask(self):
+        return self._fit.dataset.real_space_mask
+
+
+def _small_interferometer_fit():
+    mask = ag.Mask2D.circular(shape_native=(21, 21), pixel_scales=0.2, radius=1.9)
+
+    rng = np.random.default_rng(seed=2)
+    n_visibilities = 300
+    uv_wavelengths = rng.uniform(-2.0e5, 2.0e5, size=(n_visibilities, 2))
+    sigma = 0.05
+
+    lens = ag.Galaxy(
+        redshift=0.5,
+        bulge=ag.lp.Sersic(centre=(0.0, 0.0), intensity=0.5, effective_radius=0.3),
+    )
+    source = ag.Galaxy(
+        redshift=0.5,
+        bulge=ag.lp.Sersic(centre=(0.6, 0.4), intensity=0.2, effective_radius=0.4),
+    )
+    dark = ag.Galaxy(redshift=0.5)
+
+    model = ag.Interferometer(
+        data=ag.Visibilities(visibilities=np.zeros(n_visibilities, dtype=np.complex128)),
+        noise_map=ag.VisibilitiesNoiseMap(
+            visibilities=np.full(n_visibilities, sigma + 1j * sigma)
+        ),
+        uv_wavelengths=uv_wavelengths,
+        real_space_mask=mask,
+        transformer_class=ag.TransformerDFT,
+    )
+    galaxies = [lens, source, dark]
+    model_visibilities = ag.FitInterferometer(dataset=model, galaxies=galaxies).model_data
+
+    noise = sigma * (
+        rng.standard_normal(n_visibilities) + 1j * rng.standard_normal(n_visibilities)
+    )
+    dataset = ag.Interferometer(
+        data=ag.Visibilities(visibilities=model_visibilities.array + noise),
+        noise_map=model.noise_map,
+        uv_wavelengths=uv_wavelengths,
+        real_space_mask=mask,
+        transformer_class=ag.TransformerDFT,
+    )
+
+    return ag.FitInterferometer(dataset=dataset, galaxies=galaxies), lens, source, dark
+
+
+def test__interferometer_galaxy_signal_to_noise_map_dict__rpeak():
+    fit, lens, source, dark = _small_interferometer_fit()
+
+    snr_dict = fit.galaxy_signal_to_noise_map_dict
+
+    for galaxy in (lens, source):
+        image = np.asarray(fit.galaxy_image_dict[galaxy].array)
+        dirty_snr = aa.dataset.interferometer.dataset.dirty_image_natural_from(
+            visibilities=fit.galaxy_model_visibilities_dict[galaxy],
+            noise_map=fit.dataset.noise_map,
+            transformer=fit.dataset.transformer,
+        ).array / fit.dirty_noise_level
+
+        # The model image's shape, scaled so its peak is the dirty matched-filter S/N peak.
+        assert np.max(snr_dict[galaxy].array) == pytest.approx(np.max(dirty_snr), 1.0e-10)
+        assert snr_dict[galaxy].array == pytest.approx(
+            image * np.max(dirty_snr) / np.max(image), 1.0e-10
+        )
+
+    # A galaxy with no light has no positive peak: its map is zero.
+    assert np.all(snr_dict[dark].array == 0.0)
+
+
+def test__adapt_images_from_result__interferometer_fit():
+    fit, lens, source, dark = _small_interferometer_fit()
+
+    result = _StubInterferometerResult(
+        fit=fit,
+        path_galaxy_tuples=[
+            ("('galaxies', 'lens')", lens),
+            ("('galaxies', 'source')", source),
+        ],
+    )
+
+    image_mesh = ag.image_mesh.HilbertSNR(pixels=30)
+
+    adapt_images = ag.AdaptImages.from_result(
+        result=result, image_mesh={"source": image_mesh}
+    )
+
+    source_snr = fit.galaxy_signal_to_noise_map_dict[source]
+
+    assert set(adapt_images.galaxy_name_image_dict) == {
+        "('galaxies', 'lens')",
+        "('galaxies', 'source')",
+    }
+    assert adapt_images.galaxy_name_image_dict[
+        "('galaxies', 'source')"
+    ].array == pytest.approx(
+        aa.image_mesh.soft_snr_map_from(np.clip(source_snr.array, 0.0, None)), 1.0e-10
+    )
+
+    expected_grid = image_mesh.image_plane_mesh_grid_from(
+        mask=fit.dataset.real_space_mask,
+        adapt_data=ag.Array2D(
+            values=np.clip(source_snr.array, 0.0, None),
+            mask=fit.dataset.real_space_mask,
+        ),
+    )
+    grid = adapt_images.galaxy_name_image_plane_mesh_grid_dict["('galaxies', 'source')"]
+
+    assert np.asarray(grid).shape == (30, 2)
+    assert np.asarray(grid) == pytest.approx(np.asarray(expected_grid), 1.0e-10)
