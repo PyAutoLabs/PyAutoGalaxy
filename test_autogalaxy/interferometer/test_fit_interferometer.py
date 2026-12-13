@@ -1683,7 +1683,8 @@ def test__galaxy_image_dict__adds_ordinary_and_linear_light(
 
     with fits.open(cache_path) as hdus:
         assert hdus[0].header["CACHEVER"] == 1
-        np.testing.assert_allclose(hdus[1].data, expected.native_for_fits)
+        # The cache stores full-frame arrays, never zoomed ones (PyAutoGalaxy#849).
+        np.testing.assert_allclose(hdus[1].data, expected.native.array)
 
 
 # The lazy sparse operator (`dataset.sparse_operator_for`) reached through `fit.sparse_operator`.

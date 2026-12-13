@@ -297,6 +297,53 @@ def test__galaxy_name_image_dict_via_result_from__stale_cache_is_recomputed(tmp_
     assert galaxy_name_image_dict_via_result_from(result=unchanged) is not None
 
 
+def test__galaxy_name_image_dict_via_result_from__zoom_cropped_mask_hits_cache(tmp_path):
+    """
+    The test config sets ``fits_are_zoomed: true``. A cache written with zoomed arrays stores a cropped mask
+    that never equals ``result.mask``, so every lookup missed (PyAutoGalaxy#849). The cache must store the
+    full-frame arrays and mask, so a mask the zoom crops still hits.
+    """
+    from autonerves import conf
+
+    from autogalaxy.analysis.adapt_images.adapt_images import (
+        galaxy_name_image_dict_via_result_from,
+    )
+
+    assert conf.instance["visualize"]["plots"]["fits_are_zoomed"]
+
+    mask = ag.Mask2D.circular(shape_native=(15, 15), pixel_scales=0.1, radius=0.3)
+    values = np.arange(15 * 15, dtype="float").reshape(15, 15) + 1.0
+    image_dict = {
+        "('galaxies', 'lens')": ag.Array2D.no_mask(
+            values=values, pixel_scales=0.1
+        ).apply_mask(mask=mask),
+        "('galaxies', 'source')": ag.Array2D.no_mask(
+            values=2.0 * values, pixel_scales=0.1
+        ).apply_mask(mask=mask),
+    }
+
+    # The zoom crops this mask, which is what made the cache miss.
+    zoomed = image_dict["('galaxies', 'lens')"].native_for_fits
+    assert zoomed.shape_native != mask.shape_native
+
+    result = _StubCacheResult(tmp_path, image_dict)
+    result.mask = mask
+    first = galaxy_name_image_dict_via_result_from(result=result)
+
+    assert (tmp_path / "galaxy_images_snr.fits").exists()
+
+    # The poisoned stub raises if the compute path is taken, so the second call must hit the cache.
+    poisoned = _StubCacheResult(tmp_path, image_dict, poisoned=True)
+    poisoned.mask = mask
+    second = galaxy_name_image_dict_via_result_from(result=poisoned)
+
+    assert set(second.keys()) == set(first.keys())
+    for name in first:
+        assert second[name].shape_native == mask.shape_native
+        assert (second[name].mask == mask).all()
+        assert second[name].array == pytest.approx(first[name].array, 1.0e-8)
+
+
 def _snr_test_image_dict():
     """A lens and a source S/N map with negatives, noise-level values and a bright peak (S/N 250)."""
     mask = ag.Mask2D.circular(shape_native=(7, 7), pixel_scales=0.1, radius=0.3)

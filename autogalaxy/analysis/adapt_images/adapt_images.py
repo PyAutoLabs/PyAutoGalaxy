@@ -208,18 +208,24 @@ def _galaxy_image_dict_to_cache(cache_path, galaxy_name_image_dict: Dict, paths)
     Persist the raw per-galaxy image dictionary to the result's cache file, in
     the same FITS layout ``_galaxy_image_dict_from_cache`` reads, and preserve
     it in the search's zip archive so later resumes keep it.
+
+    The cache is internal, never user-facing output, so it always stores the full-frame ``native`` arrays and
+    the full mask, whatever ``visualize/plots/fits_are_zoomed`` says. A zoomed copy (``native_for_fits``) would
+    store a cropped mask that never equals ``result.mask``, so every lookup would miss (PyAutoGalaxy#849).
     """
     from autonerves.fitsable import hdu_list_for_output_from
     from autoarray.structures.arrays.orientation import rows_native_from
 
     image_list = [
-        galaxy_name_image_dict[name].native_for_fits
-        for name in galaxy_name_image_dict
+        aa.Array2D(
+            values=image, mask=image.mask, header=image.header, store_native=True
+        )
+        for image in galaxy_name_image_dict.values()
     ]
     first_image = next(iter(galaxy_name_image_dict.values()))
     # Each image HDU records the row order of its image (``PYROWS``), which the reader restores and validates.
     hdu_list = hdu_list_for_output_from(
-        values_list=[image_list[0].mask.astype("float")] + image_list,
+        values_list=[first_image.mask.astype("float")] + image_list,
         ext_name_list=["mask"] + list(galaxy_name_image_dict.keys()),
         header_dict=first_image.mask.header_dict,
         rows_native=[rows_native_from(first_image.mask)]
