@@ -3,6 +3,7 @@ from typing import List
 from autonerves.fitsable import hdu_list_for_output_from
 
 import autoarray as aa
+from autoarray.structures.arrays.orientation import rows_native_from
 
 from autoarray.dataset.plot.imaging_plots import subplot_imaging_dataset
 
@@ -50,6 +51,11 @@ class PlotterEllipse(Plotter):
                 "noise_map",
             ],
             header_dict=dataset.mask.header_dict,
+            rows_native=[
+                rows_native_from(dataset.mask),
+                rows_native_from(dataset.data),
+                rows_native_from(dataset.noise_map),
+            ],
         )
 
         hdu_list.writeto(self.image_path / "dataset.fits", overwrite=True)

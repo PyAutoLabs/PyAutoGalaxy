@@ -91,14 +91,23 @@ def fits_adapt_images(adapt_images, output_path) -> None:
     output_path = Path(output_path)
 
     if adapt_images.galaxy_name_image_dict is not None:
+        from autoarray.structures.arrays.orientation import rows_native_from
+
         image_list = [
             adapt_images.galaxy_name_image_dict[name].native_for_fits
+            for name in adapt_images.galaxy_name_image_dict
+        ]
+        # Each adapt image declares its own row order (``PYROWS``): it carries the provenance of the result that
+        # produced it (see ``adapt_images.galaxy_name_image_dict_via_result_from``).
+        rows_native = [rows_native_from(adapt_images.mask)] + [
+            rows_native_from(adapt_images.galaxy_name_image_dict[name])
             for name in adapt_images.galaxy_name_image_dict
         ]
         hdu_list = hdu_list_for_output_from(
             values_list=[image_list[0].mask.astype("float")] + image_list,
             ext_name_list=["mask"] + list(adapt_images.galaxy_name_image_dict.keys()),
             header_dict=adapt_images.mask.header_dict,
+            rows_native=rows_native,
         )
         hdu_list.writeto(output_path / "adapt_images.fits", overwrite=True)
 

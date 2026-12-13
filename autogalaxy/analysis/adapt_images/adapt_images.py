@@ -48,6 +48,39 @@ def _masks_are_equal(mask_0, mask_1) -> bool:
     return bool(np.array_equal(np.asarray(mask_0), np.asarray(mask_1)))
 
 
+def _result_rows_native(result) -> bool:
+    """
+    The row order of the data a result was fitted to (``Header.rows_native``): ``False`` when it was loaded with
+    ``orientation="native"`` from another tool's file (no ``PYROWS`` card), ``True`` otherwise.
+
+    The per-galaxy images a result produces are on the data's grid, so they share it. It is read from
+    ``analysis.dataset`` rather than ``result.dataset``, which would rebuild the maximum log likelihood fit the
+    adapt-image cache exists to avoid. A result without one (e.g. a test stub) is native.
+    """
+    from autoarray.structures.arrays.orientation import rows_native_from
+
+    analysis = getattr(result, "analysis", None)
+    dataset = getattr(analysis, "dataset", None)
+
+    return rows_native_from(getattr(dataset, "data", None))
+
+
+def _with_rows_native(image: aa.Array2D, rows_native: bool) -> aa.Array2D:
+    """
+    ``image`` carrying the row provenance ``rows_native`` (read by the FITS writers). A native image is returned
+    as it is; otherwise a copy is given a header recording that its rows were never resolved, so the original
+    (e.g. an array the result owns) is not changed.
+    """
+    from autoarray.structures.arrays.orientation import rows_native_from
+
+    if rows_native_from(image) == rows_native:
+        return image
+
+    image = image.copy()
+    image.header = aa.Header(header_hdu_obj={}) if not rows_native else None
+    return image
+
+
 def _result_has_mixed_light(result) -> bool:
     """Check whether earlier image dictionaries could omit a galaxy's ordinary light."""
     from autogalaxy.galaxy.galaxies import Galaxies
@@ -61,7 +94,9 @@ def _result_has_mixed_light(result) -> bool:
     )
 
 
-def _galaxy_image_dict_from_cache(cache_path, mask=None, result=None) -> Optional[Dict]:
+def _galaxy_image_dict_from_cache(
+    cache_path, mask=None, result=None, rows_native: Optional[bool] = None
+) -> Optional[Dict]:
     """
     Load the raw (pre minimum-percent clip) per-galaxy image dictionary from a
     result's cache file, or ``None`` when the file does not exist (the first
@@ -92,6 +127,14 @@ def _galaxy_image_dict_from_cache(cache_path, mask=None, result=None) -> Optiona
     result
         The result used to invalidate older caches when a galaxy has both
         ordinary light and a linear reconstruction.
+    rows_native
+        The row order the caller expects the cached images to have (that of the
+        data the result was fitted to, see ``_result_rows_native``). Each image
+        HDU records the row order of the images it was written from in its
+        ``PYROWS`` card, and that provenance is restored on the loaded images. An
+        entry whose provenance differs is a cache miss: the same mask on data
+        loaded in the other row order would otherwise relabel the pixels. When
+        ``None`` the provenance is restored but not validated.
     """
     from astropy.io import fits as astropy_fits
 
@@ -127,15 +170,23 @@ def _galaxy_image_dict_from_cache(cache_path, mask=None, result=None) -> Optiona
         if mask is not None and not _masks_are_equal(cached_mask, mask):
             return None
 
+        from autoarray.structures.arrays.orientation import rows_are_native_from
+
         galaxy_name_image_dict = {}
         for hdu in hdu_list[1:]:
+            cached_rows_native = bool(rows_are_native_from(hdu.header))
+
+            if rows_native is not None and cached_rows_native != bool(rows_native):
+                return None
+
             image = aa.Array2D.no_mask(
                 values=ndarray_via_hdu_from(hdu),
                 pixel_scales=cached_mask.pixel_scales,
                 origin=cached_mask.origin,
             )
-            galaxy_name_image_dict[hdu.header["EXTNAME"].lower()] = image.apply_mask(
-                mask=cached_mask
+            image = image.apply_mask(mask=cached_mask)
+            galaxy_name_image_dict[hdu.header["EXTNAME"].lower()] = _with_rows_native(
+                image=image, rows_native=cached_rows_native
             )
 
     return galaxy_name_image_dict
@@ -148,15 +199,20 @@ def _galaxy_image_dict_to_cache(cache_path, galaxy_name_image_dict: Dict, paths)
     it in the search's zip archive so later resumes keep it.
     """
     from autonerves.fitsable import hdu_list_for_output_from
+    from autoarray.structures.arrays.orientation import rows_native_from
 
     image_list = [
         galaxy_name_image_dict[name].native_for_fits
         for name in galaxy_name_image_dict
     ]
+    first_image = next(iter(galaxy_name_image_dict.values()))
+    # Each image HDU records the row order of its image (``PYROWS``), which the reader restores and validates.
     hdu_list = hdu_list_for_output_from(
         values_list=[image_list[0].mask.astype("float")] + image_list,
         ext_name_list=["mask"] + list(galaxy_name_image_dict.keys()),
-        header_dict=next(iter(galaxy_name_image_dict.values())).mask.header_dict,
+        header_dict=first_image.mask.header_dict,
+        rows_native=[rows_native_from(first_image.mask)]
+        + [rows_native_from(galaxy_name_image_dict[name]) for name in galaxy_name_image_dict],
     )
     hdu_list[0].header[_GALAXY_IMAGES_CACHE_VERSION_KEY] = _GALAXY_IMAGES_CACHE_VERSION
     hdu_list.writeto(cache_path, overwrite=True)
@@ -204,7 +260,10 @@ def galaxy_name_image_dict_via_result_from(
     with no cache file. Changing the *dataset* is not, because the identifier does not encode it — a rerun
     whose mask changed while the model stayed identical lands on the previous run's directory and its cache.
     That case is caught by validating the cached mask against ``result.mask`` on load and treating a mismatch
-    as a cache miss, so the images are recomputed on the current mask. Reading ``result.mask`` resolves to
+    as a cache miss, so the images are recomputed on the current mask. The row order of the data
+    (``Header.rows_native``) is checked the same way: each cached image records it, it is restored on a hit, and a
+    cache written for data loaded in the other row order is a miss, so a symmetric mask cannot pass off images whose
+    rows run the other way. Reading ``result.mask`` resolves to
     ``analysis.dataset.mask`` and does not rebuild the maximum log likelihood fit, so the check costs nothing
     the cache was saving (PyAutoGalaxy#516).
 
@@ -236,8 +295,12 @@ def galaxy_name_image_dict_via_result_from(
         adapt_minimum_percent = minimum_percent
 
     cache_path = _galaxy_images_cache_path(result, use_model_images=use_model_images)
+    rows_native = _result_rows_native(result)
     raw_image_dict = _galaxy_image_dict_from_cache(
-        cache_path, mask=getattr(result, "mask", None), result=result
+        cache_path,
+        mask=getattr(result, "mask", None),
+        result=result,
+        rows_native=rows_native,
     )
 
     if raw_image_dict is None:
@@ -245,11 +308,12 @@ def galaxy_name_image_dict_via_result_from(
 
         for path, galaxy in result.path_galaxy_tuples:
             if use_model_images:
-                raw_image_dict[path] = result.model_image_galaxy_dict[path]
+                image = result.model_image_galaxy_dict[path]
             else:
-                raw_image_dict[path] = result.subtracted_signal_to_noise_map_galaxy_dict[
-                    path
-                ]
+                image = result.subtracted_signal_to_noise_map_galaxy_dict[path]
+
+            # The images are on the data's grid, so they carry the data's row provenance.
+            raw_image_dict[path] = _with_rows_native(image=image, rows_native=rows_native)
 
         if cache_path is not None:
             _galaxy_image_dict_to_cache(cache_path, raw_image_dict, paths=result.paths)

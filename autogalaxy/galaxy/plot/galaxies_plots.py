@@ -243,12 +243,15 @@ def fits_galaxy_images(
     """
     from pathlib import Path
     from autonerves.fitsable import hdu_list_for_output_from
+    from autoarray.structures.arrays.orientation import rows_native_from
 
     image_list = [galaxy.image_2d_from(grid=grid).native_for_fits for galaxy in galaxies]
     hdu_list = hdu_list_for_output_from(
         values_list=[image_list[0].mask.astype("float")] + image_list,
         ext_name_list=["mask"] + [f"galaxy_{i}" for i in range(len(galaxies))],
         header_dict=grid.mask.header_dict,
+        # The galaxy images are computed by the library, so their rows are native; the mask declares its own.
+        rows_native=[rows_native_from(grid.mask)] + [True] * len(image_list),
     )
     hdu_list.writeto(Path(output_path) / "galaxy_images.fits", overwrite=True)
 

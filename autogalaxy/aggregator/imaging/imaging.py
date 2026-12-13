@@ -70,10 +70,14 @@ def _imaging_from(
         mask, header = agg_util.mask_header_from(fit=fit)
 
         def values_from(hdu: int, cls):
+            hdu_obj = fit.value(name="dataset")[hdu]
             return cls.no_mask(
-                values=ndarray_via_hdu_from(fit.value(name="dataset")[hdu]),
+                values=ndarray_via_hdu_from(hdu_obj),
                 pixel_scales=mask.pixel_scales,
-                header=header,
+                # Each extension's own row-order card, so a re-export declares the order it was written with.
+                header=agg_util.header_for_hdu_from(
+                    hdu=hdu_obj, header_sci_obj=header.header_sci_obj
+                ),
                 origin=mask.origin,
             )
 
