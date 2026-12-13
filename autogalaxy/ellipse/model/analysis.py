@@ -73,6 +73,15 @@ class AnalysisEllipse(af.Analysis):
 
         super().__init__(use_jax=use_jax, **kwargs)
 
+    def identifier_tag(self):
+        """
+        ``"sky_frame=<frame>"`` when the dataset's sky frame is known, else ``None``, as for ``AnalysisDataset``
+        (``sky_frame_identifier_tag_from``): a fit to default-loaded data keeps today's identifier.
+        """
+        from autogalaxy.analysis.analysis.dataset import sky_frame_identifier_tag_from
+
+        return sky_frame_identifier_tag_from(self.dataset)
+
     def log_likelihood_function(self, instance: af.ModelInstance) -> float:
         """
         Given an instance of the model, where the model parameters are set via a non-linear search, fit the model

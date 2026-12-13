@@ -120,10 +120,56 @@ def mask_header_from(fit, name="dataset"):
         pixel_scales=pixel_scales,
         origin=origin,
     )
-    # The mask HDU's own row-order card (``PYROWS``) records its provenance, so a re-export declares it again.
-    mask.rows_native = header_for_hdu_from(hdu=fit.value(name=name)[0]).rows_native
+    # The mask HDU's own row-order card (``PYROWS``) records its provenance, so a re-export declares it again, and
+    # its ``PYFRAME`` card the sky frame it was fitted in (``"unknown"`` without the card).
+    mask_header = header_for_hdu_from(hdu=fit.value(name=name)[0])
+    mask.rows_native = mask_header.rows_native
+    mask.sky_frame = mask_header.sky_frame
 
     return mask, header
+
+
+def recorded_analysis_tag_from(fit) -> Optional[str]:
+    """
+    The analysis tag (``Analysis.identifier_tag``) a fit recorded (``files/analysis_tag.json``, or the database
+    row's ``analysis_tag`` json), or ``None`` for an untagged fit.
+    """
+    record = fit.value(name="analysis_tag")
+    if isinstance(record, dict):
+        return record.get("analysis_tag")
+    return None
+
+
+def check_sky_frames_of_fit(fit, dataset_list, adapt_images_list):
+    """
+    Raise an ``AnalysisException`` before the aggregator builds a fit from ``fit`` (one entry of ``dataset_list``
+    and ``adapt_images_list`` per analysis, i.e. per child of a combined fit) when what it rebuilt is in another sky
+    frame than the fit was:
+
+    - each rebuilt dataset must give the analysis tag the fit recorded (``sky_frame_identifier_tag_from``): a
+      tagged fit whose stored dataset rebuilds untagged (or the reverse) would silently refit other pixels;
+    - each set of adapt images (and every image's mask) must be in its dataset's frame
+      (``check_adapt_images_sky_frame_for``), as checked before the fit.
+
+    A default fit (untagged, every frame ``"unknown"``) always passes.
+    """
+    from autogalaxy import exc
+    from autogalaxy.analysis.analysis.dataset import (
+        check_adapt_images_sky_frame_for,
+        sky_frame_identifier_tag_from,
+    )
+
+    recorded = recorded_analysis_tag_from(fit)
+
+    for dataset, adapt_images in zip(dataset_list, adapt_images_list):
+        rebuilt = sky_frame_identifier_tag_from(dataset)
+        if rebuilt != recorded:
+            raise exc.AnalysisException(
+                f"The fit at {fit} recorded analysis tag {recorded!r}, but its stored dataset rebuilds with tag "
+                f"{rebuilt!r} (sky frame {getattr(dataset, 'sky_frame', None)!r}). The stored dataset is not the "
+                f"one the fit was run on, so the fit cannot be rebuilt from it."
+            )
+        check_adapt_images_sky_frame_for(dataset=dataset, adapt_images=adapt_images)
 
 
 def header_for_hdu_from(hdu, header_sci_obj=None) -> aa.Header:
@@ -133,9 +179,13 @@ def header_for_hdu_from(hdu, header_sci_obj=None) -> aa.Header:
 
     Each extension of a stored file can have a different row order (e.g. data loaded ``"native"`` from another
     tool's file with a library-built PSF), so it is read per extension, never from the primary header alone: a
-    rebuilt array then declares the row order it was written with when it is exported again.
+    rebuilt array then declares the row order it was written with when it is exported again. The extension's
+    ``PYFRAME`` card (a known sky frame) is restored as ``sky_frame``, so a rebuilt dataset is in the frame it was
+    fitted in and a refit gets the same identifier.
     """
-    return aa.Header.from_row_card(hdu_header=hdu.header, header_sci_obj=header_sci_obj)
+    return aa.Header.from_row_card(
+        hdu_header=hdu.header, header_sci_obj=header_sci_obj, restore_sky_frame=True
+    )
 
 
 def adapt_images_from(
@@ -163,17 +213,22 @@ def adapt_images_from(
 
     fit_list = [fit] if not fit.children else fit.children
 
-    if fit.value(name="adapt_images") is None:
-        return [None] * len(fit_list)
-
     adapt_images_list = []
 
     for fit in fit_list:
+        # Per fit, not from the parent of a combined fit: each child keeps its own adapt images (under
+        # ``analyses/analysis_<i>/image``), which the parent need not hold. A fit without them gives ``None``.
+        adapt_hdu_list = fit.value(name="adapt_images")
+
+        if adapt_hdu_list is None:
+            adapt_images_list.append(None)
+            continue
+
         mask, header = mask_header_from(fit=fit, name="adapt_images")
 
         galaxy_name_image_dict = {}
 
-        for i, value in enumerate(fit.value(name="adapt_images")[1:]):
+        for i, value in enumerate(adapt_hdu_list[1:]):
             adapt_image = aa.Array2D.no_mask(
                 values=ndarray_via_hdu_from(value),
                 pixel_scales=mask.pixel_scales,

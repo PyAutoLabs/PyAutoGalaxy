@@ -21,6 +21,163 @@ logger = logging.getLogger(__name__)
 logger.setLevel(level="INFO")
 
 
+def sky_frame_identifier_tag_from(dataset) -> Optional[str]:
+    """
+    The fit identifier tag (``Analysis.identifier_tag``) of a fit to ``dataset``: ``"sky_frame=<frame>"`` when the
+    dataset's sky frame is known (imaging loaded with ``orientation="north_up"`` or ``"wcs"``), otherwise ``None``.
+
+    ``None`` adds nothing to the identifier, so a fit to default-loaded data (frame ``"unknown"``) keeps exactly
+    the identifier and output it had before frames existed. A known frame gives the fit its own identifier, records
+    the tag in ``files/analysis_tag.json`` and refuses a resume of the same output with data in another frame
+    (PyAutoFit ``AnalysisTagMismatch``). A dataset without a frame (point, weak, interferometer until north-up
+    phase 2c) is untagged.
+    """
+    from autoarray.structures.arrays.orientation import SKY_FRAME_UNKNOWN
+
+    sky_frame = getattr(dataset, "sky_frame", SKY_FRAME_UNKNOWN)
+
+    if sky_frame == SKY_FRAME_UNKNOWN:
+        return None
+
+    return f"sky_frame={sky_frame}"
+
+
+def dataset_sky_frame_list_from(dataset) -> list:
+    """
+    The sky frame (``PYFRAME``, see ``orientation.stamp_sky_frames``) of each HDU of an imaging ``dataset.fits``:
+    mask, data, noise-map and PSF from their own provenance, and the over-sampling arrays (built on the data's grid)
+    following the data. Unknown frames write no card, so a default-loaded dataset's file is unchanged.
+    """
+    from autoarray.structures.arrays.orientation import sky_frame_from
+
+    data_sky_frame = sky_frame_from(dataset.data)
+
+    return [
+        sky_frame_from(dataset.mask),
+        data_sky_frame,
+        sky_frame_from(dataset.noise_map),
+        sky_frame_from(dataset.psf.kernel),
+        data_sky_frame,
+        data_sky_frame,
+    ]
+
+
+def _sky_frame_cards_from(hdu_list) -> list:
+    """
+    The ``PYFRAME`` card of each HDU of ``hdu_list`` (``None`` where there is none).
+    """
+    from autoarray.structures.arrays.orientation import SKY_FRAME_HEADER_KEY
+
+    return [hdu.header.get(SKY_FRAME_HEADER_KEY) for hdu in hdu_list]
+
+
+def _dataset_sky_frame_card_from(hdu_list) -> Optional[str]:
+    """
+    The ``PYFRAME`` card of the data HDU (the second, after the mask) of a ``dataset.fits`` ``hdu_list``: the sky
+    frame of the dataset itself, ``None`` when it is unknown (every default load). The cards of other HDUs (e.g. a
+    north-up PSF beside data of unknown frame) do not make the dataset's frame known.
+    """
+    from autoarray.structures.arrays.orientation import SKY_FRAME_HEADER_KEY
+
+    if len(hdu_list) < 2:
+        return None
+
+    return hdu_list[1].header.get(SKY_FRAME_HEADER_KEY)
+
+
+def _stale_dataset_fits(stored, hdu_list) -> bool:
+    """
+    Whether a stored ``dataset.fits`` (a path, or a database HDU list) records other sky frames than the dataset
+    ``hdu_list`` about to be written: it was written by a fit to the data in another frame. A stored file that
+    cannot be read is stale.
+
+    Only called for a dataset in a known frame (``_dataset_sky_frame_card_from``), after the output was found to
+    hold no fit, so a default-loaded resume never reads the stored dataset.
+    """
+    from astropy.io import fits
+
+    cards = _sky_frame_cards_from(hdu_list)
+
+    if isinstance(stored, HDUList):
+        return _sky_frame_cards_from(stored) != cards
+
+    try:
+        with fits.open(stored) as stored_list:
+            return _sky_frame_cards_from(stored_list) != cards
+    except OSError:
+        return True
+
+
+def _output_holds_fit(paths) -> bool:
+    """
+    Whether the output ``paths`` writes to, or the output of a search it is a sub-directory of (the analyses of a
+    combined fit keep their datasets under the search's ``analyses/analysis_<i>``), holds a fit: samples, a
+    search's internal state, a completed marker or a zip (PyAutoFit ``holds_prior_fit``), or for database paths a
+    row that is complete or has samples. Only an output holding none of these is metadata-only.
+    """
+    for _ in range(16):
+        if paths is None:
+            return False
+        if paths.holds_prior_fit() or paths.holds_prior_fit_in_archive():
+            return True
+        paths = getattr(paths, "parent", None)
+    return True
+
+
+def check_adapt_images_sky_frame_for(dataset, adapt_images):
+    """
+    Raise an ``AnalysisException`` when ``adapt_images`` are in another sky frame than ``dataset``.
+
+    Adapt images are on a previous fit's data grid. If that fit's data was loaded in another frame (e.g.
+    ``orientation="native"`` against north-up data now) their pixels run the other way, so the adaptive
+    mesh and regularization would follow a mirrored image. Strict both ways: every adapt image
+    (``orientation.sky_frame_from``) must be in the dataset's frame and every adapt image's mask (not only
+    ``AdaptImages.mask``, the first, which the writers record for all of them) in the frame of the dataset's
+    mask. Default-loaded data and adapt images (both ``"unknown"``) always pass.
+
+    Used before a fit (``AnalysisDataset.check_adapt_images_sky_frame``) and by the aggregator before it rebuilds
+    a fit from stored adapt images (``agg_util.check_sky_frames_of_fit``). Not checked for an interferometer
+    dataset, whose frame is always ``"unknown"`` until a north-up import of its real-space mask exists (north-up
+    phase 2c).
+    """
+    from autoarray.structures.arrays.orientation import sky_frame_from
+    from autogalaxy import exc
+
+    if adapt_images is None or isinstance(dataset, aa.Interferometer):
+        return
+
+    images = list((adapt_images.galaxy_image_dict or {}).values()) + list(
+        (adapt_images.galaxy_name_image_dict or {}).values()
+    )
+
+    if not images:
+        return
+
+    pairs = [
+        (
+            "adapt images",
+            {sky_frame_from(image) for image in images},
+            dataset.sky_frame,
+            "dataset",
+        ),
+        (
+            "adapt masks",
+            {sky_frame_from(getattr(image, "mask", None)) for image in images},
+            sky_frame_from(dataset.mask),
+            "dataset mask",
+        ),
+    ]
+
+    for name, frames, expected, against in pairs:
+        if frames != {expected}:
+            raise exc.AnalysisException(
+                f"The {name} are in sky frame {sorted(frames)} but the {against} is in sky frame "
+                f"{expected!r}. Adapt images must come from a fit to the data loaded with the same "
+                f"orientation (e.g. orientation='north_up' for both), or their pixels would run the other "
+                f"way. Recompute them from a fit in this frame."
+            )
+
+
 class AnalysisDataset(AnalysisSetupMixin, Analysis):
     # Lensing latents (e.g. effective Einstein radius via
     # `LensCalc.einstein_radius_jit_from`) call into `jax_zero_contour.ZeroSolver`,
@@ -102,6 +259,20 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
 
         self.title_prefix = title_prefix
 
+    def identifier_tag(self) -> Optional[str]:
+        """
+        ``"sky_frame=<frame>"`` when the dataset's sky frame is known, else ``None`` (see
+        ``sky_frame_identifier_tag_from``): a fit to default-loaded data keeps today's identifier.
+        """
+        return sky_frame_identifier_tag_from(self.dataset)
+
+    def check_adapt_images_sky_frame(self):
+        """
+        Raise an ``AnalysisException`` when the adapt images are in another sky frame than the dataset
+        (``check_adapt_images_sky_frame_for``).
+        """
+        check_adapt_images_sky_frame_for(dataset=self.dataset, adapt_images=self.adapt_images)
+
     def modify_before_fit(self, paths: af.DirectoryPaths, model: af.Collection):
         """
         This function is called immediately before the non-linear search begins and performs final tasks and checks
@@ -125,6 +296,8 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         # preloaded on the dataset the likelihood will use. Its log lines are kept until the end, so
         # anything the preloading warns comes before them and they sit with the fit's `Parallel:` /
         # `Estimate:` lines.
+
+        self.check_adapt_images_sky_frame()
 
         self.resolve_setup(model=model, log_banner=False)
 
@@ -205,14 +378,48 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
 
     @staticmethod
     def _save_dataset_fits(paths: af.AbstractPaths, hdu_list: HDUList) -> None:
-        """Save the dataset for directory and database aggregators."""
+        """
+        Save the dataset for directory and database aggregators.
+
+        An existing dataset (a resume) is kept, as before. The one exception is a stale dataset in a metadata-only
+        output: an untagged fit interrupted after writing it, before its search held any fit, then started again in
+        the same identifier-free output by an analysis whose dataset is in a known frame (an allowed
+        untagged-to-tagged start, see PyAutoFit ``AbstractPaths.check_analysis_tag``). Its dataset records other
+        sky frames (``PYFRAME``) and is replaced, or the aggregator would rebuild the old pixels. It is replaced
+        only when:
+
+        - the incoming dataset's own frame (its data HDU) is known: a dataset of unknown frame (every default load)
+          never reads or rewrites what is stored, whatever the cards of its other HDUs;
+        - the store holding it holds no fit (``_output_holds_fit``), so a dataset beside samples is never
+          rewritten;
+        - and its cards differ from the incoming ones.
+
+        Each store decides for itself: directory paths replace the ``image/dataset.fits`` file; database paths
+        replace the row's ``dataset`` HDU list and never rewrite an existing file in the directory, which may
+        belong to a directory fit sharing the output.
+        """
+        is_database = isinstance(paths, af.DatabasePaths)
+        frame_known = _dataset_sky_frame_card_from(hdu_list) is not None
+
         dataset_path = paths.image_path / "dataset.fits"
-        if not dataset_path.exists():
+        if not dataset_path.exists() or (
+            frame_known
+            and not is_database
+            and not _output_holds_fit(paths)
+            and _stale_dataset_fits(dataset_path, hdu_list)
+        ):
             hdu_list.writeto(dataset_path, overwrite=True)
 
-        if isinstance(paths, af.DatabasePaths) and not any(
-            fits.name == "dataset" for fits in paths.fit.fits
-        ):
+        if is_database:
+            # Only the names are inspected unless the incoming frame is known, as before frames existed: a default
+            # resume never loads the stored HDU data.
+            stored = [fits for fits in paths.fit.fits if fits.name == "dataset"]
+            if stored and (
+                not frame_known
+                or _output_holds_fit(paths)
+                or not _stale_dataset_fits(stored[0].value, hdu_list)
+            ):
+                return
             # PyAutoFit reloads database HDU data as big-endian float64.
             for hdu in hdu_list:
                 if hdu.data is not None:
