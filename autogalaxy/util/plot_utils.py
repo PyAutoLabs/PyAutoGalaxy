@@ -301,34 +301,47 @@ def plot_array(
 
 
 def _fits_values_and_header(array):
-    """Extract raw numpy values and header dict from an autoarray object.
+    """Extract raw numpy values, header dict and row order from an autoarray object.
 
-    Returns ``(values, header_dict, ext_name)`` where *header_dict* and
-    *ext_name* may be ``None`` for plain arrays.
+    Returns ``(values, header_dict, ext_name, rows_native)`` where *header_dict* and
+    *ext_name* may be ``None`` for plain arrays. *rows_native* is read from the
+    object's provenance (``autoarray.structures.arrays.orientation.rows_native_from``)
+    before it is converted to a plain array: ``False`` for an array or mask loaded
+    with ``orientation="native"`` from another tool's file (no ``PYROWS`` card),
+    ``True`` otherwise (including visibilities and plain arrays).
     """
     from autoarray.structures.visibilities import AbstractVisibilities
     from autoarray.mask.abstract_mask import Mask
+    from autoarray.structures.arrays.orientation import rows_native_from
 
     if isinstance(array, AbstractVisibilities):
-        return np.asarray(array.in_array), None, None
+        return np.asarray(array.in_array), None, None, True
     if isinstance(array, Mask):
         header = array.header_dict if hasattr(array, "header_dict") else None
-        return np.asarray(array.astype("float")), header, "mask"
+        return np.asarray(array.astype("float")), header, "mask", rows_native_from(array)
     if hasattr(array, "native"):
         try:
             header = array.mask.header_dict
         except (AttributeError, TypeError):
             header = None
-        return np.asarray(array.native.array).astype("float"), header, None
+        return (
+            np.asarray(array.native.array).astype("float"),
+            header,
+            None,
+            rows_native_from(array),
+        )
 
-    return np.asarray(array), None, None
+    return np.asarray(array), None, None, True
 
 
 def fits_array(array, file_path, overwrite=False, ext_name=None):
     """Write an autoarray ``Array2D``, ``Mask2D``, or array-like to a ``.fits`` file.
 
     Handles header metadata (pixel scales, origin) automatically for
-    autoarray objects.
+    autoarray objects, and declares the row order (``PYROWS``) from the
+    object's own provenance: an array or mask loaded with
+    ``orientation="native"`` from another tool's file is written without the
+    card, everything else is stamped.
 
     Parameters
     ----------
@@ -343,7 +356,7 @@ def fits_array(array, file_path, overwrite=False, ext_name=None):
     """
     from autonerves.fitsable import output_to_fits
 
-    values, header_dict, auto_ext_name = _fits_values_and_header(array)
+    values, header_dict, auto_ext_name, rows_native = _fits_values_and_header(array)
     if ext_name is None:
         ext_name = auto_ext_name
 
@@ -353,6 +366,7 @@ def fits_array(array, file_path, overwrite=False, ext_name=None):
         overwrite=overwrite,
         header_dict=header_dict,
         ext_name=ext_name,
+        rows_native=rows_native,
     )
 
 

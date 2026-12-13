@@ -120,8 +120,22 @@ def mask_header_from(fit, name="dataset"):
         pixel_scales=pixel_scales,
         origin=origin,
     )
+    # The mask HDU's own row-order card (``PYROWS``) records its provenance, so a re-export declares it again.
+    mask.rows_native = header_for_hdu_from(hdu=fit.value(name=name)[0]).rows_native
 
     return mask, header
+
+
+def header_for_hdu_from(hdu, header_sci_obj=None) -> aa.Header:
+    """
+    The ``Header`` of an array rebuilt from one extension of a stored FITS file (e.g. ``dataset.fits``), recording
+    that extension's own row-order card (``PYROWS``).
+
+    Each extension of a stored file can have a different row order (e.g. data loaded ``"native"`` from another
+    tool's file with a library-built PSF), so it is read per extension, never from the primary header alone: a
+    rebuilt array then declares the row order it was written with when it is exported again.
+    """
+    return aa.Header.from_row_card(hdu_header=hdu.header, header_sci_obj=header_sci_obj)
 
 
 def adapt_images_from(
@@ -163,7 +177,9 @@ def adapt_images_from(
             adapt_image = aa.Array2D.no_mask(
                 values=ndarray_via_hdu_from(value),
                 pixel_scales=mask.pixel_scales,
-                header=header,
+                header=header_for_hdu_from(
+                    hdu=value, header_sci_obj=header.header_sci_obj
+                ),
                 origin=mask.origin,
             )
             adapt_image = adapt_image.apply_mask(mask=mask)

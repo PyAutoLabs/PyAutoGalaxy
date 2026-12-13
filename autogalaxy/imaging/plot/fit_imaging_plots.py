@@ -174,6 +174,18 @@ def subplot_fit_imaging_list(
     _save_subplot(fig, output_path, output_filename, output_format)
 
 
+def _rows_native_list_from(fit: FitImaging, total_images: int):
+    """
+    The row order (``PYROWS``) of each HDU of a fit FITS file: the mask from its own provenance, and every derived
+    image (model, residuals, galaxy images) following the data's grid.
+    """
+    from autoarray.structures.arrays.orientation import rows_native_from
+
+    return [rows_native_from(fit.mask)] + [
+        rows_native_from(fit.dataset.data)
+    ] * total_images
+
+
 def fits_fit(fit: FitImaging, output_path) -> None:
     """Write fit residual maps from a ``FitImaging`` to ``fit.fits``.
 
@@ -203,6 +215,7 @@ def fits_fit(fit: FitImaging, output_path) -> None:
             "chi_squared_map",
         ],
         header_dict=fit.mask.header_dict,
+        rows_native=_rows_native_list_from(fit=fit, total_images=len(image_list)),
     )
     hdu_list.writeto(Path(output_path) / "fit.fits", overwrite=True)
 
@@ -224,6 +237,7 @@ def fits_galaxy_images(fit: FitImaging, output_path) -> None:
         values_list=[image_list[0].mask.astype("float")] + image_list,
         ext_name_list=["mask"] + [f"galaxy_{i}" for i in range(len(image_list))],
         header_dict=fit.mask.header_dict,
+        rows_native=_rows_native_list_from(fit=fit, total_images=len(image_list)),
     )
     hdu_list.writeto(Path(output_path) / "galaxy_images.fits", overwrite=True)
 
@@ -245,5 +259,6 @@ def fits_model_galaxy_images(fit: FitImaging, output_path) -> None:
         values_list=[image_list[0].mask.astype("float")] + image_list,
         ext_name_list=["mask"] + [f"galaxy_{i}" for i in range(len(image_list))],
         header_dict=fit.mask.header_dict,
+        rows_native=_rows_native_list_from(fit=fit, total_images=len(image_list)),
     )
     hdu_list.writeto(Path(output_path) / "model_galaxy_images.fits", overwrite=True)

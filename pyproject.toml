@@ -25,12 +25,22 @@ classifiers = [
 keywords = ["cli"]
 dependencies = [
     # Prevent fallback to Nerves releases permitting the CPU LAPACK deadlock.
-    "autonerves>=2026.11.9.1.post1",  # jax>=0.12 floor (PyAutoNerves#215): excludes 2026.11.9.1, the last jax-0.11 Nerves; ">=…post1" (not ">2026.11.9.1") so a source Nerves built as 2026.11.9.1.postN still satisfies it
+    # Typed row-order writers (PyAutoArray#742): the analysis, fit, adapt and
+    # ellipse FITS writers pass `rows_native=` to
+    # `fitsable.hdu_list_for_output_from`, which only the first Nerves release
+    # after 2026.12.12.1 accepts (older ones raise TypeError). Supersedes the
+    # jax>=0.12 floor >=2026.11.9.1.post1 (PyAutoNerves#215).
+    # TODO(release): replace ">2026.12.12.1" with ">=<that Nerves release>".
+    "autonerves>2026.12.12.1",
     # Floors, not pins (PyAutoLens#687) — bump to the first release with JAX
     # in the family's base dependencies once it exists (PyAutoLens#702), so
     # backtracking cannot pair this autogalaxy with a jax-optional chain.
     "autofit>=2026.10.23.1",
-    "autoarray>=2026.8.22.1",
+    # Typed row-order writers (PyAutoArray#742): needs `rows_native_from`,
+    # `Header.rows_native`/`from_row_card` and `Mask2D.rows_native`, first in
+    # the Array release after 2026.12.12.1.
+    # TODO(release): replace ">2026.12.12.1" with ">=<that Array release>".
+    "autoarray>2026.12.12.1",
     "astropy>=5.0",
     "nautilus-sampler==1.0.5",
     # Marker-gated like the jax deps in autonerves (jax_zero_contour depends

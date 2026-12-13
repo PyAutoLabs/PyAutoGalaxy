@@ -135,7 +135,6 @@ from autonerves import conf
 from autonerves.fitsable import ndarray_via_hdu_from
 from autonerves.fitsable import ndarray_via_fits_from
 from autonerves.fitsable import header_obj_from
-from autonerves.fitsable import output_to_fits
 from autonerves.fitsable import hdu_list_for_output_from
 
 # Last manual sync of the source stamp. Release wheels are stamped at build
@@ -178,8 +177,9 @@ from autonerves import setup_colab
 from autonerves import setup_notebook
 from autonerves.conf import with_config
 from autonerves.dictable import from_dict, from_json, to_dict, output_to_json
+# The typed writer: it reads the row order (``PYROWS``) from an ``Array2D`` / ``Mask2D``'s provenance (PyAutoArray#742).
+from autoarray.structures.arrays.orientation import output_to_fits
 from autonerves.fitsable import (
-    output_to_fits,
     hdu_list_for_output_from,
     ndarray_via_fits_from,
     ndarray_via_hdu_from,
