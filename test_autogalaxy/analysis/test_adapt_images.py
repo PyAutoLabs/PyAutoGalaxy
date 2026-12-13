@@ -173,9 +173,9 @@ def test__galaxy_image_dict_cache__round_trip(tmp_path):
         assert (loaded[name].mask == image_dict[name].mask).all()
 
 
-@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("legacy_version", [None, 0, 1])
 def test__galaxy_name_image_dict_via_result_from__loads_cache_on_second_call(
-    tmp_path, legacy
+    tmp_path, legacy_version
 ):
     from astropy.io import fits
 
@@ -190,9 +190,20 @@ def test__galaxy_name_image_dict_via_result_from__loads_cache_on_second_call(
 
     cache_path = tmp_path / "galaxy_images_snr.fits"
     assert cache_path.exists()
-    if legacy:
+    if legacy_version is not None:
         with fits.open(cache_path, mode="update") as hdus:
-            del hdus[0].header["CACHEVER"]
+            if legacy_version == 0:
+                del hdus[0].header["CACHEVER"]
+            else:
+                hdus[0].header["CACHEVER"] = legacy_version
+
+        # An older cache layout is a miss when validated against a result, so the poisoned stub's compute
+        # path runs; the recompute rewrites the file at the current version.
+        with pytest.raises(AssertionError):
+            galaxy_name_image_dict_via_result_from(
+                result=_StubCacheResult(tmp_path, image_dict, poisoned=True)
+            )
+        galaxy_name_image_dict_via_result_from(result=result)
 
     # A poisoned result raises if the compute path is taken — the second call
     # must come entirely from the cache written by the first.
@@ -342,6 +353,62 @@ def test__galaxy_name_image_dict_via_result_from__zoom_cropped_mask_hits_cache(t
         assert second[name].shape_native == mask.shape_native
         assert (second[name].mask == mask).all()
         assert second[name].array == pytest.approx(first[name].array, 1.0e-8)
+
+
+def test__galaxy_name_image_dict_via_result_from__legacy_zoomed_cache_is_a_miss(tmp_path):
+    """
+    The version 1 writer stored zoomed (cropped) pixels with the original mask origin. A dataset whose full
+    mask equals that cropped mask, with the same origin, scales and row provenance, passes every mask check,
+    so only the cache version can tell the file holds spatially shifted images. It must be a miss, and the
+    rewritten file must then hit.
+    """
+    from autonerves.fitsable import hdu_list_for_output_from
+
+    from autogalaxy.analysis.adapt_images.adapt_images import (
+        galaxy_name_image_dict_via_result_from,
+    )
+
+    # The new dataset: a 7x7 frame with a centred 5x5 opening.
+    mask = ag.Mask2D(
+        mask=np.pad(np.zeros((5, 5), dtype=bool), 1, constant_values=True),
+        pixel_scales=0.1,
+    )
+    values = np.arange(7 * 7, dtype="float").reshape(7, 7) + 1.0
+    image_dict = {
+        "('galaxies', 'lens')": ag.Array2D.no_mask(
+            values=values, pixel_scales=0.1
+        ).apply_mask(mask=mask),
+        "('galaxies', 'source')": ag.Array2D.no_mask(
+            values=3.0 * values, pixel_scales=0.1
+        ).apply_mask(mask=mask),
+    }
+
+    # A version 1 zoomed file: the same cropped mask and origin, but asymmetric pixels from an old frame whose
+    # opening sat two columns right of centre.
+    shifted = np.roll(values, -2, axis=1) * 100.0
+    cache_path = tmp_path / "galaxy_images_snr.fits"
+    hdu_list = hdu_list_for_output_from(
+        values_list=[mask.astype("float"), shifted, 3.0 * shifted],
+        ext_name_list=["mask"] + list(image_dict.keys()),
+        header_dict=mask.header_dict,
+    )
+    hdu_list[0].header["CACHEVER"] = 1
+    hdu_list.writeto(cache_path)
+
+    result = _StubCacheResult(tmp_path, image_dict)
+    result.mask = mask
+    first = galaxy_name_image_dict_via_result_from(result=result, minimum_percent=0.0)
+
+    for name, image in image_dict.items():
+        assert first[name].array == pytest.approx(image.array, 1.0e-8)
+
+    # The recompute rewrote the file at the current version, so a second lookup hits it.
+    poisoned = _StubCacheResult(tmp_path, image_dict, poisoned=True)
+    poisoned.mask = mask
+    second = galaxy_name_image_dict_via_result_from(result=poisoned, minimum_percent=0.0)
+
+    for name, image in image_dict.items():
+        assert second[name].array == pytest.approx(image.array, 1.0e-8)
 
 
 def _snr_test_image_dict():
