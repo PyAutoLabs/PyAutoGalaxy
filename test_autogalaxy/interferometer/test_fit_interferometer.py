@@ -1631,6 +1631,9 @@ def test__galaxy_image_dict__adds_ordinary_and_linear_light(
     import autofit as af
     from autogalaxy.interferometer.plot.fit_interferometer_plots import fits_galaxy_images
     from autogalaxy.interferometer.model.result import ResultInterferometer
+    from autogalaxy.analysis.adapt_images.adapt_images import (
+        _GALAXY_IMAGES_CACHE_VERSION,
+    )
 
     dataset = (
         _array_free_dataset_from(interferometer_7) if array_free else interferometer_7
@@ -1682,8 +1685,9 @@ def test__galaxy_image_dict__adds_ordinary_and_linear_light(
     )
 
     with fits.open(cache_path) as hdus:
-        assert hdus[0].header["CACHEVER"] == 1
-        np.testing.assert_allclose(hdus[1].data, expected.native_for_fits)
+        assert hdus[0].header["CACHEVER"] == _GALAXY_IMAGES_CACHE_VERSION
+        # The cache stores full-frame arrays, never zoomed ones (PyAutoGalaxy#849).
+        np.testing.assert_allclose(hdus[1].data, expected.native.array)
 
 
 # The lazy sparse operator (`dataset.sparse_operator_for`) reached through `fit.sparse_operator`.

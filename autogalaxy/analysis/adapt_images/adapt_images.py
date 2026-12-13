@@ -11,8 +11,18 @@ if TYPE_CHECKING:
     from autogalaxy.galaxy.galaxy import Galaxy
 
 
+# The layout version of the per-galaxy image cache, stored in HDU 0 as ``CACHEVER``. The reader treats a file
+# with a lower version as a cache miss whenever it validates against a result or mask, so the caller recomputes
+# and rewrites it:
+#
+# - 0 (no card): images written before mixed-light galaxies (ordinary light plus a linear reconstruction) had
+#   both contributions in their image.
+# - 1: mixed-light images are complete, but under ``fits_are_zoomed`` the writer stored zoomed (cropped) pixels
+#   with the *original* mask origin. A later dataset whose full mask equals that cropped mask passes every
+#   mask check yet would load spatially shifted images, so a version 1 file cannot be trusted.
+# - 2: full-frame arrays and the full mask, never zoomed (PyAutoGalaxy#849).
 _GALAXY_IMAGES_CACHE_VERSION_KEY = "CACHEVER"
-_GALAXY_IMAGES_CACHE_VERSION = 1
+_GALAXY_IMAGES_CACHE_VERSION = 2
 
 
 def _galaxy_images_cache_path(result, use_model_images: bool):
@@ -81,19 +91,6 @@ def _with_rows_native(image: aa.Array2D, rows_native: bool) -> aa.Array2D:
     return image
 
 
-def _result_has_mixed_light(result) -> bool:
-    """Check whether earlier image dictionaries could omit a galaxy's ordinary light."""
-    from autogalaxy.galaxy.galaxies import Galaxies
-    from autogalaxy.interferometer.fit_interferometer import _has_light_profile_non_linear
-
-    return any(
-        galaxy is not None
-        and Galaxies(galaxies=[galaxy]).perform_inversion
-        and _has_light_profile_non_linear([galaxy])
-        for _, galaxy in result.path_galaxy_tuples
-    )
-
-
 def _galaxy_image_dict_from_cache(
     cache_path, mask=None, result=None, rows_native: Optional[bool] = None
 ) -> Optional[Dict]:
@@ -128,8 +125,9 @@ def _galaxy_image_dict_from_cache(
         cached mask; a cached mask with equal pixels but a different row
         provenance (``Mask2D.rows_native``) is a miss too.
     result
-        The result used to invalidate older caches when a galaxy has both
-        ordinary light and a linear reconstruction.
+        The result the cache is validated against. When ``result`` or ``mask``
+        is supplied, a file written with an older cache layout
+        (``CACHEVER`` below ``_GALAXY_IMAGES_CACHE_VERSION``) is a miss.
     rows_native
         The row order the caller expects the cached images to have (that of the
         data the result was fitted to, see ``_result_rows_native``). Each image
@@ -153,11 +151,11 @@ def _galaxy_image_dict_from_cache(
 
     with astropy_fits.open(cache_path) as hdu_list:
         header = hdu_list[0].header
-        if (
-            header.get(_GALAXY_IMAGES_CACHE_VERSION_KEY, 0) < _GALAXY_IMAGES_CACHE_VERSION
-            and result is not None
-            and _result_has_mixed_light(result)
-        ):
+        # An older layout cannot be validated against the caller's result or mask (see
+        # ``_GALAXY_IMAGES_CACHE_VERSION``), so it is a miss: the caller recomputes and rewrites the file.
+        if header.get(
+            _GALAXY_IMAGES_CACHE_VERSION_KEY, 0
+        ) < _GALAXY_IMAGES_CACHE_VERSION and (result is not None or mask is not None):
             return None
 
         pixel_scales = (
@@ -208,18 +206,24 @@ def _galaxy_image_dict_to_cache(cache_path, galaxy_name_image_dict: Dict, paths)
     Persist the raw per-galaxy image dictionary to the result's cache file, in
     the same FITS layout ``_galaxy_image_dict_from_cache`` reads, and preserve
     it in the search's zip archive so later resumes keep it.
+
+    The cache is internal, never user-facing output, so it always stores the full-frame ``native`` arrays and
+    the full mask, whatever ``visualize/plots/fits_are_zoomed`` says. A zoomed copy (``native_for_fits``) would
+    store a cropped mask that never equals ``result.mask``, so every lookup would miss (PyAutoGalaxy#849).
     """
     from autonerves.fitsable import hdu_list_for_output_from
     from autoarray.structures.arrays.orientation import rows_native_from
 
     image_list = [
-        galaxy_name_image_dict[name].native_for_fits
-        for name in galaxy_name_image_dict
+        aa.Array2D(
+            values=image, mask=image.mask, header=image.header, store_native=True
+        )
+        for image in galaxy_name_image_dict.values()
     ]
     first_image = next(iter(galaxy_name_image_dict.values()))
     # Each image HDU records the row order of its image (``PYROWS``), which the reader restores and validates.
     hdu_list = hdu_list_for_output_from(
-        values_list=[image_list[0].mask.astype("float")] + image_list,
+        values_list=[first_image.mask.astype("float")] + image_list,
         ext_name_list=["mask"] + list(galaxy_name_image_dict.keys()),
         header_dict=first_image.mask.header_dict,
         rows_native=[rows_native_from(first_image.mask)]
