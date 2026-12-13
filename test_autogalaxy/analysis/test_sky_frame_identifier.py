@@ -534,3 +534,210 @@ def test__north_up_imaging_without_explicit_mask__model_data_carries_the_frame(
     assert sky_frame_from(
         ag.Galaxies(galaxies=[galaxy]).image_2d_from(grid=dataset.grids.lp)
     ) == "north_up"
+
+
+# --- stale dataset replacement is narrow (re-review) -----------------------------------
+
+from autogalaxy.analysis.analysis.dataset import AnalysisDataset
+
+
+def _hdu_list(frames):
+    """A six-HDU ``dataset.fits`` stand-in whose HDU ``i`` has ``PYFRAME`` ``frames[i]`` (no card for ``None``)."""
+    hdus = [fits.PrimaryHDU(data=np.zeros((3, 3)))] + [
+        fits.ImageHDU(data=np.full((3, 3), float(i))) for i in range(1, 6)
+    ]
+    for hdu, frame in zip(hdus, frames):
+        if frame is not None:
+            hdu.header["PYFRAME"] = frame
+    return fits.HDUList(hdus)
+
+
+NORTH_UP_CARDS = ["NORTH_UP"] * 6
+
+
+def _stored_bytes(paths):
+    return (Path(paths.image_path) / "dataset.fits").read_bytes()
+
+
+def _directory_paths_with_stale_dataset(tmp_path, name="stale"):
+    paths = af.DirectoryPaths(name=name, path_prefix=str(tmp_path), is_identifier_in_paths=False)
+    _hdu_list([None] * 6).writeto(Path(paths.image_path) / "dataset.fits")
+    return paths
+
+
+def test__save_dataset_fits__north_up_psf_only__does_not_replace(tmp_path):
+    """
+    The decision is the dataset's own frame (its data HDU): a north-up PSF beside data of unknown frame does not
+    make the stored dataset stale.
+    """
+    paths = _directory_paths_with_stale_dataset(tmp_path)
+    before = _stored_bytes(paths)
+
+    AnalysisDataset._save_dataset_fits(
+        paths=paths, hdu_list=_hdu_list([None, None, None, "NORTH_UP", None, None])
+    )
+
+    assert _stored_bytes(paths) == before
+
+
+@pytest.mark.parametrize(
+    "fit_marker", ["files/samples.csv", ".completed", "files/search_internal/", "zip"]
+)
+def test__save_dataset_fits__output_holding_a_fit__not_replaced(tmp_path, fit_marker):
+    """
+    A stale dataset beside a fit (samples, a completed marker, a search's internal state or a zip) is never
+    rewritten, even for a north-up dataset: only a metadata-only output is.
+    """
+    paths = _directory_paths_with_stale_dataset(tmp_path)
+    output = Path(paths.output_path)
+    if fit_marker == "zip":
+        Path(paths._zip_path).write_bytes(b"")
+    elif fit_marker.endswith("/"):
+        (output / fit_marker).mkdir(parents=True)
+    else:
+        (output / fit_marker).parent.mkdir(parents=True, exist_ok=True)
+        (output / fit_marker).write_text("")
+    before = _stored_bytes(paths)
+
+    AnalysisDataset._save_dataset_fits(paths=paths, hdu_list=_hdu_list(NORTH_UP_CARDS))
+
+    assert _stored_bytes(paths) == before
+
+
+def test__save_dataset_fits__combined_analysis_of_search_holding_a_fit__not_replaced(tmp_path):
+    """
+    An analysis of a combined fit keeps its dataset under ``analyses/analysis_<i>``; the samples are the search's.
+    """
+    from autofit.non_linear.paths.sub_directory_paths import SubDirectoryPaths
+
+    parent = af.DirectoryPaths(name="combined", path_prefix=str(tmp_path), is_identifier_in_paths=False)
+    (Path(parent.output_path) / "files").mkdir(parents=True)
+    (Path(parent.output_path) / "files" / "samples.csv").write_text("")
+
+    paths = SubDirectoryPaths(parent=parent, analysis_name="analyses/analysis_0")
+    _hdu_list([None] * 6).writeto(Path(paths.image_path) / "dataset.fits")
+    before = _stored_bytes(paths)
+
+    AnalysisDataset._save_dataset_fits(paths=paths, hdu_list=_hdu_list(NORTH_UP_CARDS))
+
+    assert _stored_bytes(paths) == before
+
+
+def _database_paths(name):
+    import sqlalchemy as sa
+    from autofit import database as db
+
+    engine = sa.create_engine("sqlite://")
+    session = sa.orm.sessionmaker(bind=engine)()
+    db.Base.metadata.create_all(engine)
+
+    paths = af.DatabasePaths(session, name=name, is_identifier_in_paths=False)
+    paths.model = _model()
+    paths.search = ag.m.MockSearch(name=name)
+    return paths, session, engine
+
+
+def _stored_database_frames(paths):
+    (stored,) = [f for f in paths.fit.fits if f.name == "dataset"]
+    return [hdu.header.get("PYFRAME") for hdu in stored.value]
+
+
+def test__save_dataset_fits__database_run__never_rewrites_directory_dataset(tmp_path):
+    """
+    Database paths replace their own row's dataset, never an existing ``image/dataset.fits``, which may belong to
+    a (completed) directory fit sharing the identifier-free output.
+    """
+    paths, session, engine = _database_paths("db_isolated")
+    _hdu_list([None] * 6).writeto(Path(paths.image_path) / "dataset.fits", overwrite=True)
+    before = _stored_bytes(paths)
+
+    AnalysisDataset._save_dataset_fits(paths=paths, hdu_list=_hdu_list(NORTH_UP_CARDS))
+
+    assert _stored_bytes(paths) == before
+    assert _stored_database_frames(paths) == NORTH_UP_CARDS
+
+    session.close()
+    engine.dispose()
+
+
+def test__save_dataset_fits__database_row_holding_a_fit__not_replaced():
+    paths, session, engine = _database_paths("db_complete")
+    AnalysisDataset._save_dataset_fits(paths=paths, hdu_list=_hdu_list([None] * 6))
+    paths.fit.is_complete = True
+
+    AnalysisDataset._save_dataset_fits(paths=paths, hdu_list=_hdu_list(NORTH_UP_CARDS))
+
+    assert _stored_database_frames(paths) == [None] * 6
+
+    session.close()
+    engine.dispose()
+
+
+def test__save_dataset_fits__database_default_resume__does_not_load_stored_hdus(monkeypatch):
+    """
+    A default (unknown-frame) resume inspects only the stored names, as before frames existed: the stored HDU data
+    is never materialised.
+    """
+    from autofit.database.model.array import Fits
+
+    paths, session, engine = _database_paths("db_default_resume")
+    AnalysisDataset._save_dataset_fits(paths=paths, hdu_list=_hdu_list([None] * 6))
+
+    def _poison(self):
+        raise AssertionError("stored dataset HDUs loaded on a default resume")
+
+    monkeypatch.setattr(Fits, "value", property(_poison))
+    monkeypatch.setattr(Fits, "hdu_list", property(_poison))
+
+    AnalysisDataset._save_dataset_fits(paths=paths, hdu_list=_hdu_list([None] * 6))
+
+    session.close()
+    engine.dispose()
+
+
+# --- adapt images of a combined fit (re-review) ----------------------------------------
+
+
+def test__aggregator_adapt_images__per_child_of_combined_fit(external_files, tmp_path):
+    """
+    A combined fit keeps adapt images under each ``analyses/analysis_<i>/image``, not the parent's: they are loaded
+    and checked per child (a child without them gives ``None``), so a stale child set is refused.
+    """
+    from autogalaxy.galaxy.plot.adapt_plots import fits_adapt_images
+
+    def child_with_adapt_images(data, folder):
+        folder.mkdir()
+        fits_adapt_images(
+            adapt_images=ag.AdaptImages(galaxy_name_image_dict={"('galaxies', 'galaxy')": data}),
+            output_path=folder,
+        )
+        with fits.open(folder / "adapt_images.fits") as hdu_list:
+            hdus = fits.HDUList([hdu.copy() for hdu in hdu_list])
+        return SimpleNamespace(
+            children=[],
+            value=lambda name: {"adapt_images": hdus}.get(name),
+            model=_model(),
+        )
+
+    north_up = _load(external_files, orientation="north_up")
+    without = SimpleNamespace(children=[], value=lambda name: None, model=_model())
+    parent = SimpleNamespace(
+        children=[child_with_adapt_images(north_up.data, tmp_path / "a0"), without],
+        value=lambda name: {"analysis_tag": {"analysis_tag": NORTH_UP_TAG}}.get(name),
+        model=_model(),
+    )
+
+    first, second = agg_util.adapt_images_from(fit=parent)
+    assert second is None
+    assert sky_frame_from(first.galaxy_name_image_dict["('galaxies', 'galaxy')"]) == "north_up"
+    agg_util.check_sky_frames_of_fit(
+        fit=parent, dataset_list=[north_up, north_up], adapt_images_list=[first, second]
+    )
+
+    parent.children[0] = child_with_adapt_images(_load(external_files).data, tmp_path / "a1")
+    with pytest.raises(ag.exc.AnalysisException, match="sky frame"):
+        agg_util.check_sky_frames_of_fit(
+            fit=parent,
+            dataset_list=[north_up, north_up],
+            adapt_images_list=agg_util.adapt_images_from(fit=parent),
+        )

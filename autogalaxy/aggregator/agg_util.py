@@ -213,17 +213,22 @@ def adapt_images_from(
 
     fit_list = [fit] if not fit.children else fit.children
 
-    if fit.value(name="adapt_images") is None:
-        return [None] * len(fit_list)
-
     adapt_images_list = []
 
     for fit in fit_list:
+        # Per fit, not from the parent of a combined fit: each child keeps its own adapt images (under
+        # ``analyses/analysis_<i>/image``), which the parent need not hold. A fit without them gives ``None``.
+        adapt_hdu_list = fit.value(name="adapt_images")
+
+        if adapt_hdu_list is None:
+            adapt_images_list.append(None)
+            continue
+
         mask, header = mask_header_from(fit=fit, name="adapt_images")
 
         galaxy_name_image_dict = {}
 
-        for i, value in enumerate(fit.value(name="adapt_images")[1:]):
+        for i, value in enumerate(adapt_hdu_list[1:]):
             adapt_image = aa.Array2D.no_mask(
                 values=ndarray_via_hdu_from(value),
                 pixel_scales=mask.pixel_scales,

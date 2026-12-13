@@ -71,21 +71,32 @@ def _sky_frame_cards_from(hdu_list) -> list:
     return [hdu.header.get(SKY_FRAME_HEADER_KEY) for hdu in hdu_list]
 
 
+def _dataset_sky_frame_card_from(hdu_list) -> Optional[str]:
+    """
+    The ``PYFRAME`` card of the data HDU (the second, after the mask) of a ``dataset.fits`` ``hdu_list``: the sky
+    frame of the dataset itself, ``None`` when it is unknown (every default load). The cards of other HDUs (e.g. a
+    north-up PSF beside data of unknown frame) do not make the dataset's frame known.
+    """
+    from autoarray.structures.arrays.orientation import SKY_FRAME_HEADER_KEY
+
+    if len(hdu_list) < 2:
+        return None
+
+    return hdu_list[1].header.get(SKY_FRAME_HEADER_KEY)
+
+
 def _stale_dataset_fits(stored, hdu_list) -> bool:
     """
     Whether a stored ``dataset.fits`` (a path, or a database HDU list) records other sky frames than the dataset
-    ``hdu_list`` about to be written: it was written by a fit to the data in another frame.
+    ``hdu_list`` about to be written: it was written by a fit to the data in another frame. A stored file that
+    cannot be read is stale.
 
-    The stored dataset is only read for a dataset in a known frame: a dataset of unknown frame (every default
-    load) keeps an existing file untouched and unread, exactly as before. A stored file that cannot be read is
-    stale.
+    Only called for a dataset in a known frame (``_dataset_sky_frame_card_from``), after the output was found to
+    hold no fit, so a default-loaded resume never reads the stored dataset.
     """
     from astropy.io import fits
 
     cards = _sky_frame_cards_from(hdu_list)
-
-    if not any(card is not None for card in cards):
-        return False
 
     if isinstance(stored, HDUList):
         return _sky_frame_cards_from(stored) != cards
@@ -95,6 +106,22 @@ def _stale_dataset_fits(stored, hdu_list) -> bool:
             return _sky_frame_cards_from(stored_list) != cards
     except OSError:
         return True
+
+
+def _output_holds_fit(paths) -> bool:
+    """
+    Whether the output ``paths`` writes to, or the output of a search it is a sub-directory of (the analyses of a
+    combined fit keep their datasets under the search's ``analyses/analysis_<i>``), holds a fit: samples, a
+    search's internal state, a completed marker or a zip (PyAutoFit ``holds_prior_fit``), or for database paths a
+    row that is complete or has samples. Only an output holding none of these is metadata-only.
+    """
+    for _ in range(16):
+        if paths is None:
+            return False
+        if paths.holds_prior_fit() or paths.holds_prior_fit_in_archive():
+            return True
+        paths = getattr(paths, "parent", None)
+    return True
 
 
 def check_adapt_images_sky_frame_for(dataset, adapt_images):
@@ -354,19 +381,44 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         """
         Save the dataset for directory and database aggregators.
 
-        An existing dataset (a resume) is kept, as before, unless it records other sky frames (``PYFRAME``) than
-        ``hdu_list``: an untagged fit interrupted after writing it, resumed in the same identifier-free output by an
-        analysis with a known frame (an allowed untagged-to-tagged start, see PyAutoFit
-        ``AbstractPaths.check_analysis_tag``). That stale dataset is replaced in both stores, or the aggregator would
-        rebuild the old pixels. Datasets of unknown frame record no cards, so a default-loaded resume never rewrites.
+        An existing dataset (a resume) is kept, as before. The one exception is a stale dataset in a metadata-only
+        output: an untagged fit interrupted after writing it, before its search held any fit, then started again in
+        the same identifier-free output by an analysis whose dataset is in a known frame (an allowed
+        untagged-to-tagged start, see PyAutoFit ``AbstractPaths.check_analysis_tag``). Its dataset records other
+        sky frames (``PYFRAME``) and is replaced, or the aggregator would rebuild the old pixels. It is replaced
+        only when:
+
+        - the incoming dataset's own frame (its data HDU) is known: a dataset of unknown frame (every default load)
+          never reads or rewrites what is stored, whatever the cards of its other HDUs;
+        - the store holding it holds no fit (``_output_holds_fit``), so a dataset beside samples is never
+          rewritten;
+        - and its cards differ from the incoming ones.
+
+        Each store decides for itself: directory paths replace the ``image/dataset.fits`` file; database paths
+        replace the row's ``dataset`` HDU list and never rewrite an existing file in the directory, which may
+        belong to a directory fit sharing the output.
         """
+        is_database = isinstance(paths, af.DatabasePaths)
+        frame_known = _dataset_sky_frame_card_from(hdu_list) is not None
+
         dataset_path = paths.image_path / "dataset.fits"
-        if not dataset_path.exists() or _stale_dataset_fits(dataset_path, hdu_list):
+        if not dataset_path.exists() or (
+            frame_known
+            and not is_database
+            and not _output_holds_fit(paths)
+            and _stale_dataset_fits(dataset_path, hdu_list)
+        ):
             hdu_list.writeto(dataset_path, overwrite=True)
 
-        if isinstance(paths, af.DatabasePaths):
+        if is_database:
+            # Only the names are inspected unless the incoming frame is known, as before frames existed: a default
+            # resume never loads the stored HDU data.
             stored = [fits for fits in paths.fit.fits if fits.name == "dataset"]
-            if stored and not _stale_dataset_fits(stored[0].value, hdu_list):
+            if stored and (
+                not frame_known
+                or _output_holds_fit(paths)
+                or not _stale_dataset_fits(stored[0].value, hdu_list)
+            ):
                 return
             # PyAutoFit reloads database HDU data as big-endian float64.
             for hdu in hdu_list:
