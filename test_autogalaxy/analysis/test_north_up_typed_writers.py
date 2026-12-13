@@ -402,3 +402,111 @@ def test__adapt_image_cache__provenance_stored_restored_and_conflicts_miss(tmp_p
         result=_StubResult(files_path, image_dict, dataset=resolved, poisoned=True)
     )
     assert rows_native_from(warm_resolved["('galaxies', 'source')"]) is True
+
+
+def _external_7x7(tmp_path):
+    """Card-less 7x7 data and a card-less copy of the cache tests' circular mask, both loaded "native"."""
+    library_mask = ag.Mask2D.circular(shape_native=(7, 7), pixel_scales=PIXEL_SCALE, radius=0.3)
+
+    fits.PrimaryHDU(np.arange(49.0).reshape(7, 7) + 1.0).writeto(tmp_path / "data_7x7.fits")
+    fits.PrimaryHDU(np.asarray(library_mask).astype(float)).writeto(tmp_path / "mask_7x7.fits")
+
+    external_mask = ag.Mask2D.from_fits(file_path=tmp_path / "mask_7x7.fits", pixel_scales=PIXEL_SCALE)
+    assert external_mask.rows_native is False
+
+    return library_mask, external_mask
+
+
+def test__adapt_images_from_result__soft_maps_follow_the_data_cold_and_warm(tmp_path):
+    """
+    Review 2 finding 2: ``AdaptImages.from_result`` turns the S/N maps into soft maps, which must keep the S/N maps'
+    row provenance, so ``fits_adapt_images`` writes no card for card-less external data, cold and warm.
+    """
+    from autogalaxy.galaxy.plot.adapt_plots import fits_adapt_images
+
+    library_mask, _ = _external_7x7(tmp_path)
+
+    external_data = ag.Array2D.from_fits(
+        file_path=tmp_path / "data_7x7.fits", pixel_scales=PIXEL_SCALE
+    ).apply_mask(mask=library_mask)
+    library_data = ag.Array2D(values=external_data.native, mask=library_mask)
+
+    image = ag.Array2D(
+        values=np.arange(library_mask.pixels_in_mask, dtype=float) + 1.0,
+        mask=library_mask,
+    )
+    image_dict = {"('galaxies', 'source')": image}
+
+    for name, data, card in (("external", external_data, False), ("library", library_data, True)):
+        dataset = SimpleNamespace(data=data, mask=library_mask)
+        assert rows_native_from(dataset.data) is card
+
+        files_path = tmp_path / name / "files"
+        files_path.mkdir(parents=True)
+
+        for run, poisoned in (("cold", False), ("warm", True)):
+            adapt_images = ag.AdaptImages.from_result(
+                result=_StubResult(files_path, image_dict, dataset=dataset, poisoned=poisoned)
+            )
+
+            assert rows_native_from(adapt_images.galaxy_name_image_dict["('galaxies', 'source')"]) is card
+
+            out = tmp_path / name / run
+            out.mkdir()
+            fits_adapt_images(adapt_images=adapt_images, output_path=out)
+
+            with fits.open(out / "adapt_images.fits") as hdu_list:
+                # The mask HDU is the library-built mask; the soft map follows the data.
+                assert [_has_card(hdu.header) for hdu in hdu_list] == [True, card]
+
+
+def test__adapt_image_cache__mask_provenance_restored_and_conflicts_miss(tmp_path):
+    """
+    Review 2 finding 3: a cache hit restores the cached mask's row provenance from HDU 0 instead of the Mask2D
+    default, and an equal-valued mask with the other provenance is a miss.
+    """
+    from autogalaxy.analysis.adapt_images.adapt_images import (
+        galaxy_name_image_dict_via_result_from,
+    )
+    from autogalaxy.galaxy.plot.adapt_plots import fits_adapt_images
+
+    library_mask, external_mask = _external_7x7(tmp_path)
+
+    external_data = ag.Array2D.from_fits(
+        file_path=tmp_path / "data_7x7.fits", pixel_scales=PIXEL_SCALE
+    ).apply_mask(mask=external_mask)
+    external = SimpleNamespace(data=external_data, mask=external_mask)
+
+    image = ag.Array2D(
+        values=np.arange(external_mask.pixels_in_mask, dtype=float) + 1.0,
+        mask=external_mask,
+    )
+    image_dict = {"('galaxies', 'source')": image}
+
+    files_path = tmp_path / "files"
+    files_path.mkdir()
+    cache_path = files_path / "galaxy_images_snr.fits"
+
+    galaxy_name_image_dict_via_result_from(result=_StubResult(files_path, image_dict, dataset=external))
+
+    with fits.open(cache_path) as hdu_list:
+        assert [_has_card(hdu.header) for hdu in hdu_list] == [False, False]
+
+    # Warm: the hit keeps the card-less mask, so a re-write still has no card.
+    warm = galaxy_name_image_dict_via_result_from(
+        result=_StubResult(files_path, image_dict, dataset=external, poisoned=True)
+    )
+    assert warm["('galaxies', 'source')"].mask.rows_native is False
+
+    fits_adapt_images(adapt_images=ag.AdaptImages(galaxy_name_image_dict=warm), output_path=tmp_path)
+    with fits.open(tmp_path / "adapt_images.fits") as hdu_list:
+        assert [_has_card(hdu.header) for hdu in hdu_list] == [False, False]
+
+    # The same pixels as a library-built mask (provenance differs): a miss, so the images are recomputed.
+    assert np.array_equal(np.asarray(library_mask), np.asarray(external_mask))
+    stamped = SimpleNamespace(data=external_data, mask=library_mask)
+
+    with pytest.raises(AssertionError):
+        galaxy_name_image_dict_via_result_from(
+            result=_StubResult(files_path, image_dict, dataset=stamped, poisoned=True)
+        )

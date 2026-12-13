@@ -123,7 +123,10 @@ def _galaxy_image_dict_from_cache(
         The cache file to load, or ``None`` when the result cannot cache.
     mask
         The mask the caller expects the cached images to be defined on. When
-        ``None`` no mask validation is performed.
+        ``None`` no mask validation is performed. HDU 0 records the row order of
+        the mask the cache was written under (``PYROWS``), which is restored on the
+        cached mask; a cached mask with equal pixels but a different row
+        provenance (``Mask2D.rows_native``) is a miss too.
     result
         The result used to invalidate older caches when a galaxy has both
         ordinary light and a linear reconstruction.
@@ -139,6 +142,10 @@ def _galaxy_image_dict_from_cache(
     from astropy.io import fits as astropy_fits
 
     from autoarray.mask.mask_2d import Mask2DKeys
+    from autoarray.structures.arrays.orientation import (
+        rows_are_native_from,
+        rows_native_from,
+    )
     from autonerves.fitsable import ndarray_via_hdu_from
 
     if cache_path is None or not cache_path.exists():
@@ -161,16 +168,20 @@ def _galaxy_image_dict_from_cache(
             header[Mask2DKeys.ORIGINY.value],
             header[Mask2DKeys.ORIGINX.value],
         )
+        # HDU 0 records the row order of the mask it was written from (``PYROWS``), restored on the cached mask.
         cached_mask = aa.Mask2D(
             mask=ndarray_via_hdu_from(hdu_list[0]),
             pixel_scales=pixel_scales,
             origin=origin,
+            rows_native=bool(rows_are_native_from(header)),
         )
 
         if mask is not None and not _masks_are_equal(cached_mask, mask):
             return None
 
-        from autoarray.structures.arrays.orientation import rows_are_native_from
+        # Equal pixels in the other row order are a different mask: a hit would relabel the mask's provenance.
+        if mask is not None and rows_native_from(cached_mask) != rows_native_from(mask):
+            return None
 
         galaxy_name_image_dict = {}
         for hdu in hdu_list[1:]:
@@ -386,6 +397,8 @@ def soft_snr_maps_from(
     -------
     A new dictionary with the same keys.
     """
+    from autoarray.structures.arrays.orientation import rows_native_from
+
     selected = None
     if galaxy_names is not None:
         selected = {galaxy_name_key_from(name, list(snr_maps)) for name in galaxy_names}
@@ -397,9 +410,13 @@ def soft_snr_maps_from(
             soft_maps[name] = snr_map
             continue
 
-        soft_maps[name] = aa.Array2D(
-            values=aa.image_mesh.soft_snr_map_from(np.asarray(snr_map.array)),
-            mask=snr_map.mask,
+        # A soft map is on its S/N map's grid, so it carries the S/N map's row provenance (read by the FITS writers).
+        soft_maps[name] = _with_rows_native(
+            image=aa.Array2D(
+                values=aa.image_mesh.soft_snr_map_from(np.asarray(snr_map.array)),
+                mask=snr_map.mask,
+            ),
+            rows_native=rows_native_from(snr_map),
         )
 
     return soft_maps
