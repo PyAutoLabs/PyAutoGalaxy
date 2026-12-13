@@ -24,10 +24,12 @@ logger.setLevel(level="INFO")
 def sky_frame_identifier_tag_from(dataset) -> Optional[str]:
     """
     The fit identifier tag (``Analysis.identifier_tag``) of a fit to ``dataset``: ``"sky_frame=<frame>"`` when the
-    dataset's sky frame is known (imaging loaded with ``orientation="north_up"`` or ``"wcs"``), otherwise ``None``.
+    dataset's sky frame is known (imaging resolved from its WCS by the default ``"wcs"`` load, or loaded with
+    ``orientation="north_up"``), otherwise ``None``.
 
-    ``None`` adds nothing to the identifier, so a fit to default-loaded data (frame ``"unknown"``) keeps exactly
-    the identifier and output it had before frames existed. A known frame gives the fit its own identifier, records
+    ``None`` adds nothing to the identifier, so a fit to data of frame ``"unknown"`` (a file the library wrote, such
+    as a simulated dataset, which loads as stored, or a ``"native"`` load) keeps exactly the identifier and output it
+    had before frames existed. A known frame gives the fit its own identifier, records
     the tag in ``files/analysis_tag.json`` and refuses a resume of the same output with data in another frame
     (PyAutoFit ``AnalysisTagMismatch``). A dataset without a frame (point, weak, interferometer until north-up
     phase 2c) is untagged.

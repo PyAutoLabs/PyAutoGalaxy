@@ -200,10 +200,12 @@ def test__save_attributes__mixed_bundle__each_component_declares_its_own_order(
 
 def test__fits_array__declares_the_arrays_own_order(external_files, tmp_path):
     external = ag.Array2D.from_fits(
-        file_path=external_files / "data.fits", pixel_scales=PIXEL_SCALE
+        file_path=external_files / "data.fits", pixel_scales=PIXEL_SCALE,
+        orientation="native",
     )
     external_mask = ag.Mask2D.from_fits(
-        file_path=external_files / "mask.fits", pixel_scales=PIXEL_SCALE
+        file_path=external_files / "mask.fits", pixel_scales=PIXEL_SCALE,
+        orientation="native",
     )
     library = ag.Array2D.no_mask(
         values=np.asarray(external.native.array), pixel_scales=PIXEL_SCALE
@@ -329,7 +331,8 @@ def test__adapt_image_cache__provenance_stored_restored_and_conflicts_miss(tmp_p
     mask = ag.Mask2D.circular(shape_native=(7, 7), pixel_scales=PIXEL_SCALE, radius=0.3)
 
     external_data = ag.Array2D.from_fits(
-        file_path=tmp_path / "data_7x7.fits", pixel_scales=PIXEL_SCALE
+        file_path=tmp_path / "data_7x7.fits", pixel_scales=PIXEL_SCALE,
+        orientation="native",
     ).apply_mask(mask=mask)
     external = SimpleNamespace(data=external_data, mask=mask)
     assert rows_native_from(external.data) is False
@@ -411,7 +414,7 @@ def _external_7x7(tmp_path):
     fits.PrimaryHDU(np.arange(49.0).reshape(7, 7) + 1.0).writeto(tmp_path / "data_7x7.fits")
     fits.PrimaryHDU(np.asarray(library_mask).astype(float)).writeto(tmp_path / "mask_7x7.fits")
 
-    external_mask = ag.Mask2D.from_fits(file_path=tmp_path / "mask_7x7.fits", pixel_scales=PIXEL_SCALE)
+    external_mask = ag.Mask2D.from_fits(file_path=tmp_path / "mask_7x7.fits", pixel_scales=PIXEL_SCALE, orientation="native")
     assert external_mask.rows_native is False
 
     return library_mask, external_mask
@@ -427,7 +430,8 @@ def test__adapt_images_from_result__soft_maps_follow_the_data_cold_and_warm(tmp_
     library_mask, _ = _external_7x7(tmp_path)
 
     external_data = ag.Array2D.from_fits(
-        file_path=tmp_path / "data_7x7.fits", pixel_scales=PIXEL_SCALE
+        file_path=tmp_path / "data_7x7.fits", pixel_scales=PIXEL_SCALE,
+        orientation="native",
     ).apply_mask(mask=library_mask)
     library_data = ag.Array2D(values=external_data.native, mask=library_mask)
 
@@ -473,7 +477,8 @@ def test__adapt_image_cache__mask_provenance_restored_and_conflicts_miss(tmp_pat
     library_mask, external_mask = _external_7x7(tmp_path)
 
     external_data = ag.Array2D.from_fits(
-        file_path=tmp_path / "data_7x7.fits", pixel_scales=PIXEL_SCALE
+        file_path=tmp_path / "data_7x7.fits", pixel_scales=PIXEL_SCALE,
+        orientation="native",
     ).apply_mask(mask=external_mask)
     external = SimpleNamespace(data=external_data, mask=external_mask)
 

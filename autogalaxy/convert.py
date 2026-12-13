@@ -192,6 +192,76 @@ def angle_from(ell_comps: Tuple[float, float], xp=np) -> float:
     return angle
 
 
+def model_angle_from_pa(pa: float) -> float:
+    """
+    Returns the model angle (degrees counter-clockwise from the positive x-axis, the convention of every profile
+    and of `ell_comps_from`) of a position angle `pa` (degrees east of north, the astronomical convention).
+
+    It assumes the north-up sky frame every .fits image loads into by default: +y is north and +x is west, so
+    east is -x. North is then at model angle 90 and turning from north towards east is counter-clockwise, giving:
+
+        model_angle = 90 + pa
+
+    An ellipse orientation is defined modulo 180 degrees, so either angle may be shifted by 180.
+
+    Parameters
+    ----------
+    pa
+        The position angle in degrees, measured from north through east.
+    """
+    return 90.0 + pa
+
+
+def pa_from_model_angle(angle: float) -> float:
+    """
+    Returns the position angle (degrees east of north, the astronomical convention) of a model `angle` (degrees
+    counter-clockwise from the positive x-axis, the convention of every profile and of `angle_from`), the inverse
+    of `model_angle_from_pa`:
+
+        pa = angle - 90
+
+    It assumes the north-up sky frame (+y north, +x west). An ellipse orientation is defined modulo 180 degrees.
+
+    Parameters
+    ----------
+    angle
+        The model angle in degrees, counter-clockwise from the positive x-axis.
+    """
+    return angle - 90.0
+
+
+def east_north_from(y: float, x: float) -> Tuple[float, float]:
+    """
+    Returns the (east, north) sky offsets of a model (y, x) coordinate, in the same units (e.g. arcseconds).
+
+    It assumes the north-up sky frame every .fits image loads into by default: +y is north and +x is west, so
+    `north = y` and `east = -x`.
+
+    Parameters
+    ----------
+    y
+        The y (north) coordinate.
+    x
+        The x (west) coordinate.
+    """
+    return -x, y
+
+
+def yx_from_east_north(east: float, north: float) -> Tuple[float, float]:
+    """
+    Returns the model (y, x) coordinate of (east, north) sky offsets, in the same units, the inverse of
+    `east_north_from`: `y = north` and `x = -east` (north-up frame, +y north and +x west).
+
+    Parameters
+    ----------
+    east
+        The offset towards the east.
+    north
+        The offset towards the north.
+    """
+    return north, -east
+
+
 def shear_gamma_1_2_from(magnitude: float, angle: float, xp=np) -> Tuple[float, float]:
     """
     Returns the shear gamma 1 and gamma 2 values an input shear magnitude and angle in degrees.
