@@ -120,6 +120,92 @@ def test__resume_in_another_frame__raises(
     _fit(_load(external_files, orientation=first), tmp_path, **paths_kwargs)
 
 
+class _Interrupted(Exception):
+    pass
+
+
+@pytest.mark.parametrize(
+    "paths_kwargs",
+    [{"is_identifier_in_paths": False}, {"identifier": "custom_interrupted"}],
+    ids=["identifier_not_in_paths", "custom_identifier"],
+)
+def test__untagged_run_interrupted_after_save_attributes__tagged_retry_replaces_dataset(
+    external_files, tmp_path, monkeypatch, paths_kwargs
+):
+    """
+    An untagged fit interrupted after ``save_attributes`` (``image/dataset.fits`` written, no samples) leaves a
+    metadata-only output, which a north-up retry may start in. Its stale dataset is replaced, so the aggregator
+    rebuilds the north-up pixels in their frame, not the old native ones.
+    """
+
+    def interrupt(self, model, analysis):
+        raise _Interrupted()
+
+    with monkeypatch.context() as m:
+        m.setattr(ag.m.MockSearch, "_fit", interrupt)
+        with pytest.raises(_Interrupted):
+            _fit(_load(external_files), tmp_path, **paths_kwargs)
+
+    native_search = ag.m.MockSearch(name="sky_frame_pin")
+    native_search.paths = af.DirectoryPaths(
+        name="sky_frame_pin", path_prefix=str(tmp_path), **paths_kwargs
+    )
+    output = Path(native_search.paths.output_path)
+    assert (output / "image" / "dataset.fits").exists()
+    assert not native_search.paths.holds_prior_fit()
+
+    north_up = _load(external_files, orientation="north_up")
+    search = _fit(north_up, tmp_path, **paths_kwargs)
+    assert Path(search.paths.output_path) == output
+
+    assert [header.get("PYFRAME") for header in _dataset_hdus(search)] == ["NORTH_UP"] * 6
+
+    (rebuilt,) = _imaging_from(fit=SearchOutput(output))
+    assert rebuilt.sky_frame == "north_up"
+    assert np.array_equal(rebuilt.data.array, north_up.data.array)
+    assert not np.array_equal(rebuilt.data.array, _load(external_files).data.array)
+
+
+def test__database_dataset_in_another_frame__replaced(external_files):
+    """
+    The database store: a ``dataset`` HDU list recorded by a fit to the data in another frame is replaced, one in
+    the same frame is kept (a resume).
+    """
+    import sqlalchemy as sa
+    from autofit import database as db
+
+    engine = sa.create_engine("sqlite://")
+    session = sa.orm.sessionmaker(bind=engine)()
+    db.Base.metadata.create_all(engine)
+
+    paths = af.DatabasePaths(session, name="sky_frame_db")
+    paths.model = _model()
+    paths.search = ag.m.MockSearch(name="sky_frame_db")
+    paths.analysis_tag = NORTH_UP_TAG
+
+    def stored_frames():
+        (stored,) = [f for f in paths.fit.fits if f.name == "dataset"]
+        return [hdu.header.get("PYFRAME") for hdu in stored.value]
+
+    ag.AnalysisImaging(dataset=_load(external_files), use_jax=False).save_attributes(
+        paths=paths
+    )
+    assert stored_frames() == [None] * 6
+
+    north_up = ag.AnalysisImaging(
+        dataset=_load(external_files, orientation="north_up"), use_jax=False
+    )
+    north_up.save_attributes(paths=paths)
+    assert stored_frames() == ["NORTH_UP"] * 6
+
+    (stored,) = [f for f in paths.fit.fits if f.name == "dataset"]
+    north_up.save_attributes(paths=paths)
+    assert [f for f in paths.fit.fits if f.name == "dataset"] == [stored]
+
+    session.close()
+    engine.dispose()
+
+
 # --- aggregator ------------------------------------------------------------------------
 
 
@@ -146,6 +232,68 @@ def test__aggregator_rebuild__default_fit_stays_unknown(external_files, tmp_path
 
     assert rebuilt.sky_frame == "unknown"
     assert _fit(rebuilt, tmp_path).paths.identifier == PINNED_DEFAULT_IDENTIFIER
+
+
+def _fit_imaging_of(search):
+    from autogalaxy.aggregator.imaging.fit_imaging import _fit_imaging_from
+
+    return _fit_imaging_from(
+        fit=SearchOutput(Path(search.paths.output_path)),
+        instance=_model().instance_from_prior_medians(),
+    )
+
+
+@pytest.mark.parametrize("orientation", ["north_up", "native"])
+def test__aggregator_fit_imaging__rebuilds_in_the_recorded_frame(
+    external_files, tmp_path, orientation
+):
+    search = _fit(_load(external_files, orientation=orientation), tmp_path)
+
+    (fit,) = _fit_imaging_of(search)
+
+    assert fit.dataset.sky_frame == ("north_up" if orientation == "north_up" else "unknown")
+
+
+def test__aggregator_fit_imaging__dataset_not_in_the_recorded_frame__raises(
+    external_files, tmp_path
+):
+    """
+    A tagged fit whose stored dataset rebuilds untagged (here replaced by a default fit's) is refused, not
+    silently rebuilt as unknown.
+    """
+    import shutil
+
+    native = _fit(_load(external_files), tmp_path / "native")
+    north_up = _fit(_load(external_files, orientation="north_up"), tmp_path / "north_up")
+
+    shutil.copy(
+        Path(native.paths.image_path) / "dataset.fits",
+        Path(north_up.paths.image_path) / "dataset.fits",
+    )
+
+    with pytest.raises(ag.exc.AnalysisException, match="recorded analysis tag"):
+        _fit_imaging_of(north_up)
+
+
+def test__aggregator_fit_imaging__stale_adapt_images_in_another_frame__raise(
+    external_files, tmp_path
+):
+    """
+    A north-up fit beside stale adapt images from a native fit: refused before the ``FitImaging`` is built.
+    """
+    from autogalaxy.galaxy.plot.adapt_plots import fits_adapt_images
+
+    north_up = _fit(_load(external_files, orientation="north_up"), tmp_path)
+
+    fits_adapt_images(
+        adapt_images=ag.AdaptImages(
+            galaxy_name_image_dict={"('galaxies', 'galaxy')": _load(external_files).data}
+        ),
+        output_path=north_up.paths.image_path,
+    )
+
+    with pytest.raises(ag.exc.AnalysisException, match="sky frame"):
+        _fit_imaging_of(north_up)
 
 
 def test__aggregator_adapt_images__restore_frame(tmp_path):
@@ -234,6 +382,34 @@ def test__adapt_mask_in_another_frame__raises(external_files):
         adapt_images=ag.AdaptImages(galaxy_name_image_dict={"('galaxies', 'galaxy')": image}),
         use_jax=False,
     )
+
+    with pytest.raises(ag.exc.AnalysisException, match="adapt mask"):
+        analysis.check_adapt_images_sky_frame()
+
+
+def test__second_adapt_image_mask_in_another_frame__raises(external_files):
+    """
+    Every adapt image's mask is checked, not only ``AdaptImages.mask`` (the first image's): two north-up images,
+    the first on the dataset's mask, the second on a mask of unknown frame.
+    """
+    dataset = _load(external_files, orientation="north_up")
+
+    second = ag.Array2D(
+        values=dataset.data.native,
+        mask=ag.Mask2D(mask=np.asarray(dataset.mask), pixel_scales=PIXEL_SCALE),
+        header=ag.Header(sky_frame="north_up"),
+    )
+    analysis = ag.AnalysisImaging(
+        dataset=dataset,
+        adapt_images=ag.AdaptImages(
+            galaxy_name_image_dict={
+                "('galaxies', 'lens')": dataset.data,
+                "('galaxies', 'source')": second,
+            }
+        ),
+        use_jax=False,
+    )
+    assert analysis.adapt_images.mask.sky_frame == "north_up"
 
     with pytest.raises(ag.exc.AnalysisException, match="adapt mask"):
         analysis.check_adapt_images_sky_frame()
@@ -333,3 +509,28 @@ def test__interferometer_with_north_up_real_space_mask__untagged(interferometer_
 
     assert dataset.sky_frame == "unknown"
     assert ag.AnalysisInterferometer(dataset=dataset, use_jax=False).identifier_tag() is None
+
+
+def test__north_up_imaging_without_explicit_mask__model_data_carries_the_frame(
+    external_files,
+):
+    """
+    North-up imaging used without ``apply_mask``: its implicit mask is in the data's frame, so the fit's model
+    data and the galaxies' model image (computed by the library on that mask) are north-up too.
+    """
+    dataset = ag.Imaging.from_fits(
+        data_path=external_files / "data.fits",
+        noise_map_path=external_files / "noise_map.fits",
+        psf_path=external_files / "psf.fits",
+        pixel_scales=PIXEL_SCALE,
+        orientation="north_up",
+    )
+    assert dataset.mask.sky_frame == "north_up"
+
+    galaxy = ag.Galaxy(redshift=0.5, bulge=ag.lp.Sersic(intensity=1.0))
+    fit = ag.FitImaging(dataset=dataset, galaxies=[galaxy])
+
+    assert sky_frame_from(fit.model_data) == "north_up"
+    assert sky_frame_from(
+        ag.Galaxies(galaxies=[galaxy]).image_2d_from(grid=dataset.grids.lp)
+    ) == "north_up"
