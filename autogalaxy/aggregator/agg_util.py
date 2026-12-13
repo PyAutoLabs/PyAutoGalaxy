@@ -120,8 +120,11 @@ def mask_header_from(fit, name="dataset"):
         pixel_scales=pixel_scales,
         origin=origin,
     )
-    # The mask HDU's own row-order card (``PYROWS``) records its provenance, so a re-export declares it again.
-    mask.rows_native = header_for_hdu_from(hdu=fit.value(name=name)[0]).rows_native
+    # The mask HDU's own row-order card (``PYROWS``) records its provenance, so a re-export declares it again, and
+    # its ``PYFRAME`` card the sky frame it was fitted in (``"unknown"`` without the card).
+    mask_header = header_for_hdu_from(hdu=fit.value(name=name)[0])
+    mask.rows_native = mask_header.rows_native
+    mask.sky_frame = mask_header.sky_frame
 
     return mask, header
 
@@ -133,7 +136,9 @@ def header_for_hdu_from(hdu, header_sci_obj=None) -> aa.Header:
 
     Each extension of a stored file can have a different row order (e.g. data loaded ``"native"`` from another
     tool's file with a library-built PSF), so it is read per extension, never from the primary header alone: a
-    rebuilt array then declares the row order it was written with when it is exported again.
+    rebuilt array then declares the row order it was written with when it is exported again. The extension's
+    ``PYFRAME`` card (a known sky frame) is restored as ``sky_frame``, so a rebuilt dataset is in the frame it was
+    fitted in and a refit gets the same identifier.
     """
     return aa.Header.from_row_card(hdu_header=hdu.header, header_sci_obj=header_sci_obj)
 

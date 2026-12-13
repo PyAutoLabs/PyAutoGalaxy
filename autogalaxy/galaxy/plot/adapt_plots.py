@@ -91,7 +91,11 @@ def fits_adapt_images(adapt_images, output_path) -> None:
     output_path = Path(output_path)
 
     if adapt_images.galaxy_name_image_dict is not None:
-        from autoarray.structures.arrays.orientation import rows_native_from
+        from autoarray.structures.arrays.orientation import (
+            rows_native_from,
+            sky_frame_from,
+            stamp_sky_frames,
+        )
 
         image_list = [
             adapt_images.galaxy_name_image_dict[name].native_for_fits
@@ -108,6 +112,15 @@ def fits_adapt_images(adapt_images, output_path) -> None:
             ext_name_list=["mask"] + list(adapt_images.galaxy_name_image_dict.keys()),
             header_dict=adapt_images.mask.header_dict,
             rows_native=rows_native,
+        )
+        # A known sky frame (``PYFRAME``) per HDU, restored by the aggregator (``agg_util.adapt_images_from``).
+        stamp_sky_frames(
+            hdu_list,
+            [sky_frame_from(adapt_images.mask)]
+            + [
+                sky_frame_from(adapt_images.galaxy_name_image_dict[name])
+                for name in adapt_images.galaxy_name_image_dict
+            ],
         )
         hdu_list.writeto(output_path / "adapt_images.fits", overwrite=True)
 

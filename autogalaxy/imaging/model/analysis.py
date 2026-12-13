@@ -20,10 +20,14 @@ import autofit as af
 import autoarray as aa
 
 from autonerves.fitsable import hdu_list_for_output_from
+from autoarray.structures.arrays.orientation import stamp_sky_frames
 
 from autogalaxy.analysis import setup_util
 from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
-from autogalaxy.analysis.analysis.dataset import AnalysisDataset
+from autogalaxy.analysis.analysis.dataset import (
+    AnalysisDataset,
+    dataset_sky_frame_list_from,
+)
 from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.imaging.model.latent import LatentGalaxy
 from autogalaxy.imaging.model.result import ResultImaging
@@ -288,6 +292,8 @@ class AnalysisImaging(AnalysisDataset):
             header_dict=self.dataset.mask.header_dict,
             rows_native=self._dataset_rows_native_list(),
         )
+        # Each HDU records a known sky frame (``PYFRAME``), restored by the aggregator; none for an unknown frame.
+        stamp_sky_frames(hdu_list, dataset_sky_frame_list_from(self.dataset))
 
         self._save_dataset_fits(paths=paths, hdu_list=hdu_list)
 

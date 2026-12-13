@@ -21,6 +21,47 @@ logger = logging.getLogger(__name__)
 logger.setLevel(level="INFO")
 
 
+def sky_frame_identifier_tag_from(dataset) -> Optional[str]:
+    """
+    The fit identifier tag (``Analysis.identifier_tag``) of a fit to ``dataset``: ``"sky_frame=<frame>"`` when the
+    dataset's sky frame is known (imaging loaded with ``orientation="north_up"`` or ``"wcs"``), otherwise ``None``.
+
+    ``None`` adds nothing to the identifier, so a fit to default-loaded data (frame ``"unknown"``) keeps exactly
+    the identifier and output it had before frames existed. A known frame gives the fit its own identifier, records
+    the tag in ``files/analysis_tag.json`` and refuses a resume of the same output with data in another frame
+    (PyAutoFit ``AnalysisTagMismatch``). A dataset without a frame (point, weak, interferometer until north-up
+    phase 2c) is untagged.
+    """
+    from autoarray.structures.arrays.orientation import SKY_FRAME_UNKNOWN
+
+    sky_frame = getattr(dataset, "sky_frame", SKY_FRAME_UNKNOWN)
+
+    if sky_frame == SKY_FRAME_UNKNOWN:
+        return None
+
+    return f"sky_frame={sky_frame}"
+
+
+def dataset_sky_frame_list_from(dataset) -> list:
+    """
+    The sky frame (``PYFRAME``, see ``orientation.stamp_sky_frames``) of each HDU of an imaging ``dataset.fits``:
+    mask, data, noise-map and PSF from their own provenance, and the over-sampling arrays (built on the data's grid)
+    following the data. Unknown frames write no card, so a default-loaded dataset's file is unchanged.
+    """
+    from autoarray.structures.arrays.orientation import sky_frame_from
+
+    data_sky_frame = sky_frame_from(dataset.data)
+
+    return [
+        sky_frame_from(dataset.mask),
+        data_sky_frame,
+        sky_frame_from(dataset.noise_map),
+        sky_frame_from(dataset.psf.kernel),
+        data_sky_frame,
+        data_sky_frame,
+    ]
+
+
 class AnalysisDataset(AnalysisSetupMixin, Analysis):
     # Lensing latents (e.g. effective Einstein radius via
     # `LensCalc.einstein_radius_jit_from`) call into `jax_zero_contour.ZeroSolver`,
@@ -102,6 +143,63 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
 
         self.title_prefix = title_prefix
 
+    def identifier_tag(self) -> Optional[str]:
+        """
+        ``"sky_frame=<frame>"`` when the dataset's sky frame is known, else ``None`` (see
+        ``sky_frame_identifier_tag_from``): a fit to default-loaded data keeps today's identifier.
+        """
+        return sky_frame_identifier_tag_from(self.dataset)
+
+    def check_adapt_images_sky_frame(self):
+        """
+        Raise an ``AnalysisException`` when the adapt images are in another sky frame than the dataset.
+
+        Adapt images are on a previous fit's data grid. If that fit's data was loaded in another frame (e.g.
+        ``orientation="native"`` against north-up data now) their pixels run the other way, so the adaptive
+        mesh and regularization would follow a mirrored image. Strict both ways: every adapt image
+        (``orientation.sky_frame_from``) must be in the dataset's frame and the adapt mask in the frame of the
+        dataset's mask. Default-loaded data and adapt images (both ``"unknown"``) always pass.
+
+        Not checked for an interferometer dataset, whose frame is always ``"unknown"`` until a north-up import of
+        its real-space mask exists (north-up phase 2c).
+        """
+        from autoarray.structures.arrays.orientation import sky_frame_from
+        from autogalaxy import exc
+
+        adapt_images = self.adapt_images
+
+        if adapt_images is None or isinstance(self.dataset, aa.Interferometer):
+            return
+
+        images = list((adapt_images.galaxy_image_dict or {}).values()) + list(
+            (adapt_images.galaxy_name_image_dict or {}).values()
+        )
+
+        if not images:
+            return
+
+        dataset_frame = self.dataset.sky_frame
+        image_frames = {sky_frame_from(image) for image in images}
+
+        pairs = [
+            ("adapt images", image_frames, dataset_frame, "dataset"),
+            (
+                "adapt mask",
+                {sky_frame_from(adapt_images.mask)},
+                sky_frame_from(self.dataset.mask),
+                "dataset mask",
+            ),
+        ]
+
+        for name, frames, expected, against in pairs:
+            if frames != {expected}:
+                raise exc.AnalysisException(
+                    f"The {name} are in sky frame {sorted(frames)} but the {against} is in sky frame "
+                    f"{expected!r}. Adapt images must come from a fit to the data loaded with the same "
+                    f"orientation (e.g. orientation='north_up' for both), or their pixels would run the other "
+                    f"way. Recompute them from a fit in this frame."
+                )
+
     def modify_before_fit(self, paths: af.DirectoryPaths, model: af.Collection):
         """
         This function is called immediately before the non-linear search begins and performs final tasks and checks
@@ -125,6 +223,8 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         # preloaded on the dataset the likelihood will use. Its log lines are kept until the end, so
         # anything the preloading warns comes before them and they sit with the fit's `Parallel:` /
         # `Estimate:` lines.
+
+        self.check_adapt_images_sky_frame()
 
         self.resolve_setup(model=model, log_banner=False)
 

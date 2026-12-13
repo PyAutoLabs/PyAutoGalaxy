@@ -75,24 +75,55 @@ def _result_rows_native(result) -> bool:
     return rows_native_from(getattr(dataset, "data", None))
 
 
-def _with_rows_native(image: aa.Array2D, rows_native: bool) -> aa.Array2D:
+def _result_sky_frame(result) -> str:
     """
-    ``image`` carrying the row provenance ``rows_native`` (read by the FITS writers). A native image is returned
-    as it is; otherwise a copy is given a header recording that its rows were never resolved, so the original
-    (e.g. an array the result owns) is not changed.
+    The sky frame of the data a result was fitted to (``AbstractDataset.sky_frame``), read from
+    ``analysis.dataset`` for the reason given in ``_result_rows_native``. ``"unknown"`` for a result without one.
     """
-    from autoarray.structures.arrays.orientation import rows_native_from
+    from autoarray.structures.arrays.orientation import SKY_FRAME_UNKNOWN
 
-    if rows_native_from(image) == rows_native:
+    analysis = getattr(result, "analysis", None)
+    dataset = getattr(analysis, "dataset", None)
+
+    return getattr(dataset, "sky_frame", SKY_FRAME_UNKNOWN)
+
+
+def _with_rows_native(
+    image: aa.Array2D, rows_native: bool, sky_frame: str = "unknown"
+) -> aa.Array2D:
+    """
+    ``image`` carrying the row provenance ``rows_native`` (read by the FITS writers) and, when known, the sky frame
+    ``sky_frame`` of the data it is on. An image that already has both is returned as it is; otherwise a copy is
+    given a header recording them, so the original (e.g. an array the result owns) is not changed. A known frame
+    implies native rows.
+    """
+    from autoarray.structures.arrays.orientation import (
+        SKY_FRAME_UNKNOWN,
+        rows_native_from,
+        sky_frame_from,
+    )
+
+    known = sky_frame != SKY_FRAME_UNKNOWN
+
+    if rows_native_from(image) == (rows_native or known) and (
+        not known or sky_frame_from(image) == sky_frame
+    ):
         return image
 
     image = image.copy()
-    image.header = aa.Header(header_hdu_obj={}) if not rows_native else None
+    if known:
+        image.header = aa.Header(sky_frame=sky_frame)
+    else:
+        image.header = aa.Header(header_hdu_obj={}) if not rows_native else None
     return image
 
 
 def _galaxy_image_dict_from_cache(
-    cache_path, mask=None, result=None, rows_native: Optional[bool] = None
+    cache_path,
+    mask=None,
+    result=None,
+    rows_native: Optional[bool] = None,
+    sky_frame: Optional[str] = None,
 ) -> Optional[Dict]:
     """
     Load the raw (pre minimum-percent clip) per-galaxy image dictionary from a
@@ -136,6 +167,12 @@ def _galaxy_image_dict_from_cache(
         entry whose provenance differs is a cache miss: the same mask on data
         loaded in the other row order would otherwise relabel the pixels. When
         ``None`` the provenance is restored but not validated.
+    sky_frame
+        The sky frame the caller expects the cached images to have (that of the data the result was fitted to, see
+        ``_result_sky_frame``). Handled like ``rows_native``: each image HDU records it in its ``PYFRAME`` card,
+        it is restored on the loaded images, and an entry whose frame differs is a miss. HDU 0 records the frame
+        of the cached mask the same way, and a cached mask in another frame than ``mask`` is a miss. When ``None``
+        the frames are restored but the images' are not validated.
     """
     from astropy.io import fits as astropy_fits
 
@@ -143,6 +180,7 @@ def _galaxy_image_dict_from_cache(
     from autoarray.structures.arrays.orientation import (
         rows_are_native_from,
         rows_native_from,
+        sky_frame_of_header,
     )
     from autonerves.fitsable import ndarray_via_hdu_from
 
@@ -172,9 +210,16 @@ def _galaxy_image_dict_from_cache(
             pixel_scales=pixel_scales,
             origin=origin,
             rows_native=bool(rows_are_native_from(header)),
+            sky_frame=sky_frame_of_header(header),
         )
 
         if mask is not None and not _masks_are_equal(cached_mask, mask):
+            return None
+
+        # Equal pixels in another sky frame are a different mask.
+        if mask is not None and cached_mask.sky_frame != getattr(
+            mask, "sky_frame", "unknown"
+        ):
             return None
 
         # Equal pixels in the other row order are a different mask: a hit would relabel the mask's provenance.
@@ -184,8 +229,12 @@ def _galaxy_image_dict_from_cache(
         galaxy_name_image_dict = {}
         for hdu in hdu_list[1:]:
             cached_rows_native = bool(rows_are_native_from(hdu.header))
+            cached_sky_frame = sky_frame_of_header(hdu.header)
 
             if rows_native is not None and cached_rows_native != bool(rows_native):
+                return None
+
+            if sky_frame is not None and cached_sky_frame != sky_frame:
                 return None
 
             image = aa.Array2D.no_mask(
@@ -195,13 +244,15 @@ def _galaxy_image_dict_from_cache(
             )
             image = image.apply_mask(mask=cached_mask)
             galaxy_name_image_dict[hdu.header["EXTNAME"].lower()] = _with_rows_native(
-                image=image, rows_native=cached_rows_native
+                image=image, rows_native=cached_rows_native, sky_frame=cached_sky_frame
             )
 
     return galaxy_name_image_dict
 
 
-def _galaxy_image_dict_to_cache(cache_path, galaxy_name_image_dict: Dict, paths):
+def _galaxy_image_dict_to_cache(
+    cache_path, galaxy_name_image_dict: Dict, paths, sky_frame: str = "unknown"
+):
     """
     Persist the raw per-galaxy image dictionary to the result's cache file, in
     the same FITS layout ``_galaxy_image_dict_from_cache`` reads, and preserve
@@ -210,9 +261,15 @@ def _galaxy_image_dict_to_cache(cache_path, galaxy_name_image_dict: Dict, paths)
     The cache is internal, never user-facing output, so it always stores the full-frame ``native`` arrays and
     the full mask, whatever ``visualize/plots/fits_are_zoomed`` says. A zoomed copy (``native_for_fits``) would
     store a cropped mask that never equals ``result.mask``, so every lookup would miss (PyAutoGalaxy#849).
+
+    A known sky frame is recorded per HDU (``PYFRAME``): the mask's own frame on HDU 0 and ``sky_frame`` (that of
+    the data the images were computed from) on each image. An unknown frame writes no card, as before.
     """
     from autonerves.fitsable import hdu_list_for_output_from
-    from autoarray.structures.arrays.orientation import rows_native_from
+    from autoarray.structures.arrays.orientation import (
+        rows_native_from,
+        stamp_sky_frames,
+    )
 
     image_list = [
         aa.Array2D(
@@ -228,6 +285,9 @@ def _galaxy_image_dict_to_cache(cache_path, galaxy_name_image_dict: Dict, paths)
         header_dict=first_image.mask.header_dict,
         rows_native=[rows_native_from(first_image.mask)]
         + [rows_native_from(galaxy_name_image_dict[name]) for name in galaxy_name_image_dict],
+    )
+    stamp_sky_frames(
+        hdu_list, [first_image.mask.sky_frame] + [sky_frame] * len(image_list)
     )
     hdu_list[0].header[_GALAXY_IMAGES_CACHE_VERSION_KEY] = _GALAXY_IMAGES_CACHE_VERSION
     hdu_list.writeto(cache_path, overwrite=True)
@@ -311,11 +371,13 @@ def galaxy_name_image_dict_via_result_from(
 
     cache_path = _galaxy_images_cache_path(result, use_model_images=use_model_images)
     rows_native = _result_rows_native(result)
+    sky_frame = _result_sky_frame(result)
     raw_image_dict = _galaxy_image_dict_from_cache(
         cache_path,
         mask=getattr(result, "mask", None),
         result=result,
         rows_native=rows_native,
+        sky_frame=sky_frame,
     )
 
     if raw_image_dict is None:
@@ -328,10 +390,14 @@ def galaxy_name_image_dict_via_result_from(
                 image = result.subtracted_signal_to_noise_map_galaxy_dict[path]
 
             # The images are on the data's grid, so they carry the data's row provenance.
-            raw_image_dict[path] = _with_rows_native(image=image, rows_native=rows_native)
+            raw_image_dict[path] = _with_rows_native(
+                image=image, rows_native=rows_native, sky_frame=sky_frame
+            )
 
         if cache_path is not None:
-            _galaxy_image_dict_to_cache(cache_path, raw_image_dict, paths=result.paths)
+            _galaxy_image_dict_to_cache(
+                cache_path, raw_image_dict, paths=result.paths, sky_frame=sky_frame
+            )
 
     galaxy_name_image_dict = {}
 
@@ -401,7 +467,7 @@ def soft_snr_maps_from(
     -------
     A new dictionary with the same keys.
     """
-    from autoarray.structures.arrays.orientation import rows_native_from
+    from autoarray.structures.arrays.orientation import rows_native_from, sky_frame_from
 
     selected = None
     if galaxy_names is not None:
@@ -414,13 +480,15 @@ def soft_snr_maps_from(
             soft_maps[name] = snr_map
             continue
 
-        # A soft map is on its S/N map's grid, so it carries the S/N map's row provenance (read by the FITS writers).
+        # A soft map is on its S/N map's grid, so it carries the S/N map's row provenance (read by the FITS writers)
+        # and sky frame.
         soft_maps[name] = _with_rows_native(
             image=aa.Array2D(
                 values=aa.image_mesh.soft_snr_map_from(np.asarray(snr_map.array)),
                 mask=snr_map.mask,
             ),
             rows_native=rows_native_from(snr_map),
+            sky_frame=sky_frame_from(snr_map),
         )
 
     return soft_maps
