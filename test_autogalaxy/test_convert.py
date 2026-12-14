@@ -503,3 +503,58 @@ def test__deprecated_latent_names__warn_and_match_their_new_names(old, new, args
             assert result[key].values == pytest.approx(value.values)
         else:
             assert result[key] == pytest.approx(value)
+
+
+def test__model_angle_from_pa__known_answers_and_round_trip():
+    # North-up frame (+y north, +x west): north is model angle 90, east (-x) is model angle 180.
+    assert ag.convert.model_angle_from_pa(pa=0.0) == pytest.approx(90.0)
+    assert ag.convert.model_angle_from_pa(pa=90.0) == pytest.approx(180.0)
+    assert ag.convert.pa_from_model_angle(angle=90.0) == pytest.approx(0.0)
+    assert ag.convert.pa_from_model_angle(angle=0.0) == pytest.approx(-90.0)
+
+    for pa in (-30.0, 0.0, 17.5, 45.0, 120.0, 179.0):
+        assert ag.convert.pa_from_model_angle(
+            angle=ag.convert.model_angle_from_pa(pa=pa)
+        ) == pytest.approx(pa)
+
+
+def test__model_angle_from_pa__major_axis_points_along_the_position_angle():
+    # A profile whose position angle is 30 degrees east of north is brightest along that sky direction.
+    pa = 30.0
+    profile = ag.lp.Gaussian(
+        centre=(0.0, 0.0),
+        ell_comps=ag.convert.ell_comps_from(
+            axis_ratio=0.5, angle=ag.convert.model_angle_from_pa(pa=pa)
+        ),
+        intensity=1.0,
+        sigma=1.0,
+    )
+
+    major = ag.convert.yx_from_east_north(
+        east=np.sin(np.radians(pa)), north=np.cos(np.radians(pa))
+    )
+    minor = ag.convert.yx_from_east_north(
+        east=np.sin(np.radians(pa + 90.0)), north=np.cos(np.radians(pa + 90.0))
+    )
+
+    image = profile.image_2d_from(grid=ag.Grid2DIrregular([major, minor]))
+
+    assert image[0] > image[1]
+
+    _, angle = ag.convert.axis_ratio_and_angle_from(ell_comps=profile.ell_comps)
+    assert ag.convert.pa_from_model_angle(angle=angle) % 180.0 == pytest.approx(pa)
+
+
+def test__east_north_from__known_offsets_and_round_trip():
+    # +y is north and +x is west, so east is -x.
+    assert ag.convert.east_north_from(y=1.0, x=0.0) == pytest.approx((0.0, 1.0))
+    assert ag.convert.east_north_from(y=0.0, x=1.0) == pytest.approx((-1.0, 0.0))
+    assert ag.convert.east_north_from(y=0.0, x=-2.0) == pytest.approx((2.0, 0.0))
+    assert ag.convert.east_north_from(y=0.3, x=-0.4) == pytest.approx((0.4, 0.3))
+
+    assert ag.convert.yx_from_east_north(east=0.4, north=0.3) == pytest.approx(
+        (0.3, -0.4)
+    )
+    assert ag.convert.yx_from_east_north(
+        *ag.convert.east_north_from(y=0.3, x=-0.4)
+    ) == pytest.approx((0.3, -0.4))
