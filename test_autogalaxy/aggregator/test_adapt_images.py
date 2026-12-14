@@ -92,3 +92,34 @@ def test__adapt_images_from__with_mesh_grid_file__reloads_mesh_grids(
     ]
 
     assert reloaded_grid.in_list == mesh_grid.in_list
+
+
+def test__adapt_images_from__database_child_without_model__uses_parent_model(
+    masked_imaging_7x7, tmp_path
+):
+    """
+    A combined fit read from the database holds its adapt images per child, but a child stores no model of its
+    own (``child.model`` is ``None``), so each child's adapt images are updated from the parent's model.
+    """
+    source_image = masked_imaging_7x7.data
+    adapt_images = ag.AdaptImages(
+        galaxy_name_image_dict={"('galaxies', 'source')": source_image},
+    )
+
+    child_values = _written_values_from(adapt_images=adapt_images, output_path=tmp_path)
+
+    children = [_fake_fit(values=child_values, model=None) for _ in range(2)]
+    parent = SimpleNamespace(
+        children=children,
+        value=lambda name: None,
+        model=_rectangular_adapt_model(),
+    )
+
+    adapt_images_list = agg_util.adapt_images_from(fit=parent)
+
+    assert len(adapt_images_list) == 2
+    for adapt_images_reloaded in adapt_images_list:
+        assert (
+            adapt_images_reloaded.galaxy_name_image_dict["('galaxies', 'source')"].array
+            == source_image.array
+        ).all()

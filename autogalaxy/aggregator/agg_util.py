@@ -218,6 +218,7 @@ def adapt_images_from(
     A list of galaxies associated with a sample of the non-linear search with adaptive images associated with them.
     """
 
+    parent_fit = fit
     fit_list = [fit] if not fit.children else fit.children
 
     adapt_images_list = []
@@ -268,7 +269,11 @@ def adapt_images_from(
                     value.header["EXTNAME"].lower()
                 ] = adapt_image_plane_mesh_grid
 
-        instance = fit.model.instance_from_prior_medians(ignore_assertions=True)
+        # A child of a combined fit read from the database stores no model of its own, so its adapt images are
+        # updated from the combined fit's model.
+        model = fit.model if fit.model is not None else parent_fit.model
+
+        instance = model.instance_from_prior_medians(ignore_assertions=True)
 
         adapt_images = AdaptImages(
             galaxy_name_image_dict=galaxy_name_image_dict,
