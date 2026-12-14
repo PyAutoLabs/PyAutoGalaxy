@@ -42,6 +42,17 @@ ef0e9b2c7) before the sky frame existed.
 NORTH_UP_TAG = "sky_frame=north_up"
 
 
+@pytest.fixture(autouse=True)
+def sky_frame_in_identifier(monkeypatch):
+    """
+    These tests cover the per-frame identifier, which is off by default (``SKY_FRAME_IN_IDENTIFIER``, human ruling
+    2026-12-14) and kept for later: switch it on here. The default is tested in ``test_sky_frame_identifier_off.py``.
+    """
+    monkeypatch.setattr(
+        "autogalaxy.analysis.analysis.dataset.SKY_FRAME_IN_IDENTIFIER", True
+    )
+
+
 def _model():
     return af.Collection(
         galaxies=af.Collection(

@@ -21,9 +21,36 @@ logger = logging.getLogger(__name__)
 logger.setLevel(level="INFO")
 
 
+# Whether a known sky frame changes a fit's identifier (``sky_frame_identifier_tag_from``). Off: the identifier of
+# every fit is the one it had before sky frames existed, whatever frame its data loaded in, and a resume of output
+# fitted in another frame is caught by PyAutoFit's resume likelihood check instead (human ruling 2026-12-14). The
+# tagging code is kept, so switching this on restores per-frame identifiers, ``files/analysis_tag.json`` and the
+# ``AnalysisTagMismatch`` refusal. A fit that already recorded a tag is still checked on rebuild
+# (``agg_util.check_sky_frames_of_fit``).
+SKY_FRAME_IN_IDENTIFIER = False
+
+
+def sky_frame_tag_from(dataset) -> Optional[str]:
+    """
+    ``"sky_frame=<frame>"`` when ``dataset``'s sky frame is known, otherwise ``None``, whether or not the tag enters
+    the fit identifier (``SKY_FRAME_IN_IDENTIFIER``). Used to check a fit that recorded a tag.
+    """
+    from autoarray.structures.arrays.orientation import SKY_FRAME_UNKNOWN
+
+    sky_frame = getattr(dataset, "sky_frame", SKY_FRAME_UNKNOWN)
+
+    if sky_frame == SKY_FRAME_UNKNOWN:
+        return None
+
+    return f"sky_frame={sky_frame}"
+
+
 def sky_frame_identifier_tag_from(dataset) -> Optional[str]:
     """
-    The fit identifier tag (``Analysis.identifier_tag``) of a fit to ``dataset``: ``"sky_frame=<frame>"`` when the
+    ``None`` while ``SKY_FRAME_IN_IDENTIFIER`` is off (the default): no fit identifier depends on the data's sky
+    frame.
+
+    When it is on, the fit identifier tag (``Analysis.identifier_tag``) of a fit to ``dataset``: ``"sky_frame=<frame>"`` when the
     dataset's sky frame is known (imaging resolved from its WCS by the default ``"wcs"`` load, or loaded with
     ``orientation="north_up"``), otherwise ``None``.
 
@@ -34,14 +61,10 @@ def sky_frame_identifier_tag_from(dataset) -> Optional[str]:
     (PyAutoFit ``AnalysisTagMismatch``). A dataset without a frame (point, weak, interferometer until north-up
     phase 2c) is untagged.
     """
-    from autoarray.structures.arrays.orientation import SKY_FRAME_UNKNOWN
-
-    sky_frame = getattr(dataset, "sky_frame", SKY_FRAME_UNKNOWN)
-
-    if sky_frame == SKY_FRAME_UNKNOWN:
+    if not SKY_FRAME_IN_IDENTIFIER:
         return None
 
-    return f"sky_frame={sky_frame}"
+    return sky_frame_tag_from(dataset)
 
 
 def dataset_sky_frame_list_from(dataset) -> list:
@@ -263,8 +286,8 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
 
     def identifier_tag(self) -> Optional[str]:
         """
-        ``"sky_frame=<frame>"`` when the dataset's sky frame is known, else ``None`` (see
-        ``sky_frame_identifier_tag_from``): a fit to default-loaded data keeps today's identifier.
+        ``None`` by default, so the identifier does not depend on the data's sky frame; ``"sky_frame=<frame>"`` for
+        a known frame when ``SKY_FRAME_IN_IDENTIFIER`` is on (see ``sky_frame_identifier_tag_from``).
         """
         return sky_frame_identifier_tag_from(self.dataset)
 

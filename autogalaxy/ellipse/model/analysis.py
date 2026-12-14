@@ -75,8 +75,9 @@ class AnalysisEllipse(af.Analysis):
 
     def identifier_tag(self):
         """
-        ``"sky_frame=<frame>"`` when the dataset's sky frame is known, else ``None``, as for ``AnalysisDataset``
-        (``sky_frame_identifier_tag_from``): a fit to default-loaded data keeps today's identifier.
+        As for ``AnalysisDataset`` (``sky_frame_identifier_tag_from``): ``None`` by default, so the identifier does
+        not depend on the data's sky frame; ``"sky_frame=<frame>"`` for a known frame when
+        ``SKY_FRAME_IN_IDENTIFIER`` is on.
         """
         from autogalaxy.analysis.analysis.dataset import sky_frame_identifier_tag_from
 

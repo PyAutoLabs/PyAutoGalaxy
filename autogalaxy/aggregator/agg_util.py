@@ -146,8 +146,10 @@ def check_sky_frames_of_fit(fit, dataset_list, adapt_images_list):
     and ``adapt_images_list`` per analysis, i.e. per child of a combined fit) when what it rebuilt is in another sky
     frame than the fit was:
 
-    - each rebuilt dataset must give the analysis tag the fit recorded (``sky_frame_identifier_tag_from``): a
-      tagged fit whose stored dataset rebuilds untagged (or the reverse) would silently refit other pixels;
+    - each rebuilt dataset must give the analysis tag the fit recorded: a tagged fit whose stored dataset rebuilds
+      untagged (or the reverse) would silently refit other pixels. A fit that recorded a tag is checked against the
+      dataset's frame (``sky_frame_tag_from``) even while ``SKY_FRAME_IN_IDENTIFIER`` is off; an untagged fit is
+      checked against what the identifier would carry now (``sky_frame_identifier_tag_from``);
     - each set of adapt images (and every image's mask) must be in its dataset's frame
       (``check_adapt_images_sky_frame_for``), as checked before the fit.
 
@@ -157,12 +159,17 @@ def check_sky_frames_of_fit(fit, dataset_list, adapt_images_list):
     from autogalaxy.analysis.analysis.dataset import (
         check_adapt_images_sky_frame_for,
         sky_frame_identifier_tag_from,
+        sky_frame_tag_from,
     )
 
     recorded = recorded_analysis_tag_from(fit)
 
     for dataset, adapt_images in zip(dataset_list, adapt_images_list):
-        rebuilt = sky_frame_identifier_tag_from(dataset)
+        rebuilt = (
+            sky_frame_identifier_tag_from(dataset)
+            if recorded is None
+            else sky_frame_tag_from(dataset)
+        )
         if rebuilt != recorded:
             raise exc.AnalysisException(
                 f"The fit at {fit} recorded analysis tag {recorded!r}, but its stored dataset rebuilds with tag "
