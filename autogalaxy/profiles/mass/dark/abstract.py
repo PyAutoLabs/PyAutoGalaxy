@@ -410,7 +410,8 @@ class AbstractgNFW(MassProfile, DarkProfile):
         xp=np,
     ):
         """
-        Computes the NFW halo concentration, `c_{200c}`.
+        Computes the halo concentration, `c_{200c}`: the radius within which the mean density is
+        200 times the critical density, in units of the scale radius.
 
         The 200 overdensity is relative to the critical density of the Universe
         (``cosmic_average_density_solar_mass_per_kpc3_from`` returns
@@ -420,14 +421,21 @@ class AbstractgNFW(MassProfile, DarkProfile):
 
         cosmology = cosmology or Planck15()
 
-        from scipy.optimize import fsolve
-
         delta_concentration = self.delta_concentration(
             redshift_object=redshift_profile,
             redshift_source=redshift_source,
             redshift_of_cosmic_average_density=redshift_of_cosmic_average_density,
             cosmology=cosmology,
         )
+
+        return self._concentration_from(delta_concentration=delta_concentration, xp=xp)
+
+    def _concentration_from(self, delta_concentration, xp=np):
+        """
+        Solves the NFW relation for the concentration. A profile whose enclosed mass is not that of
+        an NFW overrides this.
+        """
+        from scipy.optimize import fsolve
 
         return fsolve(
             func=self.concentration_func,
@@ -484,7 +492,7 @@ class AbstractgNFW(MassProfile, DarkProfile):
         xp=np,
     ):
         """
-        Returns `M_{200c}` of this NFW halo, in solar masses, at the given cosmology:
+        Returns `M_{200c}` of this halo, in solar masses, at the given cosmology:
         the mass within the radius where the mean density is 200 times the critical
         density of the Universe (not the mean matter density).
         """

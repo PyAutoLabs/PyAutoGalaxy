@@ -371,3 +371,74 @@ def test__inner_mass_term__potential_gradient_matches_deflections():
     assert mp._potential_2d_inner_mass_from(grid=ag.Grid2DIrregular([(0.0, 0.0)]))[
         0
     ] == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("inner_slope", [0.2, 0.5, 1.0, 1.3, 1.6, 1.9])
+def test__mass_at_200__recovers_input_mass_for_any_inner_slope(inner_slope):
+    mp = ag.mp.gNFWVirialMassConcSph(
+        log10m_vir=13.0,
+        c_2=6.0,
+        overdens=200.0,
+        redshift_object=0.5,
+        redshift_source=1.0,
+        inner_slope=inner_slope,
+    )
+
+    concentration = mp.concentration(redshift_profile=0.5, redshift_source=1.0)
+    radius_at_200 = mp.radius_at_200(redshift_object=0.5, redshift_source=1.0)
+    mass_at_200 = mp.mass_at_200_solar_masses(redshift_object=0.5, redshift_source=1.0)
+
+    assert concentration == pytest.approx((2.0 - inner_slope) * 6.0, rel=1.0e-6)
+    assert radius_at_200 == pytest.approx(concentration * mp.scale_radius, rel=1.0e-12)
+    assert mass_at_200 == pytest.approx(1.0e13, rel=1.0e-6)
+
+
+@pytest.mark.parametrize("inner_slope", [0.5, 1.3, 1.9, 2.4])
+def test__mass_at_200__is_the_mass_enclosed_within_radius_at_200(inner_slope):
+    # A steep inner slope puts r200 well inside the scale radius.
+    cosmology = ag.cosmo.Planck15()
+
+    mp = ag.mp.gNFW(
+        ell_comps=(0.1, 0.05), kappa_s=0.001, inner_slope=inner_slope, scale_radius=10.0
+    )
+
+    radius_at_200 = mp.radius_at_200(redshift_object=0.5, redshift_source=1.0)
+
+    scaled_radii = np.geomspace(1.0e-10, radius_at_200 / mp.scale_radius, 200001)
+    integrand = scaled_radii ** (2.0 - inner_slope) * (1.0 + scaled_radii) ** (
+        inner_slope - 3.0
+    )
+    enclosed = np.trapezoid(integrand * scaled_radii, np.log(scaled_radii))
+    # The analytic mass inside the innermost radius.
+    enclosed += scaled_radii[0] ** (3.0 - inner_slope) / (3.0 - inner_slope)
+
+    solar_mass_per_arcsec2 = (
+        cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
+            redshift_0=0.5, redshift_1=1.0
+        )
+        * cosmology.kpc_per_arcsec_from(redshift=0.5) ** 2.0
+    )
+
+    mass_at_200 = mp.mass_at_200_solar_masses(redshift_object=0.5, redshift_source=1.0)
+
+    assert mass_at_200 == pytest.approx(
+        4.0 * np.pi * mp.kappa_s * mp.scale_radius**2.0 * enclosed * solar_mass_per_arcsec2,
+        rel=1.0e-5,
+    )
+
+
+def test__mass_at_200__inner_slope_of_1_matches_nfw():
+    gnfw = ag.mp.gNFW(kappa_s=0.1, inner_slope=1.0, scale_radius=10.0)
+    nfw = ag.mp.NFW(kappa_s=0.1, scale_radius=10.0)
+
+    kwargs = dict(redshift_object=0.5, redshift_source=1.0)
+
+    assert gnfw.mass_at_200_solar_masses(**kwargs) == nfw.mass_at_200_solar_masses(
+        **kwargs
+    )
+
+    near_nfw = ag.mp.gNFW(kappa_s=0.1, inner_slope=1.0 + 1.0e-9, scale_radius=10.0)
+
+    assert near_nfw.mass_at_200_solar_masses(**kwargs) == pytest.approx(
+        nfw.mass_at_200_solar_masses(**kwargs), rel=1.0e-7
+    )
