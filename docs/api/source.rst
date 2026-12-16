@@ -101,6 +101,7 @@ Stellar [ag.mp]
    Gaussian
    Sersic
    SersicSph
+   SersicApertureMass
    Exponential
    ExponentialSph
    DevVaucouleurs
@@ -122,12 +123,14 @@ Dark [ag.mp]
 
    gNFW
    gNFWSph
+   gNFWApertureMassSph
    NFWTruncatedSph
    NFWTruncatedMCRDuffySph
    NFWTruncatedMCRLudlowSph
    NFWTruncatedMCRScatterLudlowSph
    NFW
    NFWSph
+   NFWApertureMassSph
    NFWMCRDuffySph
    NFWMCRLudlowSph
    NFWMCRScatterLudlow

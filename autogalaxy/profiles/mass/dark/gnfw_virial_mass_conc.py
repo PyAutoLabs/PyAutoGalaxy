@@ -1,20 +1,9 @@
-import numpy as np
 from typing import Tuple
 
+from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark.gnfw import gNFWSph
 from autogalaxy import cosmology as cosmo
 from autogalaxy.profiles.mass.dark import mcr_util
-
-
-def is_jax(x):
-    try:
-        import jax
-        from jax import Array
-        from jax.core import Tracer
-
-        return isinstance(x, (Array, Tracer))
-    except Exception:
-        return False
 
 
 def kappa_s_and_scale_radius(
@@ -48,10 +37,8 @@ def kappa_s_and_scale_radius(
         d_e = (Δ / 3) (3 − γ) c^γ /
               ₂F₁(3 − γ, 3 − γ; 4 − γ; −c)
 
-    where γ is the inner slope and c is the gNFW concentration. On the JAX path the
-    ₂F₁ term is evaluated as (1 + c)^-(3 − γ) ₂F₁(1, 3 − γ; 4 − γ; c / (1 + c))
-    (Pfaff's transformation), keeping the argument in (0, 1) where
-    `jax.scipy.special.hyp2f1` is accurate.
+    where γ is the inner slope and c is the gNFW concentration. The ₂F₁ term is
+    evaluated by `mcr_util.hyp2f1_enclosed_mass_from`.
 
     Parameters
     ----------
@@ -73,10 +60,6 @@ def kappa_s_and_scale_radius(
         Redshift of the background source.
     inner_slope
         Inner logarithmic density slope γ of the gNFW profile.
-    xp
-        Array backend module (`numpy` or `jax.numpy`). All array operations
-        are dispatched through this module to ensure compatibility with
-        both standard NumPy execution and JAX tracing / JIT compilation.
 
     Returns
     -------
@@ -91,31 +74,16 @@ def kappa_s_and_scale_radius(
 
     Notes
     -----
-    - This implementation is fully JIT-compatible when `xp=jax.numpy`.
+    - The computation uses `jax.numpy` if any input is a JAX array or tracer, and
+      NumPy otherwise, so it is JIT-compatible whichever of the inputs is traced.
     - No Python-side branching depends on traced values; conditional logic
       is implemented via backend array operations.
     - The analytic normalization avoids numerical quadrature, improving
       both performance and differentiability.
     """
-    is_jax_bool = is_jax(virial_mass)
-
-    if not is_jax_bool:
-        xp = np
-    else:
-        from jax import numpy as jnp
-
-        xp = jnp
-
-    if xp is np:
-        from scipy.special import hyp2f1
-    else:
-        try:
-            from jax.scipy.special import hyp2f1  # noqa: F401
-        except Exception as e:
-            raise RuntimeError(
-                "This feature requires jax.scipy.special.hyp2f1, which is available in "
-                "JAX >= 0.6.1. Please upgrade `jax` and `jaxlib`."
-            ) from e
+    xp = xp_from(
+        virial_mass, c_2, overdens, redshift_object, redshift_source, inner_slope
+    )
 
     gamma = inner_slope
     concentration = (2.0 - gamma) * c_2  # gNFW concentration (your definition)
@@ -146,17 +114,9 @@ def kappa_s_and_scale_radius(
     # c = rvir/rs is exactly "concentration" by definition
     c = concentration
 
-    # Analytic normalization. `jax.scipy.special.hyp2f1` is wrong for z < -1 (inf or
-    # ~1e167 at jax 0.12), which made kappa_s ~0 under `jax.jit`, so the JAX path
-    # evaluates 2F1(a, a; a + 1; -c) through the Pfaff transformation
-    # 2F1(a, b; c; z) = (1 - z)^-b 2F1(c - a, b; c; z / (z - 1)), which maps
-    # z = -c into (0, 1). SciPy is accurate at z = -c directly, and less accurate
-    # than that near z -> 1 (c above a few hundred), so NumPy keeps the direct form.
+    # Analytic normalization.
     a = 3.0 - gamma
-    if xp is np:
-        hyp = hyp2f1(a, a, a + 1.0, -c)
-    else:
-        hyp = (1.0 + c) ** (-a) * hyp2f1(1.0, a, a + 1.0, c / (1.0 + c))
+    hyp = mcr_util.hyp2f1_enclosed_mass_from(a=a, concentration=c, xp=xp)
     de_c = (overdens / 3.0) * a * (c**gamma) / hyp
 
     rho_s = critical_density * de_c  # Msun / kpc^3

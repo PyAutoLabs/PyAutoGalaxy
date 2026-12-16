@@ -1,4 +1,5 @@
 from .gnfw import gNFW, gNFWSph
+from .aperture_mass import gNFWApertureMassSph, NFWApertureMassSph
 from .gnfw_mcr import gNFWMCRLudlow
 from .gnfw_virial_mass_conc import gNFWVirialMassConcSph
 from .gnfw_virial_mass_gnfw_conc import gNFWVirialMassgNFWConcSph

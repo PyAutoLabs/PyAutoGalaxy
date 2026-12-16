@@ -1,9 +1,7 @@
 from typing import Tuple
-import numpy as np
 
-
+from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark.nfw import NFWSph
-from autogalaxy.profiles.mass.dark.gnfw_virial_mass_conc import is_jax
 from autogalaxy.cosmology.model import Planck15
 from autogalaxy.profiles.mass.dark import mcr_util
 
@@ -29,10 +27,7 @@ def kappa_s_and_scale_radius(
     - kpc_per_arcsec in kpc / arcsec
     """
 
-    if is_jax(virial_mass) or is_jax(concentration):
-        import jax.numpy as xp
-    else:
-        xp = np
+    xp = xp_from(virial_mass, concentration)
 
     # Msun / kpc^3, Msun / kpc^2, kpc / arcsec
     cosmic_average_density, critical_surface_density, kpc_per_arcsec = (

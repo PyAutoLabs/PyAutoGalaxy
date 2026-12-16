@@ -1,3 +1,4 @@
+import autofit as af
 import autogalaxy as ag
 import numpy as np
 import pytest
@@ -530,3 +531,34 @@ def test__chameleon__deflections_yx_2d_from__matches_lmp():
     assert (
         mp.deflections_yx_2d_from(grid=grid) == lmp.deflections_yx_2d_from(grid=grid)
     ).all()
+
+
+def test__sersic_aperture_mass__light_and_mass_match_the_separate_profiles():
+    light = dict(
+        ell_comps=(0.1, 0.05), intensity=3.0, effective_radius=0.8, sersic_index=3.0
+    )
+    lp = ag.lp.Sersic(**light)
+    mp = ag.mp.SersicApertureMass(**light, mass_ap=2.0, theta_ap=1.4)
+    lmp = ag.lmp.SersicApertureMass(**light, mass_ap=2.0, theta_ap=1.4)
+
+    assert lmp.image_2d_from(grid=grid) == pytest.approx(
+        lp.image_2d_from(grid=grid).array, 1.0e-12
+    )
+    assert lmp.convergence_2d_from(grid=grid) == pytest.approx(
+        mp.convergence_2d_from(grid=grid).array, 1.0e-12
+    )
+    assert lmp.deflections_yx_2d_from(grid=grid) == pytest.approx(
+        mp.deflections_yx_2d_from(grid=grid).array, 1.0e-12
+    )
+
+
+def test__sersic_aperture_mass__model_has_the_free_intensity_of_the_light_profile():
+    model = af.Model(ag.lmp.SersicApertureMass)
+
+    intensity = af.Model(ag.lp.Sersic).intensity
+
+    assert isinstance(model.intensity, af.LogUniformPrior)
+    assert model.intensity.lower_limit == intensity.lower_limit
+    assert model.intensity.upper_limit == intensity.upper_limit
+    assert model.theta_ap == 1.0
+    assert model.prior_count == 8

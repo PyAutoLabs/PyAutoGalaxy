@@ -54,6 +54,27 @@ class SersicSph(Sersic, LightMassProfile, fixed={"ell_comps": (0.0, 0.0)}):
     """
 
 
+class SersicApertureMass(
+    lp.Sersic,
+    mp.SersicApertureMass,
+    LightMassProfile,
+    init_from=(lp.Sersic, mp.SersicApertureMass),
+    signature_from=mp.SersicApertureMass,
+):
+    """
+    The elliptical Sersic light and mass profile, with its mass normalised by the projected mass
+    `mass_ap` inside the fixed circular aperture `theta_ap` instead of by a mass-to-light ratio.
+
+    The `intensity` normalises the light only; it has no effect on the mass.
+
+    Parameters
+    ----------
+    intensity
+        Overall intensity normalisation of the light at the effective radius (electrons per second),
+        which has no effect on the mass.
+    """
+
+
 class Exponential(Sersic, LightMassProfile, fixed={"sersic_index": 1.0}):
     """
     The elliptical Exponential light and mass profile.

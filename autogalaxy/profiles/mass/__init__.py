@@ -25,6 +25,7 @@ from .total import (
 from .dark import (
     gNFW,
     gNFWSph,
+    gNFWApertureMassSph,
     gNFWVirialMassConcSph,
     gNFWVirialMassgNFWConcSph,
     NFWTruncatedSph,
@@ -33,6 +34,7 @@ from .dark import (
     NFWTruncatedMCRScatterLudlowSph,
     NFW,
     NFWSph,
+    NFWApertureMassSph,
     NFWMCRDuffySph,
     NFWMCRLudlowSph,
     NFWMCRScatterLudlow,
@@ -56,6 +58,7 @@ from .stellar import (
     GaussianGradient,
     Sersic,
     SersicSph,
+    SersicApertureMass,
     Exponential,
     ExponentialSph,
     DevVaucouleurs,

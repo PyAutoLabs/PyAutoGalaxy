@@ -64,6 +64,42 @@ def radius_at_200_arcsec_from(radius_at_200, redshift_object):
     return radius_at_200 / kpc_per_arcsec
 
 
+def hyp2f1_enclosed_mass_from(a, concentration, xp=np):
+    """
+    The hypergeometric function 2F1(a, a; a + 1; -c) for c > 0, which sets the 3D mass a gNFW
+    halo of inner slope gamma = 3 - a encloses inside c scale radii:
+
+        M(< c r_s) = 4 pi rho_s r_s^3 c^a 2F1(a, a; a + 1; -c) / a
+
+    `jax.scipy.special.hyp2f1` is wrong for arguments below -1 (it returns inf or ~1e167 at
+    jax 0.12), so the JAX path uses Pfaff's transformation, whose argument is in (0, 1):
+
+        2F1(a, a; a + 1; -c) = (1 + c)^-a 2F1(1, a; a + 1; c / (1 + c))
+
+    SciPy is accurate at -c directly, and less accurate than that as the transformed argument
+    tends to 1 (c above a few hundred), so the NumPy path keeps the direct form.
+
+    Parameters
+    ----------
+    a
+        Three minus the inner slope of the gNFW.
+    concentration
+        The radius c in units of the scale radius.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+    """
+    if xp is np:
+        from scipy.special import hyp2f1
+
+        return hyp2f1(a, a, a + 1.0, -concentration)
+
+    from jax.scipy.special import hyp2f1
+
+    return (1.0 + concentration) ** (-a) * hyp2f1(
+        1.0, a, a + 1.0, concentration / (1.0 + concentration)
+    )
+
+
 def kappa_s_and_scale_radius_for_duffy(mass_at_200, redshift_object, redshift_source):
     """
     Computes the AutoGalaxy NFW parameters (kappa_s, scale_radius) for an NFW halo of the given
@@ -240,19 +276,15 @@ def kappa_s_and_scale_radius_for_ludlow_gnfw(
 
         rho_s = rho_crit (200 / 3) (3 - gamma) c^gamma / 2F1(3 - gamma, 3 - gamma; 4 - gamma; -c)
 
-    On the JAX path the 2F1 term is evaluated as (1 + c)^-(3 - gamma) 2F1(1, 3 - gamma; 4 - gamma; c / (1 + c))
-    (Pfaff's transformation), as in `gnfw_virial_mass_conc.kappa_s_and_scale_radius`, because
-    `jax.scipy.special.hyp2f1` is inaccurate for arguments below -1.
+    The 2F1 term is evaluated by `hyp2f1_enclosed_mass_from`.
     """
 
     numpy_types = (float, int, np.ndarray, np.floating)
 
     if isinstance(mass_at_200, numpy_types) and isinstance(inner_slope, numpy_types):
         xp = np
-        from scipy.special import hyp2f1
     else:
         import jax.numpy as jnp
-        from jax.scipy.special import hyp2f1
 
         xp = jnp
 
@@ -277,13 +309,7 @@ def kappa_s_and_scale_radius_for_ludlow_gnfw(
 
     gamma = inner_slope
     a = 3.0 - gamma
-
-    if xp is np:
-        hyp = hyp2f1(a, a, a + 1.0, -concentration)
-    else:
-        hyp = (1.0 + concentration) ** (-a) * hyp2f1(
-            1.0, a, a + 1.0, concentration / (1.0 + concentration)
-        )
+    hyp = hyp2f1_enclosed_mass_from(a=a, concentration=concentration, xp=xp)
 
     de_c = (200.0 / 3.0) * a * concentration**gamma / hyp
 

@@ -33,6 +33,7 @@ label:
     log10m_vir: log_{\rm 10}(m_{vir}) # Plot label used for the log10m_vir parameter.
     m: m # Plot label used for the m parameter.
     mass: M # Plot label used for the mass parameter.
+    mass_ap: m_{\rm ap} # Plot label used for the mass_ap parameter.
     mass_at_200: M_{\rm 200} # Plot label used for the mass_at_200 parameter.
     mass_ratio: M_{\rm ratio} # Plot label used for the mass_ratio parameter.
     mass_to_light_gradient: \Gamma # Plot label used for the mass_to_light_gradient parameter.
@@ -62,6 +63,7 @@ label:
     signal_scale: V # Plot label used for the signal_scale parameter.
     sky_scale: \sigma_{\rm 0} # Plot label used for the sky_scale parameter.
     slope: \gamma # Plot label used for the slope parameter.
+    theta_ap: \theta_{\rm ap} # Plot label used for the theta_ap parameter.
     truncation_radius: R_{\rm t} # Plot label used for the truncation_radius parameter.
     virial_mass: M_{\rm vir} # Plot label used for the virial_mass parameter.
     virial_overdens: \Delta_{\rm vir} # Plot label used for the virial_overdens parameter.
@@ -125,6 +127,7 @@ label_format:
     luminosity: '{:.4e}' # Python format string used for luminosity in result summaries.
     m: '{:.1f}' # Python format string used for m in result summaries.
     mass: '{:.4e}' # Python format string used for mass in result summaries.
+    mass_ap: '{:.4f}' # Python format string used for mass_ap in result summaries.
     mass_at_200: '{:.4e}' # Python format string used for mass_at_200 in result summaries.
     mass_at_truncation_radius: '{:.4e}' # Python format string used for mass_at_truncation_radius in result summaries.
     mass_ratio: '{:.4f}' # Python format string used for mass_ratio in result summaries.
@@ -156,6 +159,7 @@ label_format:
     signal_scale: '{:.4f}' # Python format string used for signal_scale in result summaries.
     sky_scale: '{:.4f}' # Python format string used for sky_scale in result summaries.
     slope: '{:.4f}' # Python format string used for slope in result summaries.
+    theta_ap: '{:.4f}' # Python format string used for theta_ap in result summaries.
     truncation_radius: '{:.4f}' # Python format string used for truncation_radius in result summaries.
     virial_mass: '{:.4f}' # Python format string used for virial_mass in result summaries.
     virial_overdens: '{:.4f}' # Python format string used for virial_overdens in result summaries.
