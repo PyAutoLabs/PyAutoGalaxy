@@ -2,6 +2,8 @@ import numpy as np
 
 import autoarray as aa
 
+from autogalaxy import exc
+from autogalaxy.profiles.mass.dark import mcr_util
 from autogalaxy.profiles.mass.dark.abstract import AbstractgNFW
 
 
@@ -74,6 +76,51 @@ class gNFW(AbstractgNFW):
         The widths of the Gaussians of the MGE decomposition (see `mge_spec`).
         """
         return self.mge_spec("deflections", xp=xp).sigmas_from(xp=xp)
+
+    def _concentration_from(self, delta_concentration, xp=np):
+        r"""
+        Solves for the concentration of a gNFW, whose mean density inside :math:`c` scale radii
+        depends on the inner slope :math:`\gamma`:
+
+        .. math::
+
+            \frac{200}{3} \frac{c^3}{F(c)} = \delta_c, \qquad
+            F(c) = \int_0^c t^{2-\gamma} (1+t)^{\gamma-3} \, dt.
+
+        The mean density falls with radius, so there is one root. It is found by bracketing in
+        :math:`\ln c`, because it can be far below 1 for a steep slope, where the NFW solver's
+        starting point fails. At :math:`\gamma = 1` the relation is the NFW one, which is used.
+        """
+        if self.inner_slope == 1.0:
+            return super()._concentration_from(
+                delta_concentration=delta_concentration, xp=xp
+            )
+
+        from scipy.optimize import brentq
+
+        exponent = 3.0 - self.inner_slope
+
+        def func(log_concentration):
+            concentration = np.exp(log_concentration)
+            hyp2f1 = mcr_util.hyp2f1_enclosed_mass_from(
+                a=exponent, concentration=concentration
+            )
+            return (
+                np.log(200.0 * exponent / (3.0 * hyp2f1))
+                + self.inner_slope * log_concentration
+                - np.log(delta_concentration)
+            )
+
+        lower, upper = np.log(1.0e-12), np.log(1.0e6)
+
+        if not func(lower) < 0.0 < func(upper):
+            raise exc.ProfileException(
+                f"The concentration of this gNFW (inner_slope={self.inner_slope}, "
+                f"kappa_s={self.kappa_s}, scale_radius={self.scale_radius}) is outside 1e-12 to "
+                "1e6, so it has no usable radius at 200 times the critical density."
+            )
+
+        return np.exp(brentq(func, lower, upper, xtol=1.0e-13))
 
     def _enclosed_mass_3d_from(self, radius, xp=np):
         r"""
