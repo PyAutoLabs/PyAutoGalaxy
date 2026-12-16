@@ -1,28 +1,24 @@
 """
 The NumPy eigen values compute the lensing Hessian once, and a `LensCalc` reuses it across calls on the same
-evaluation grid. The outputs must be bit-identical to the original two-Hessian, uncached path, and the JAX path
-must be untouched.
+evaluation grid. The outputs must be bit-identical to the uncached path, and the JAX path is never cached.
 """
 import numpy as np
 import pytest
 
 import autoarray as aa
 import autogalaxy as ag
-from autogalaxy.operate.lens_calc import LensCalc
+from autogalaxy.operate.lens_calc import LensCalc, eigen_value_from
 from autogalaxy.util import plot_utils
 
 
 def _tangential_eigen_value_uncached(self, grid, xp=np):
-    # The original implementation: two Hessians, no cache.
-    convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
-    shear_yx = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
-    return aa.Array2D(values=1 - convergence - shear_yx.magnitudes, mask=grid.mask)
+    hessian = self.hessian_from(grid=grid, xp=xp)
+    return aa.Array2D(values=eigen_value_from(*hessian, sign=-1.0), mask=grid.mask)
 
 
 def _radial_eigen_value_uncached(self, grid, xp=np):
-    convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
-    shear = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
-    return aa.Array2D(values=1 - convergence + shear.magnitudes, mask=grid.mask)
+    hessian = self.hessian_from(grid=grid, xp=xp)
+    return aa.Array2D(values=eigen_value_from(*hessian, sign=1.0), mask=grid.mask)
 
 
 @pytest.fixture(name="grid")
@@ -94,7 +90,7 @@ def _assert_curve_lists_equal(list_a, list_b):
         assert np.array_equal(np.asarray(a), np.asarray(b))
 
 
-def test__eigen_values__one_hessian_each__bit_identical_to_two_hessian_path(
+def test__eigen_values__one_hessian_each__bit_identical_to_uncached_path(
     galaxy, count_hessians
 ):
     grid = ag.Grid2D.uniform(shape_native=(20, 20), pixel_scales=0.1)
@@ -267,8 +263,8 @@ def test__jax_path__unchanged__no_cache(galaxy, count_hessians):
     tangential = lens_calc.tangential_eigen_value_from(grid=grid, xp=jnp)
     radial = lens_calc.radial_eigen_value_from(grid=grid, xp=jnp)
 
-    # The JAX path still calls hessian_from from both the convergence and the shear, and never caches.
-    assert count_hessians == [jnp] * 4
+    # The JAX path calls hessian_from once per eigen value, and never caches.
+    assert count_hessians == [jnp] * 2
     assert lens_calc._evaluation_grid_hessian is None
 
     hessian_yy, hessian_xy, hessian_yx, hessian_xx = lens_calc.hessian_from(

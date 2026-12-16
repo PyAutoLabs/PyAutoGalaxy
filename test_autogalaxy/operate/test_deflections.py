@@ -959,3 +959,60 @@ def test__tangential_critical_curve_list_via_zero_contour__missing_dep__returns_
         if "critical_curve_list_via_zero_contour" in r.message
     ]
     assert len(matching) == 1
+
+
+def test__eigen_value_from__product_is_the_determinant__gradient_is_finite_without_shear():
+    from autogalaxy.operate.lens_calc import eigen_value_from
+
+    # The components of a Jacobian with a rotation of 0.05.
+    hessian = (0.3, 0.25, 0.15, 0.6)
+    tangential, radial = (eigen_value_from(*hessian, sign=sign) for sign in (-1.0, 1.0))
+
+    assert tangential * radial == pytest.approx(
+        (1.0 - 0.3) * (1.0 - 0.6) - 0.25 * 0.15, abs=1.0e-14
+    )
+    assert eigen_value_from(0.3, 0.1, -0.1, 0.3, sign=-1.0) == pytest.approx(0.7)
+
+    jax = pytest.importorskip("jax")
+
+    gradient = jax.grad(
+        lambda h: eigen_value_from(h, 0.0, 0.0, 0.3, sign=-1.0, xp=jax.numpy)
+    )(0.3)
+    assert np.isfinite(gradient)
+
+
+def test__tangential_critical_curve__two_lens_planes__determinant_is_zero_on_the_curve():
+    # The deflections of two lens planes have a rotation, so their Jacobian is not symmetric.
+    foreground = ag.mp.Isothermal(ell_comps=(0.1, 0.05), einstein_radius=1.2)
+    background = ag.mp.Isothermal(
+        centre=(0.6, 0.9), ell_comps=(-0.1, 0.15), einstein_radius=0.4
+    )
+
+    def deflections_yx_2d_from(grid, xp=np):
+        foreground_deflections = foreground.deflections_yx_2d_from(grid=grid).array
+        grid_background = ag.Grid2DIrregular(
+            values=np.array(grid) - 0.5 * foreground_deflections
+        )
+        return ag.VectorYX2DIrregular(
+            values=foreground_deflections
+            + background.deflections_yx_2d_from(grid=grid_background).array,
+            grid=grid,
+        )
+
+    lens_calc = LensCalc(deflections_yx_2d_from=deflections_yx_2d_from)
+
+    curve = max(
+        lens_calc.tangential_critical_curve_list_from(
+            grid=ag.Grid2D.uniform(shape_native=(120, 120), pixel_scales=0.04),
+            pixel_scale=0.04,
+        ),
+        key=len,
+    )
+
+    hessian_yy, hessian_xy, hessian_yx, hessian_xx = lens_calc.hessian_from(
+        grid=ag.Grid2DIrregular(values=curve)
+    )
+    determinant = (1.0 - hessian_yy) * (1.0 - hessian_xx) - hessian_xy * hessian_yx
+
+    assert np.abs(hessian_xy - hessian_yx).max() > 1.0e-2
+    assert np.median(np.abs(determinant)) < 1.0e-3

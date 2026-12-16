@@ -7,7 +7,7 @@ Given any object that exposes `deflections_yx_2d_from` (a `MassProfile`, `Galaxy
 - **Hessian** (four components: H_yy, H_xy, H_yx, H_xx) — the matrix of second derivatives of the
   lensing potential, computed by finite differences (NumPy) or automatic differentiation (JAX).
 - **Convergence via Hessian** — κ = 0.5 (H_yy + H_xx), independent of the analytic profile formula.
-- **Shear** — γ₁ = 0.5 (H_xx − H_yy), γ₂ = H_xy.
+- **Shear** — γ₁ = 0.5 (H_xx − H_yy), γ₂ = 0.5 (H_xy + H_yx).
 - **Magnification** — μ = 1 / det(I − H).
 - **Critical curves** — image-plane loci where det(I − H) = 0, found via marching squares.
 - **Caustics** — source-plane images of the critical curves.
@@ -350,6 +350,38 @@ def evaluation_grid(func):
     return wrapper
 
 
+def eigen_value_from(hessian_yy, hessian_xy, hessian_yx, hessian_xx, sign, xp=np):
+    r"""
+    Returns an eigen value of the lensing Jacobian, from the Hessian components of ``LensCalc.hessian_from``:
+
+    .. math::
+
+        1 - \kappa \mp \sqrt{\gamma_1^2 + \gamma_2^2 - \omega^2}
+
+    The rotation :math:`\omega` is the antisymmetric part of the Hessian. It is zero for a single lens plane, but not for
+    multi-plane deflections, which are not the gradient of a potential. The product of the two eigen values is the
+    determinant of the Jacobian, so they are zero where the magnification diverges.
+
+    Where the eigen values are complex (:math:`\omega` exceeds the shear) their real part is returned.
+
+    Parameters
+    ----------
+    sign
+        -1 for the tangential and +1 for the radial eigen value.
+    """
+    convergence = 0.5 * (hessian_yy + hessian_xx)
+    gamma_1 = 0.5 * (hessian_xx - hessian_yy)
+
+    # gamma_2^2 - omega^2, for gamma_2 = (H_xy + H_yx) / 2 and omega = (H_xy - H_yx) / 2.
+    square = gamma_1**2 + hessian_xy * hessian_yx
+
+    # The square root of zero has no finite gradient, so it is never evaluated there.
+    is_real = square > 0.0
+    root = xp.where(is_real, xp.sqrt(xp.where(is_real, square, 1.0)), 0.0)
+
+    return 1.0 - convergence + sign * root
+
+
 class LensCalc:
     """
     Computes lensing quantities from a deflection-angle callable and an optional potential callable.
@@ -511,7 +543,7 @@ class LensCalc:
         """
         Returns the tangential eigen values of lensing jacobian, which are given by the expression:
 
-        `tangential_eigen_value = 1 - convergence - shear`
+        `tangential_eigen_value = 1 - convergence - sqrt(shear^2 - rotation^2)`   (see `eigen_value_from`)
 
         Parameters
         ----------
@@ -519,50 +551,35 @@ class LensCalc:
             The 2D grid of (y,x) arc-second coordinates the deflection angles and tangential eigen values are computed
             on.
         xp
-            The array module (``numpy`` or ``jax.numpy``). Passed through to ``convergence_2d_via_hessian_from``
-            and ``shear_yx_2d_via_hessian_from``. When ``xp`` is not ``numpy`` the result is a raw array rather
-            than an ``aa.Array2D`` wrapper.
+            The array module (``numpy`` or ``jax.numpy``). Passed through to ``hessian_from``. When ``xp`` is not
+            ``numpy`` the result is a raw array rather than an ``aa.Array2D`` wrapper.
         """
-        if xp is np:
-            convergence, shear_yx = self._convergence_and_shear_for_eigen_values_from(
-                grid=grid
-            )
-            return aa.Array2D(
-                values=1 - convergence - shear_yx.magnitudes, mask=grid.mask
-            )
-
-        convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
-        shear_yx = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
-        magnitudes = xp.sqrt(shear_yx[:, 0] ** 2 + shear_yx[:, 1] ** 2)
-        return 1 - convergence - magnitudes
+        return self._eigen_value_2d_from(grid=grid, sign=-1.0, xp=xp)
 
     def radial_eigen_value_from(self, grid, xp=np) -> aa.Array2D:
         """
         Returns the radial eigen values of lensing jacobian, which are given by the expression:
 
-        `radial_eigen_value = 1 - convergence + shear`
+        `radial_eigen_value = 1 - convergence + sqrt(shear^2 - rotation^2)`   (see `eigen_value_from`)
 
         Parameters
         ----------
         grid
             The 2D grid of (y,x) arc-second coordinates the deflection angles and radial eigen values are computed on.
         xp
-            The array module (``numpy`` or ``jax.numpy``). Passed through to ``convergence_2d_via_hessian_from``
-            and ``shear_yx_2d_via_hessian_from``. When ``xp`` is not ``numpy`` the result is a raw array rather
-            than an ``aa.Array2D`` wrapper.
+            The array module (``numpy`` or ``jax.numpy``). Passed through to ``hessian_from``. When ``xp`` is not
+            ``numpy`` the result is a raw array rather than an ``aa.Array2D`` wrapper.
         """
+        return self._eigen_value_2d_from(grid=grid, sign=1.0, xp=xp)
+
+    def _eigen_value_2d_from(self, grid, sign, xp=np):
         if xp is np:
-            convergence, shear = self._convergence_and_shear_for_eigen_values_from(
-                grid=grid
-            )
+            hessian = self._eigen_value_hessian_from(grid=grid)
             return aa.Array2D(
-                values=1 - convergence + shear.magnitudes, mask=grid.mask
+                values=eigen_value_from(*hessian, sign=sign), mask=grid.mask
             )
 
-        convergence = self.convergence_2d_via_hessian_from(grid=grid, xp=xp)
-        shear = self.shear_yx_2d_via_hessian_from(grid=grid, xp=xp)
-        magnitudes = xp.sqrt(shear[:, 0] ** 2 + shear[:, 1] ** 2)
-        return 1 - convergence + magnitudes
+        return eigen_value_from(*self.hessian_from(grid=grid, xp=xp), sign=sign, xp=xp)
 
     def _eigen_value_hessian_from(self, grid) -> Tuple:
         """
@@ -600,30 +617,6 @@ class LensCalc:
         hessian = self.hessian_from(grid=grid, xp=np)
         self._evaluation_grid_hessian = (key, values.copy(), hessian)
         return hessian
-
-    def _convergence_and_shear_for_eigen_values_from(self, grid):
-        """
-        Returns the convergence and shear the NumPy eigen values need, from a single Hessian.
-
-        The arithmetic and the returned types are exactly those of ``convergence_2d_via_hessian_from`` and
-        ``shear_yx_2d_via_hessian_from`` with ``xp=np``, so the eigen values are bit-identical to computing
-        the two separately, but the Hessian is computed once instead of twice (and reused across calls on
-        the same evaluation grid, see ``_eigen_value_hessian_from``).
-        """
-        hessian_yy, hessian_xy, hessian_yx, hessian_xx = self._eigen_value_hessian_from(
-            grid=grid
-        )
-
-        convergence = aa.ArrayIrregular(values=0.5 * (hessian_yy + hessian_xx))
-
-        gamma_1 = 0.5 * (hessian_xx - hessian_yy)
-        gamma_2 = hessian_xy
-
-        shear_yx = ShearYX2DIrregular(
-            values=np.stack([gamma_2, gamma_1], axis=-1), grid=grid
-        )
-
-        return convergence, shear_yx
 
     def magnification_2d_from(self, grid, xp=np) -> aa.Array2D:
         """
@@ -1083,7 +1076,7 @@ class LensCalc:
                      = 0.5 \, (H_{xx} - H_{yy})
 
             \gamma_2 = \partial^2 \psi / \partial x \partial y
-                     = H_{xy} = H_{yx}
+                     = 0.5 \, (H_{xy} + H_{yx})
 
         where :math:`\psi(\theta)` is the lensing potential and :math:`H_{ij}` are its second partial derivatives,
         i.e. the components of the Hessian returned by ``hessian_from``.  The two components together encode the
@@ -1127,7 +1120,7 @@ class LensCalc:
         )
 
         gamma_1 = 0.5 * (hessian_xx - hessian_yy)
-        gamma_2 = hessian_xy
+        gamma_2 = 0.5 * (hessian_xy + hessian_yx)
 
         shear_yx_2d = xp.stack([gamma_2, gamma_1], axis=-1)
 
@@ -1817,14 +1810,10 @@ class LensCalc:
         ``jacfwd``/``jacrev`` on it internally (Newton's method on the eigen
         value requires the second derivative of the deflections).
 
-        ``hessian_xy`` is symmetrised as ``0.5 * (H[0,1] + H[1,0])`` to guard
-        against numerically non-curl-free deflection fields.
-
         Parameters
         ----------
         kind
-            ``"tangential"`` (eigen value = ``1 - κ - |γ|``) or
-            ``"radial"`` (``1 - κ + |γ|``).
+            ``"tangential"`` or ``"radial"`` (see ``eigen_value_from``).
         pixel_scales
             Forwarded to ``deflections_yx_scalar`` for its internal
             single-pixel ``Mask2D``.
@@ -1852,11 +1841,9 @@ class LensCalc:
                     y, x, _pixel_scales
                 )
             )
-            convergence = 0.5 * (H[0, 0] + H[1, 1])
-            gamma_1 = 0.5 * (H[1, 1] - H[0, 0])
-            gamma_2 = 0.5 * (H[0, 1] + H[1, 0])  # symmetrised
-            shear = jnp.sqrt(gamma_1 ** 2 + gamma_2 ** 2)
-            return 1.0 - convergence + _sign * shear
+            return eigen_value_from(
+                H[0, 0], H[0, 1], H[1, 0], H[1, 1], sign=_sign, xp=jnp
+            )
 
         return Partial(_f)
 
@@ -1953,7 +1940,6 @@ class LensCalc:
         ``hessian_from`` rather than through ``tangential_eigen_value_from``,
         because the latter returns an ``aa.Array2D`` under NumPy and a raw array
         under ``jax.numpy``; the raw-Hessian route is ``xp``-generic in one body.
-        The shear terms are symmetrised exactly as in ``_make_eigen_fn``.
 
         Cells whose eigen value is not finite are masked out before the argmin.
         The default ``25 x 25`` grid has an odd shape, so one cell sits exactly on
@@ -1974,8 +1960,7 @@ class LensCalc:
         Parameters
         ----------
         kind
-            ``"tangential"`` (eigen value = ``1 - kappa - |gamma|``) or
-            ``"radial"`` (``1 - kappa + |gamma|``).
+            ``"tangential"`` or ``"radial"`` (see ``eigen_value_from``).
         grid_shape
             Number of pixels along each axis of the coarse evaluation grid.
         grid_extent
@@ -2020,13 +2005,14 @@ class LensCalc:
                 grid=grid, xp=xp
             )
 
-        convergence = 0.5 * (hessian_yy + hessian_xx)
-        gamma_1 = 0.5 * (hessian_xx - hessian_yy)
-        gamma_2 = 0.5 * (hessian_xy + hessian_yx)  # symmetrised
-        shear = xp.sqrt(gamma_1**2 + gamma_2**2)
-
-        sign = -1.0 if kind == "tangential" else 1.0
-        eigen = 1.0 - convergence + sign * shear
+        eigen = eigen_value_from(
+            hessian_yy,
+            hessian_xy,
+            hessian_yx,
+            hessian_xx,
+            sign=-1.0 if kind == "tangential" else 1.0,
+            xp=xp,
+        )
 
         score = xp.where(xp.isfinite(eigen), xp.abs(eigen), xp.inf)
         idx = xp.argmin(score)
