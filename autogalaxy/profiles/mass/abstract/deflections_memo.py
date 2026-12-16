@@ -393,10 +393,11 @@ def _grid_fingerprint_and_twin(grid, xp=np) -> Tuple[Optional[str], Optional[Any
     name, shape and dtype, and its ``pixel_scales`` / ``origin`` where the type has them
     -- together with the numpy twin a JAX-backed grid is evaluated on.
 
-    The twin is None for a numpy grid, which is its own twin. A JAX-backed grid is
-    accepted only when its coordinates are **concrete**: the device-to-host copy that
-    hashing them costs is paid once per grid object (the weakref cache below), at trace
-    time. A traced grid, or any other object with no readable coordinates, returns
+    The twin is None for a numpy grid, which is its own twin: the caller evaluates on the
+    grid it passed in. A JAX-backed grid is accepted only when its coordinates are
+    **concrete**: the device-to-host copy that hashing them costs is paid once per grid
+    object (the weakref cache below), at trace time. A traced grid, or any other object
+    with no readable coordinates, returns
     ``(None, None)`` -- the profile is then not memoisable, rather than wrongly memoised.
     """
     values = getattr(grid, "array", grid)
@@ -627,11 +628,11 @@ def deflections_yx_2d_from(profile, grid, xp=np):
     through, so no mass profile needs an override of its own.
 
     On numpy this is a cross-evaluation cache; on JAX it is a trace-time constant fold,
-    evaluated with numpy on a twin of the (concrete) grid and returned as a constant the
-    traced ratio multiplies. Both write the same bytes into the same dict. A tracer
-    among the key values, or a traced grid, takes neither path: the call falls straight
-    through to ``profile.deflections_yx_2d_from``, so nothing here ever branches on a
-    traced value.
+    evaluated with numpy on a twin of the (concrete) grid, or on the grid itself when it is
+    already numpy, and returned as a constant the traced ratio multiplies. Both write the
+    same bytes into the same dict. A tracer among the key values, or a traced grid, takes
+    neither path: the call falls straight through to ``profile.deflections_yx_2d_from``, so
+    nothing here ever branches on a traced value.
 
     Parameters
     ----------
@@ -705,7 +706,10 @@ def deflections_yx_2d_from(profile, grid, xp=np):
         return result
 
     # The JAX fold: evaluate the field once, now, with numpy and scipy on the numpy twin
-    # of the grid, and hand the trace a constant.
+    # of the grid, and hand the trace a constant. A numpy grid has no separate twin (it is
+    # its own), so it is evaluated on directly.
+    grid_np = grid if twin is None else twin
+
     names = _init_argument_names_from(type(profile))
 
     profile_np = _numpy_profile_from(
@@ -715,7 +719,7 @@ def deflections_yx_2d_from(profile, grid, xp=np):
     if profile_np is None:
         return direct()
 
-    result = profile_np.deflections_yx_2d_from(grid=twin, xp=np)
+    result = profile_np.deflections_yx_2d_from(grid=grid_np, xp=np)
 
     field, wrapped = _unwrap(result)
 

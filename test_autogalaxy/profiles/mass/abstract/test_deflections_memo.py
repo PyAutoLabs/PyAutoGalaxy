@@ -1,3 +1,4 @@
+import importlib.util
 import sys
 import numpy as np
 import pytest
@@ -354,8 +355,8 @@ def test__basis_sum_matches_the_sum_with_the_memo_off(monkeypatch):
 # ---------------------------------------------------------------------------
 # Phase 2 -- the JAX trace-time fold, tested numpy-side only.
 #
-# `test_autogalaxy` never imports jax, so these exercise the parts of the fold that
-# are backend-agnostic: the concreteness test, the numpy twin, and the guarantee that
+# These do not need jax: they exercise the parts of the fold that are
+# backend-agnostic: the concreteness test, the numpy twin, and the guarantee that
 # a numpy caller never enters the fold at all.
 # ---------------------------------------------------------------------------
 
@@ -454,3 +455,55 @@ def test__concrete_scalar_value__reads_back_nothing_on_the_numpy_backend():
     assert deflections_memo._scalar_token(np.float64(1.5)) == "float:1.5"
     assert deflections_memo._scalar_token(np.float32(1.5)) == "np:<f4:1.5"
     assert deflections_memo._scalar_token(3) == "int:3"
+
+
+# ---------------------------------------------------------------------------
+# The JAX fold on a numpy-backed grid (PyAutoGalaxy#866). `Grid2D.uniform` and
+# `Grid2DIrregular` hold numpy arrays, so this is the grid a user normally passes with
+# `xp=jnp`. The memo starts empty (the `clear_memo` fixture), because a numpy call made
+# first stores the field and the JAX call is then a hit that never reaches the fold.
+# ---------------------------------------------------------------------------
+
+requires_jax = pytest.mark.skipif(
+    importlib.util.find_spec("jax") is None,
+    reason="requires jax",
+)
+
+
+def isothermal():
+    return ag.mp.Isothermal(ell_comps=(0.1, 0.05), einstein_radius=1.0)
+
+
+@requires_jax
+@pytest.mark.parametrize(
+    "grid",
+    [grid_2d(), ag.Grid2DIrregular(values=[(0.3, 0.7), (-0.5, 0.2)])],
+    ids=["Grid2D", "Grid2DIrregular"],
+)
+@pytest.mark.parametrize(
+    "mass_obj",
+    [
+        ag.Galaxy(redshift=0.5, mass=isothermal()),
+        ag.Galaxy(redshift=0.5, mass=gaussian()),
+        ag.lp_basis.Basis(profile_list=[gaussian()]),
+        ag.mp.MassSheetFrame(profile_list=[isothermal()]),
+    ],
+    ids=["Galaxy-L1", "Galaxy-L2", "Basis", "MassSheetFrame"],
+)
+def test__jax_fold__numpy_grid_matches_the_call_with_the_memo_off(mass_obj, grid):
+    import jax
+    import jax.numpy as jnp
+
+    assert isinstance(grid.array, np.ndarray)
+
+    with jax.enable_x64(True):
+        folded = mass_obj.deflections_yx_2d_from(grid=grid, xp=jnp)
+
+        assert deflections_memo.memo_stats()["jax_folds"] > 0
+
+        with deflections_memo.memo_disabled():
+            direct = mass_obj.deflections_yx_2d_from(grid=grid, xp=jnp)
+
+    assert type(folded) is type(direct)
+    assert isinstance(folded.array, jax.Array)
+    assert values(folded) == pytest.approx(values(direct), rel=1.0e-12, abs=1.0e-12)
