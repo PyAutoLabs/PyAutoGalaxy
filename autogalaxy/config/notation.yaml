@@ -43,6 +43,7 @@ label:
     noise_power: \omega{\rm 2} # Plot label used for the noise_power parameter.
     noise_scale: \sigma_{\rm 1} # Plot label used for the noise_scale parameter.
     normalization_scale: n # Plot label used for the normalization_scale parameter.
+    omega_los: \omega_{\rm LOS} # Plot label used for the omega_los parameter.
     outer_coefficient: \lambda_{\rm 2} # Plot label used for the outer_coefficient parameter.
     outer_slope: t_{\rm 2} # Plot label used for the outer_slope parameter.
     overdens: \Delta_{\rm vir} # Plot label used for the overdens parameter.
@@ -136,6 +137,7 @@ label_format:
     noise_power: '{:.3f}' # Python format string used for noise_power in result summaries.
     noise_scale: '{:.3f}' # Python format string used for noise_scale in result summaries.
     normalization_scale: '{:.4f}' # Python format string used for normalization_scale in result summaries.
+    omega_los: '{:.4f}' # Python format string used for omega_los in result summaries.
     outer_coefficient: '{:.4f}' # Python format string used for outer_coefficient in result summaries.
     outer_slope: '{:.4f}' # Python format string used for outer_slope in result summaries.
     overdens: '{:.4f}' # Python format string used for overdens in result summaries.

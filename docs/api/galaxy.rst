@@ -57,6 +57,8 @@ Attaching external mass components directly to a ``Galaxy`` remains supported.
    :recursive:
 
    MassField
+   LineOfSightField
+   LineOfSightMinimalField
 
 Fixed and fitted redshifts
 --------------------------

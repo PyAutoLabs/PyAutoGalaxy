@@ -17,7 +17,9 @@ from typing import Dict, List, Optional, Tuple, Type, Union
 from autonerves import conf
 import autoarray as aa
 
+from autogalaxy import exc
 from autogalaxy.galaxy.galaxy import Galaxy
+from autogalaxy.galaxy.line_of_sight_field import AbstractLineOfSightField
 from autogalaxy.profiles.basis import Basis
 from autogalaxy.profiles.light.linear import LightProfileLinear
 from autogalaxy.operate.image import OperateImageGalaxies
@@ -207,6 +209,33 @@ class Galaxies(List, OperateImageGalaxies):
         )
         return {galaxy: image_2d_list[index] for index, galaxy in enumerate(self)}
 
+    def _coupled_field_and_masses(self) -> Tuple:
+        """
+        Returns the line-of-sight field which changes the deflections of the other members, and those other members.
+
+        Both are `None` if there is no such field, in which case the members' mass quantities are summed. Whether a
+        field does this is `AbstractLineOfSightField.couples_to_plane`. An exception is raised if the galaxies hold
+        another line-of-sight field beside it.
+        """
+        for field in self:
+            if isinstance(field, AbstractLineOfSightField) and field.couples_to_plane:
+                break
+        else:
+            return None, None
+
+        masses = [
+            member for member in self if not isinstance(member, AbstractLineOfSightField)
+        ]
+
+        if len(masses) != len(self) - 1:
+            raise exc.GalaxyException(
+                "The galaxies include more than one line-of-sight field, and at least one of them changes the "
+                "deflections of the other masses. Such a field describes the whole line of sight, so it must be the "
+                "only one."
+            )
+
+        return field, masses
+
     @aa.decorators.to_vector_yx
     def deflections_yx_2d_from(
         self, grid: aa.type.Grid2DLike, xp=np, **kwargs
@@ -226,11 +255,19 @@ class Galaxies(List, OperateImageGalaxies):
 
         See the `autogalaxy.profiles.mass` package for details of how deflections are computed from a mass profile.
 
+        If the galaxies include a line-of-sight field which changes the deflections of the other masses, the
+        deflections of all of them are computed together instead of summed (see `autogalaxy.galaxy.line_of_sight_field`).
+
         Parameters
         ----------
         grid
             The 2D (y, x) coordinates where values of the deflections are evaluated.
         """
+        field, masses = self._coupled_field_and_masses()
+
+        if field is not None:
+            return field.plane_deflections_yx_2d_from(grid=grid, xp=xp, masses=masses)
+
         return sum(map(lambda g: g.deflections_yx_2d_from(grid=grid, xp=xp), self))
 
     @aa.decorators.to_grid
@@ -261,11 +298,19 @@ class Galaxies(List, OperateImageGalaxies):
 
         See the `autogalaxy.profiles.mass` package for details of how convergence are computed from a mass profile.
 
+        If the galaxies include a line-of-sight field which changes the deflections of the other masses, the
+        convergence of all of them is computed together instead of summed (see `autogalaxy.galaxy.line_of_sight_field`).
+
         Parameters
         ----------
         grid
             The 2D (y, x) coordinates where values of the convergence are evaluated.
         """
+        field, masses = self._coupled_field_and_masses()
+
+        if field is not None:
+            return field.plane_convergence_2d_from(grid=grid, xp=xp, masses=masses)
+
         return sum(map(lambda g: g.convergence_2d_from(grid=grid, xp=xp), self))
 
     @aa.decorators.to_array
@@ -287,11 +332,19 @@ class Galaxies(List, OperateImageGalaxies):
 
         See the `autogalaxy.profiles.mass` package for details of how potential are computed from a mass profile.
 
+        If the galaxies include a line-of-sight field which changes the deflections of the other masses, the
+        potential of all of them is computed together instead of summed (see `autogalaxy.galaxy.line_of_sight_field`).
+
         Parameters
         ----------
         grid
             The 2D (y, x) coordinates where values of the potential are evaluated.
         """
+        field, masses = self._coupled_field_and_masses()
+
+        if field is not None:
+            return field.plane_potential_2d_from(grid=grid, xp=xp, masses=masses)
+
         return sum(map(lambda g: g.potential_2d_from(grid=grid, xp=xp), self))
 
     def has(self, cls: Union[Type, Tuple[Type]]) -> bool:
@@ -369,6 +422,10 @@ class Galaxies(List, OperateImageGalaxies):
                 return getattr(value, name)
             except (AttributeError, IndexError):
                 return None
+
+        for member in self:
+            if isinstance(member, AbstractLineOfSightField):
+                member.check_profiles_can_be_listed(cls=cls)
 
         attributes = [
             extract(value, attr_name)

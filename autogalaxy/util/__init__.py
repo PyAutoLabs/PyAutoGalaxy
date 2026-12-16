@@ -22,4 +22,5 @@ from autoarray.util import misc_util as misc
 from autoarray.util import dataset_util as dataset
 
 from autogalaxy.util import error_util as error
+from autogalaxy.util import line_of_sight
 from autogalaxy.analysis import chaining_util as chaining
