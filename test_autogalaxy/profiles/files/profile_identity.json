@@ -6089,6 +6089,28 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), kappa: float = 0.0)"
  },
+ "mp.MassSheetFrame": {
+  "class_path": "autogalaxy.profiles.mass.sheets.mass_sheet_frame.MassSheetFrame",
+  "identifier": "ff7c216922e88a87f4cd225542545f12",
+  "mro": [
+   "autogalaxy.profiles.mass.sheets.mass_sheet_frame.MassSheetFrame",
+   "autogalaxy.profiles.mass.sheets.mass_sheet_frame.RescaledProfileSum",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "builtins.object"
+  ],
+  "prior_count": 1,
+  "priors": {
+   "mass_offset": {
+    "lower_limit": -1.0,
+    "type": "Uniform",
+    "upper_limit": 1.0
+   }
+  },
+  "signature": "(profile_list: List[autogalaxy.profiles.mass.abstract.abstract.MassProfile], mass_offset: float = 0.0, theta_ap: float = 1.0)"
+ },
  "mp.NFW": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw.NFW",
   "identifier": "66ce416f7052334c99db9c463956fa3d",

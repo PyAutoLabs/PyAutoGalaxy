@@ -52,6 +52,7 @@ OVERRIDES = {
     "NFWSph": dict(kappa_s=0.25, scale_radius=100.0),
     "Isothermal": dict(ell_comps=(0.0, 0.111111), einstein_radius=1.6),
     "MassSheet": dict(kappa=0.1),
+    "MassSheetFrame": dict(profile_list=[ag.mp.Isothermal(ell_comps=(0.1, 0.05), einstein_radius=1.0)]),
     "ExternalPotential": dict(gamma_1=0.05, gamma_2=0.02, tau_1=0.01, tau_2=0.01, delta_1=0.01, delta_2=0.01),
     "PowerLawMultipole": dict(multipole_comps=(0.05, 0.02)),
     "PointMass": dict(einstein_radius=1.0),

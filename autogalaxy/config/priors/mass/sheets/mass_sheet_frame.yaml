@@ -1,0 +1,14 @@
+MassSheetFrame:
+  mass_offset:
+    type: Uniform
+    lower_limit: -1.0
+    upper_limit: 1.0
+    width_modifier:
+      type: Absolute
+      value: 0.2
+    limits:
+      lower: -inf
+      upper: inf
+  theta_ap:
+    type: Constant
+    value: 1.0

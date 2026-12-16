@@ -81,3 +81,24 @@ def test__potential_2d_from():
     assert potential[0] == pytest.approx(0.5, 1e-3)
     assert potential[1] == pytest.approx(9.0, 1e-3)
     assert potential[2] == pytest.approx(53.0, 1e-3)
+
+
+def test__potential_2d_from__centre_off_the_origin__gradient_is_the_deflections():
+    mp = ag.mp.MassSheet(centre=(0.3, -0.2), kappa=0.4)
+
+    step = 1.0e-3
+    potentials = [
+        mp.potential_2d_from(grid=ag.Grid2DIrregular(grid.array + offset)).array
+        for offset in ([step, 0.0], [-step, 0.0], [0.0, step], [0.0, -step])
+    ]
+    gradient = np.stack(
+        (potentials[0] - potentials[1], potentials[2] - potentials[3]), axis=-1
+    ) / (2.0 * step)
+
+    assert gradient == pytest.approx(
+        mp.deflections_yx_2d_from(grid=grid).array, abs=1.0e-10
+    )
+
+    potential = mp.potential_2d_from(grid=ag.Grid2DIrregular([[0.3, -0.2], [1.3, 1.8]]))
+
+    assert potential.array == pytest.approx([0.0, 0.5 * 0.4 * 5.0], abs=1.0e-12)
