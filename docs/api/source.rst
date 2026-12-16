@@ -75,6 +75,7 @@ Mass Sheets [ag.mp]
 
    ExternalShear
    MassSheet
+   MassSheetFrame
 
 Multipoles [ag.mp]
 ------------------

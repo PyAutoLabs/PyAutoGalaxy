@@ -55,7 +55,11 @@ class MassSheet(MassProfile):
         return xp.full(shape=grid.shape[0], fill_value=self.kappa)
 
     @aa.decorators.to_array
+    @aa.decorators.transform
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        """
+        The potential, which is zero at the centre. Its gradient is `deflections_yx_2d_from`.
+        """
         return 0.5 * self.kappa * (grid.array[:, 0] ** 2 + grid.array[:, 1] ** 2)
 
     @aa.decorators.to_vector_yx

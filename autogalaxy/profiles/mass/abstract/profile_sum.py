@@ -1,11 +1,11 @@
 """
 The sum of a quantity over a list of mass profiles.
 
-An object made of several mass profiles (a `Galaxy`, a `MassField`, a `Basis` and, in
-future, the mass-sheet frame of a list of profiles) computes its deflections,
-convergence and potential by summing those of its profiles. This module writes that sum
-once. The deflections go through `deflections_memo`, so a fixed-geometry profile's
-field is reused across likelihood evaluations.
+An object made of several mass profiles (a `Galaxy`, a `MassField`, a `Basis` or a
+`MassSheetFrame`) computes its deflections, convergence and potential by summing those
+of its profiles. This module writes that sum once. The deflections go through
+`deflections_memo`, so a fixed-geometry profile's field is reused across likelihood
+evaluations.
 """
 
 import numpy as np

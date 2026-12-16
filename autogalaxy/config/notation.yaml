@@ -35,6 +35,7 @@ label:
     mass: M # Plot label used for the mass parameter.
     mass_ap: m_{\rm ap} # Plot label used for the mass_ap parameter.
     mass_at_200: M_{\rm 200} # Plot label used for the mass_at_200 parameter.
+    mass_offset: \delta_{\rm ap} # Plot label used for the mass_offset parameter.
     mass_ratio: M_{\rm ratio} # Plot label used for the mass_ratio parameter.
     mass_to_light_gradient: \Gamma # Plot label used for the mass_to_light_gradient parameter.
     mass_to_light_ratio: \Psi # Plot label used for the mass_to_light_ratio parameter.
@@ -130,6 +131,7 @@ label_format:
     mass_ap: '{:.4f}' # Python format string used for mass_ap in result summaries.
     mass_at_200: '{:.4e}' # Python format string used for mass_at_200 in result summaries.
     mass_at_truncation_radius: '{:.4e}' # Python format string used for mass_at_truncation_radius in result summaries.
+    mass_offset: '{:.4f}' # Python format string used for mass_offset in result summaries.
     mass_ratio: '{:.4f}' # Python format string used for mass_ratio in result summaries.
     mass_to_light_gradient: '{:.4f}' # Python format string used for mass_to_light_gradient in result summaries.
     mass_to_light_ratio: '{:.4f}' # Python format string used for mass_to_light_ratio in result summaries.

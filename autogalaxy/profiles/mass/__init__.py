@@ -72,7 +72,7 @@ from .stellar import (
     Chameleon,
     ChameleonSph,
 )
-from .sheets import ExternalPotential, ExternalShear, MassSheet
+from .sheets import ExternalPotential, ExternalShear, MassSheet, MassSheetFrame
 from .input import (
     InputDeflections,
     InputPotential,
