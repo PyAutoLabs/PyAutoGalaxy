@@ -7,7 +7,10 @@ import autoarray as aa
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 from autogalaxy.profiles.mass.abstract.mge import (
     MGEDecomposer,
+    _clamped_axis_ratio_from,
     _is_circular,
+    _near_circular_from,
+    _sigmas_at_clamp_from,
     _spherical_mge_deflections_from,
     _wofz_masked,
 )
@@ -117,15 +120,39 @@ class Gaussian(MassProfile, StellarProfile):
                 xp=xp,
             )
 
+        axis_ratio = self.axis_ratio(xp)
+
+        if xp is np:
+            q, sigma = axis_ratio, self.sigma
+        else:
+            q = _clamped_axis_ratio_from(axis_ratio, xp=xp)
+            sigma = _sigmas_at_clamp_from(
+                sigmas=self.sigma, axis_ratio=axis_ratio, xp=xp
+            )
+
         deflections = (
             self.mass_to_light_ratio
             * self.intensity
-            * self.sigma
-            * xp.sqrt((2 * xp.pi) / (1.0 - self.axis_ratio(xp) ** 2.0))
-            * self.zeta_from(grid=grid, xp=xp)
+            * sigma
+            * xp.sqrt((2 * xp.pi) / (1.0 - q**2.0))
+            * self.zeta_from(grid=grid, xp=xp, axis_ratio=q, sigma=sigma)
         )
+        deflections = xp.vstack((-1.0 * xp.imag(deflections), xp.real(deflections))).T
 
-        return xp.vstack((-1.0 * xp.imag(deflections), xp.real(deflections))).T
+        if xp is np:
+            return deflections
+
+        return _near_circular_from(
+            elliptical=deflections,
+            circular=_spherical_mge_deflections_from(
+                grid=grid,
+                amps=xp.atleast_1d(self.mass_to_light_ratio * self.intensity),
+                sigmas=xp.atleast_1d(self.sigma / xp.sqrt(axis_ratio)),
+                xp=xp,
+            ),
+            axis_ratio=axis_ratio,
+            xp=xp,
+        )
 
     @aa.over_sample
     @aa.decorators.to_array
@@ -200,11 +227,33 @@ class Gaussian(MassProfile, StellarProfile):
         )
 
     def axis_ratio(self, xp=np):
-        axis_ratio = super().axis_ratio(xp=xp)
-        return xp.where(axis_ratio < 0.9999, axis_ratio, 0.9999)
+        """
+        The axis ratio, clamped at `_AXIS_RATIO_CLAMP` on the NumPy path and for a profile
+        with literal `ell_comps = (0.0, 0.0)`.
 
-    def zeta_from(self, grid: aa.type.Grid2DLike, xp=np):
-        q = xp.asarray(self.axis_ratio(xp), dtype=xp.float64)
+        It is not clamped for other `ell_comps` on the JAX path. The convergence is
+        regular at an axis ratio of 1, and clamping it there gives a wrong gradient with
+        respect to `ell_comps` (see `_near_circular_from`). The deflections apply the
+        clamp where they need it.
+        """
+        axis_ratio = super().axis_ratio(xp=xp)
+
+        if xp is np or _is_circular(self.ell_comps):
+            return _clamped_axis_ratio_from(axis_ratio, xp=xp)
+
+        return axis_ratio
+
+    def zeta_from(
+        self, grid: aa.type.Grid2DLike, xp=np, axis_ratio=None, sigma=None
+    ):
+        """
+        The elliptical Faddeeva term of the deflections, at the profile's own axis ratio
+        and width unless others are passed.
+        """
+        axis_ratio = self.axis_ratio(xp) if axis_ratio is None else axis_ratio
+        sigma = self.sigma if sigma is None else sigma
+
+        q = xp.asarray(axis_ratio, dtype=xp.float64)
         q2 = q * q
 
         y = xp.asarray(grid.array[:, 0], dtype=xp.float64)
@@ -213,7 +262,7 @@ class Gaussian(MassProfile, StellarProfile):
         ind_pos_y = y >= 0
 
         scale = q / (
-            xp.asarray(self.sigma, dtype=xp.float64)
+            xp.asarray(sigma, dtype=xp.float64)
             * xp.sqrt(xp.asarray(2.0, dtype=xp.float64) * (1.0 - q2))
         )
 
