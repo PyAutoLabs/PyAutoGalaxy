@@ -6144,6 +6144,62 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), kappa_s: float = 0.05, scale_radius: float = 1.0)"
  },
+ "mp.NFWApertureMass": {
+  "class_path": "autogalaxy.profiles.mass.dark.aperture_mass.NFWApertureMass",
+  "identifier": "9dd68a7586c6849893ffa85dc37e5e82",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.aperture_mass.NFWApertureMass",
+   "autogalaxy.profiles.mass.dark.nfw.NFW",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "builtins.object"
+  ],
+  "prior_count": 6,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "mass_ap": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 20.0
+   },
+   "scale_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_ap: float = 1.0, scale_radius: float = 1.0, theta_ap: float = 1.0)"
+ },
  "mp.NFWApertureMassSph": {
   "class_path": "autogalaxy.profiles.mass.dark.aperture_mass.NFWApertureMassSph",
   "identifier": "289b0dcfcfd315fc438590ce05340cb5",
@@ -8316,6 +8372,64 @@
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), kappa_s: float = 0.05, inner_slope: float = 1.0, scale_radius: float = 1.0)"
+ },
+ "mp.gNFWApertureMass": {
+  "class_path": "autogalaxy.profiles.mass.dark.aperture_mass.gNFWApertureMass",
+  "identifier": "b0f73a18f02a1f7a495df7f87ca5f56e",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.aperture_mass.gNFWApertureMass",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "builtins.object"
+  ],
+  "prior_count": 7,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "inner_slope": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 2.5
+   },
+   "mass_ap": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 20.0
+   },
+   "scale_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_ap: float = 1.0, inner_slope: float = 1.0, scale_radius: float = 1.0, theta_ap: float = 1.0)"
  },
  "mp.gNFWApertureMassSph": {
   "class_path": "autogalaxy.profiles.mass.dark.aperture_mass.gNFWApertureMassSph",

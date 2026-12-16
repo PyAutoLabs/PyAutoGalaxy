@@ -123,6 +123,7 @@ Dark [ag.mp]
 
    gNFW
    gNFWSph
+   gNFWApertureMass
    gNFWApertureMassSph
    NFWTruncatedSph
    NFWTruncatedMCRDuffySph
@@ -130,6 +131,7 @@ Dark [ag.mp]
    NFWTruncatedMCRScatterLudlowSph
    NFW
    NFWSph
+   NFWApertureMass
    NFWApertureMassSph
    NFWMCRDuffySph
    NFWMCRLudlowSph

@@ -25,6 +25,7 @@ from .total import (
 from .dark import (
     gNFW,
     gNFWSph,
+    gNFWApertureMass,
     gNFWApertureMassSph,
     gNFWVirialMassConcSph,
     gNFWVirialMassgNFWConcSph,
@@ -34,6 +35,7 @@ from .dark import (
     NFWTruncatedMCRScatterLudlowSph,
     NFW,
     NFWSph,
+    NFWApertureMass,
     NFWApertureMassSph,
     NFWMCRDuffySph,
     NFWMCRLudlowSph,

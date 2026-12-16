@@ -9,6 +9,51 @@ TOTAL_ANGLES = 64
 RING_EPS = 2.0e-3
 
 
+def _mean_radial_deflections_from(mass_obj, radii, centre, xp=np):
+    """
+    The mean radial deflection angle on each circle of radius `radii` about `centre`, from a
+    single deflection call.
+    """
+    angles = 2.0 * np.pi * (np.arange(TOTAL_ANGLES) + 0.5) / TOTAL_ANGLES
+    directions = xp.asarray(np.stack((np.sin(angles), np.cos(angles)), axis=-1))
+
+    grid = xp.stack((centre[0], centre[1])) + radii[:, None, None] * directions[None]
+
+    deflections = mass_obj.deflections_yx_2d_from(
+        grid=aa.Grid2DIrregular(values=xp.reshape(grid, (-1, 2)), xp=xp), xp=xp
+    )
+    deflections = getattr(deflections, "array", deflections)
+    deflections = xp.reshape(deflections, (-1, TOTAL_ANGLES, 2))
+
+    return xp.mean(xp.sum(deflections * directions[None], axis=-1), axis=1)
+
+
+def ring_mass_from(
+    mass_obj, radius: float, centre: Tuple[float, float] = (0.0, 0.0), xp=np
+):
+    """
+    Returns the projected mass inside a circle from the deflection angles on it alone, as
+    `ring_mass_and_convergence_from` does, without the two further circles that the
+    convergence needs.
+
+    Parameters
+    ----------
+    mass_obj
+        Any object with a `deflections_yx_2d_from(grid, xp)` method (a mass profile or a galaxy).
+    radius
+        The radius of the circle in arc-seconds.
+    centre
+        The (y,x) arc-second coordinates of the centre of the circle.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+    """
+    radial_deflections = _mean_radial_deflections_from(
+        mass_obj=mass_obj, radii=xp.asarray([radius]), centre=centre, xp=xp
+    )
+
+    return np.pi * radius * radial_deflections[0]
+
+
 def ring_mass_and_convergence_from(
     mass_obj, radius: float, centre: Tuple[float, float] = (0.0, 0.0), xp=np
 ):
@@ -54,20 +99,10 @@ def ring_mass_and_convergence_from(
     convergence
         The mean convergence on the circle.
     """
-    angles = 2.0 * np.pi * (np.arange(TOTAL_ANGLES) + 0.5) / TOTAL_ANGLES
-    directions = xp.asarray(np.stack((np.sin(angles), np.cos(angles)), axis=-1))
     radii = radius * xp.asarray([1.0 - RING_EPS, 1.0, 1.0 + RING_EPS])
 
-    grid = xp.stack((centre[0], centre[1])) + radii[:, None, None] * directions[None]
-
-    deflections = mass_obj.deflections_yx_2d_from(
-        grid=aa.Grid2DIrregular(values=xp.reshape(grid, (-1, 2)), xp=xp), xp=xp
-    )
-    deflections = getattr(deflections, "array", deflections)
-    deflections = xp.reshape(deflections, (3, TOTAL_ANGLES, 2))
-
-    radial_deflections = xp.mean(
-        xp.sum(deflections * directions[None], axis=-1), axis=1
+    radial_deflections = _mean_radial_deflections_from(
+        mass_obj=mass_obj, radii=radii, centre=centre, xp=xp
     )
 
     mass = np.pi * radius * radial_deflections[1]
