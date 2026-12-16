@@ -678,6 +678,73 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, effective_radius: float = 0.6, sersic_index: float = 0.6, mass_to_light_ratio: float = 1.0)"
  },
+ "lmp.SersicApertureMass": {
+  "class_path": "autogalaxy.profiles.light_and_mass_profiles.SersicApertureMass",
+  "identifier": "095949173c5d616260858c888e15ebd7",
+  "mro": [
+   "autogalaxy.profiles.light_and_mass_profiles.SersicApertureMass",
+   "autogalaxy.profiles.light.standard.sersic.Sersic",
+   "autogalaxy.profiles.light.standard.sersic.AbstractSersic",
+   "autogalaxy.profiles.light.abstract.LightProfile",
+   "autogalaxy.profiles.mass.stellar.sersic_aperture_mass.SersicApertureMass",
+   "autogalaxy.profiles.mass.stellar.sersic.Sersic",
+   "autogalaxy.profiles.mass.stellar.sersic.AbstractSersic",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.operate.image.OperateImage",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "autogalaxy.profiles.mass.stellar.abstract.StellarProfile",
+   "autogalaxy.profiles.light_and_mass_profiles.LightMassProfile",
+   "builtins.object"
+  ],
+  "prior_count": 8,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "Gaussian"
+   },
+   "effective_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   },
+   "ell_comps.ell_comps_0": {
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "Gaussian"
+   },
+   "ell_comps.ell_comps_1": {
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "Gaussian"
+   },
+   "intensity": {
+    "lower_limit": 1e-06,
+    "type": "LogUniform",
+    "upper_limit": 1000000.0
+   },
+   "mass_ap": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 20.0
+   },
+   "sersic_index": {
+    "lower_limit": 0.8,
+    "type": "Uniform",
+    "upper_limit": 5.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), intensity: float = 1.0, effective_radius: float = 0.6, sersic_index: float = 0.6, mass_ap: float = 1.0, theta_ap: float = 1.0)"
+ },
  "lmp.SersicCore": {
   "class_path": "autogalaxy.profiles.light_and_mass_profiles.SersicCore",
   "identifier": "164a13aa8bdddbd0e6e35de559f2e8b5",
@@ -6077,6 +6144,105 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), kappa_s: float = 0.05, scale_radius: float = 1.0)"
  },
+ "mp.NFWApertureMass": {
+  "class_path": "autogalaxy.profiles.mass.dark.aperture_mass.NFWApertureMass",
+  "identifier": "9dd68a7586c6849893ffa85dc37e5e82",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.aperture_mass.NFWApertureMass",
+   "autogalaxy.profiles.mass.dark.nfw.NFW",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "builtins.object"
+  ],
+  "prior_count": 6,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "mass_ap": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 20.0
+   },
+   "scale_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_ap: float = 1.0, scale_radius: float = 1.0, theta_ap: float = 1.0)"
+ },
+ "mp.NFWApertureMassSph": {
+  "class_path": "autogalaxy.profiles.mass.dark.aperture_mass.NFWApertureMassSph",
+  "identifier": "289b0dcfcfd315fc438590ce05340cb5",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.aperture_mass.NFWApertureMassSph",
+   "autogalaxy.profiles.mass.dark.nfw.NFWSph",
+   "autogalaxy.profiles.mass.dark.nfw.NFW",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "builtins.object"
+  ],
+  "prior_count": 4,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "mass_ap": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 20.0
+   },
+   "scale_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_ap: float = 1.0, scale_radius: float = 1.0, theta_ap: float = 1.0)"
+ },
  "mp.NFWMCRDuffySph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_mcr.NFWMCRDuffySph",
   "identifier": "a12383c6466722094135b1a5fb57bd57",
@@ -7114,6 +7280,66 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, effective_radius: float = 0.6, sersic_index: float = 0.6, mass_to_light_ratio: float = 1.0)"
  },
+ "mp.SersicApertureMass": {
+  "class_path": "autogalaxy.profiles.mass.stellar.sersic_aperture_mass.SersicApertureMass",
+  "identifier": "93df25761cd6724824dc184fa7783a35",
+  "mro": [
+   "autogalaxy.profiles.mass.stellar.sersic_aperture_mass.SersicApertureMass",
+   "autogalaxy.profiles.mass.stellar.sersic.Sersic",
+   "autogalaxy.profiles.mass.stellar.sersic.AbstractSersic",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "autogalaxy.profiles.mass.stellar.abstract.StellarProfile",
+   "builtins.object"
+  ],
+  "prior_count": 7,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "effective_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "mass_ap": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 20.0
+   },
+   "sersic_index": {
+    "lower_limit": 0.8,
+    "type": "Uniform",
+    "upper_limit": 5.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), intensity: float = 1.0, effective_radius: float = 0.6, sersic_index: float = 0.6, mass_ap: float = 1.0, theta_ap: float = 1.0)"
+ },
  "mp.SersicCore": {
   "class_path": "autogalaxy.profiles.mass.stellar.sersic_core.SersicCore",
   "identifier": "85cab36c7be65f75e977c9bc98b2c73c",
@@ -8146,6 +8372,109 @@
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), kappa_s: float = 0.05, inner_slope: float = 1.0, scale_radius: float = 1.0)"
+ },
+ "mp.gNFWApertureMass": {
+  "class_path": "autogalaxy.profiles.mass.dark.aperture_mass.gNFWApertureMass",
+  "identifier": "b0f73a18f02a1f7a495df7f87ca5f56e",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.aperture_mass.gNFWApertureMass",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "builtins.object"
+  ],
+  "prior_count": 7,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "inner_slope": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 2.5
+   },
+   "mass_ap": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 20.0
+   },
+   "scale_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_ap: float = 1.0, inner_slope: float = 1.0, scale_radius: float = 1.0, theta_ap: float = 1.0)"
+ },
+ "mp.gNFWApertureMassSph": {
+  "class_path": "autogalaxy.profiles.mass.dark.aperture_mass.gNFWApertureMassSph",
+  "identifier": "a5670d7c81dc0e66ab198834dfb88175",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.aperture_mass.gNFWApertureMassSph",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFWSph",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "builtins.object"
+  ],
+  "prior_count": 5,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "inner_slope": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 2.5
+   },
+   "mass_ap": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 20.0
+   },
+   "scale_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_ap: float = 1.0, inner_slope: float = 1.0, scale_radius: float = 1.0, theta_ap: float = 1.0)"
  },
  "mp.gNFWMCRLudlow": {
   "class_path": "autogalaxy.profiles.mass.dark.gnfw_mcr.gNFWMCRLudlow",

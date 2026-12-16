@@ -58,3 +58,35 @@ def test__kappa_s__jax_jit_matches_numpy(inner_slope, c_2):
     )
 
     assert float(kappa_s_jax) == pytest.approx(kappa_s_numpy, rel=1.0e-8)
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("log10m_vir", 12.0),
+        ("c_2", 8.0),
+        ("overdens", 150.0),
+        ("inner_slope", 1.3),
+        ("redshift_object", 0.4),
+        ("redshift_source", 1.5),
+    ],
+)
+def test__jax_jit__one_parameter_traced_and_the_rest_floats(name, value):
+    """
+    The backend was chosen from the virial mass alone, so a fixed mass with any other
+    parameter traced raised a `TracerArrayConversionError`.
+    """
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    jax.config.update("jax_enable_x64", True)
+
+    def native_from(value):
+        mp = ag.mp.gNFWVirialMassConcSph(**{name: value})
+        return jnp.array([mp.kappa_s, mp.scale_radius])
+
+    mp = ag.mp.gNFWVirialMassConcSph(**{name: value})
+
+    assert np.asarray(jax.jit(native_from)(jnp.array(value))) == pytest.approx(
+        np.array([mp.kappa_s, mp.scale_radius]), rel=1.0e-10
+    )
