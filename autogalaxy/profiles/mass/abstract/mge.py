@@ -37,6 +37,10 @@ _WOFZ_WEIDEMAN_A = tuple(float(coefficient) for coefficient in _WOFZ_WEIDEMAN_A)
 
 _INV_SQRT_PI = float(1.0 / np.sqrt(np.pi))
 
+# The elliptical Faddeeva form divides by `1 - q**2`, so it is never evaluated at an
+# axis ratio above this value.
+_AXIS_RATIO_CLAMP = 0.9999
+
 
 def _wofz_weideman(z, xp=np):
     """
@@ -206,6 +210,72 @@ def _spherical_mge_deflections_from(grid, amps, sigmas, xp=np):
     factor = xp.where(is_off_centre, magnitude / radii_squared_safe, 0.0)
 
     return xp.vstack((factor * y, factor * x)).T
+
+
+def _clamped_axis_ratio_from(axis_ratio, xp=np):
+    """
+    The axis ratio at which the elliptical Faddeeva form is evaluated, at most
+    `_AXIS_RATIO_CLAMP`.
+    """
+    return xp.where(axis_ratio < _AXIS_RATIO_CLAMP, axis_ratio, _AXIS_RATIO_CLAMP)
+
+
+def _sigmas_at_clamp_from(sigmas, axis_ratio, xp=np):
+    """
+    The minor-axis widths with which the ellipse at the clamp is evaluated, for a profile
+    of axis ratio `axis_ratio` (see `_near_circular_from`).
+
+    Above the clamp they keep the circularised width `sigma / sqrt(q)`, and therefore the
+    mass, of every Gaussian. Below it the widths are returned unchanged.
+    """
+    return sigmas * xp.where(
+        axis_ratio < _AXIS_RATIO_CLAMP, 1.0, xp.sqrt(_AXIS_RATIO_CLAMP / axis_ratio)
+    )
+
+
+def _near_circular_from(elliptical, circular, axis_ratio, xp=np):
+    r"""
+    A quantity linear in the Gaussians (deflections or potential) at any axis ratio up to
+    and including 1, from its elliptical form evaluated at the clamped axis ratio.
+
+    Below the clamp this is `elliptical`, unchanged. Above it, the quantity is
+    interpolated linearly in the ellipticity magnitude :math:`f = (1 - q) / (1 + q)`
+    between the exact circular form and the ellipse at the clamp, of magnitude
+    :math:`f_c`:
+
+    .. math::
+
+        \alpha = \alpha_{\rm circ} + \frac{f}{f_c}
+                 \left(\alpha_{\rm ell} - \alpha_{\rm circ}\right)
+
+    Without it, the profile above the clamp is a fixed ellipse of magnitude :math:`f_c`
+    whose position angle still follows `ell_comps`. The derivative of that angle grows as
+    :math:`1 / f`, so the gradient with respect to `ell_comps` is too large by
+    :math:`f_c / f`: a factor of 5000 at `ell_comps = (0, 0)`, which
+    `convert._nudge_off_origin` evaluates at :math:`f = 10^{-8}` (PyAutoGalaxy#860). The
+    factor :math:`f / f_c` cancels that growth. The error left by the interpolation is of
+    second order in :math:`f_c = 5 \times 10^{-5}`.
+
+    Lifting the clamp instead does not work: the elliptical form cancels as q tends to 1,
+    and its gradient has lost all but one digit at :math:`f = 10^{-8}`.
+
+    Parameters
+    ----------
+    elliptical
+        The quantity at the clamped axis ratio, with the widths of `_sigmas_at_clamp_from`.
+    circular
+        The quantity of circular Gaussians of the same circularised widths.
+    axis_ratio
+        The axis ratio of the profile, not clamped.
+    """
+    magnitude = (1.0 - axis_ratio) / (1.0 + axis_ratio)
+    magnitude_at_clamp = (1.0 - _AXIS_RATIO_CLAMP) / (1.0 + _AXIS_RATIO_CLAMP)
+
+    return xp.where(
+        axis_ratio < _AXIS_RATIO_CLAMP,
+        elliptical,
+        circular + (magnitude / magnitude_at_clamp) * (elliptical - circular),
+    )
 
 
 class MGESpec:
@@ -396,6 +466,11 @@ class MGEDecomposer:
                 xp=xp,
             )
 
+        if xp is not np:
+            axis_ratio = self.mass_profile.axis_ratio(xp)
+            sigmas_circular = sigmas / xp.sqrt(axis_ratio)
+            sigmas = _sigmas_at_clamp_from(sigmas=sigmas, axis_ratio=axis_ratio, xp=xp)
+
         q = xp.asarray(self.axis_ratio(xp), dtype=xp.float64)
 
         deflection_angles = (
@@ -407,10 +482,20 @@ class MGEDecomposer:
 
         # Add Gaussian profiles
         deflections = xp.sum(deflection_angles, axis=0)
+        deflections = xp.vstack((-1.0 * xp.imag(deflections), xp.real(deflections))).T
+
+        if xp is not np:
+            deflections = _near_circular_from(
+                elliptical=deflections,
+                circular=_spherical_mge_deflections_from(
+                    grid=grid, amps=amps, sigmas=sigmas_circular, xp=xp
+                ),
+                axis_ratio=axis_ratio,
+                xp=xp,
+            )
 
         return self.mass_profile.rotated_grid_from_reference_frame_from(
-            xp.vstack((-1.0 * xp.imag(deflections), xp.real(deflections))).T,
-            xp=xp,
+            deflections, xp=xp
         )
 
     def decompose_convergence_via_mge(
@@ -473,8 +558,7 @@ class MGEDecomposer:
         return amplitude_list, sigmas
 
     def axis_ratio(self, xp=np):
-        axis_ratio = self.mass_profile.axis_ratio(xp=xp)
-        return xp.where(axis_ratio < 0.9999, axis_ratio, 0.9999)
+        return _clamped_axis_ratio_from(self.mass_profile.axis_ratio(xp=xp), xp=xp)
 
     def zeta_from(self, grid: aa.type.Grid2DLike, sigma_log_list, xp=np):
         q = xp.asarray(self.axis_ratio(xp), dtype=xp.float64)
@@ -711,6 +795,19 @@ class MGEDecomposer:
         )
         sigmas_scaled = sigmas_factor * sigma_log_array
 
+        # The gradient above the axis-ratio clamp needs the circular form as well (see
+        # `_near_circular_from`). A profile with literal `ell_comps = (0.0, 0.0)` has no
+        # such gradient.
+        is_near_circular_corrected = xp is not np and not _is_circular(self.ell_comps)
+
+        if is_near_circular_corrected:
+            axis_ratio = self.mass_profile.axis_ratio(xp)
+            sigmas_circular = sigmas_scaled / xp.sqrt(axis_ratio)
+            sigmas_scaled = _sigmas_at_clamp_from(
+                sigmas=sigmas_scaled, axis_ratio=axis_ratio, xp=xp
+            )
+            potential_circular = xp.zeros(grid.array.shape[0], dtype=xp.float64)
+
         y = xp.asarray(grid.array[:, 0], dtype=xp.float64)
         x = xp.asarray(grid.array[:, 1], dtype=xp.float64)
         n_pts = x.shape[0]
@@ -740,6 +837,24 @@ class MGEDecomposer:
             defl_x = xp.sum(factors[:, None] * xp.real(zeta), axis=0)
 
             potential += 0.5 * gl_weights[k] * (defl_y * y + defl_x * x)
+
+            if is_near_circular_corrected:
+                # The same quadrature as the elliptical term, so that its error cancels
+                # in their difference.
+                defl = _spherical_mge_deflections_from(
+                    grid=scaled_grid, amps=amps, sigmas=sigmas_circular, xp=xp
+                )
+                potential_circular += (
+                    0.5 * gl_weights[k] * (defl[:, 0] * y + defl[:, 1] * x)
+                )
+
+        if is_near_circular_corrected:
+            return _near_circular_from(
+                elliptical=potential,
+                circular=potential_circular,
+                axis_ratio=axis_ratio,
+                xp=xp,
+            )
 
         return potential
 
