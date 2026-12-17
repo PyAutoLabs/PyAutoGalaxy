@@ -7,6 +7,8 @@ label:
     magnitude: \gamma
     k_m: k_{\rm m}
     phi_m: \phi_{\rm m}
+    a_m: a_{\rm m}
+    varphi_m: \varphi_{\rm m}
     k_3: k_{\rm 3}
     phi_3: \phi_{\rm 3}
     k_4: k_{\rm 4}

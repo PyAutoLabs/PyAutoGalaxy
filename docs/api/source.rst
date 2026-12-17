@@ -88,6 +88,7 @@ Multipoles [ag.mp]
    :recursive:
 
    PowerLawMultipole
+   PowerLawMultipoleElliptical
 
 Stellar [ag.mp]
 ---------------

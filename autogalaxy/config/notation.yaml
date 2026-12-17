@@ -77,6 +77,8 @@ label:
     magnitude: \gamma # Plot label used for the magnitude latent parameter.
     k_m: k_{\rm m} # Plot label used for the k_m latent parameter.
     phi_m: \phi_{\rm m} # Plot label used for the phi_m latent parameter.
+    a_m: a_{\rm m} # Plot label used for the a_m latent parameter.
+    varphi_m: \varphi_{\rm m} # Plot label used for the varphi_m latent parameter.
     k_3: k_{\rm 3} # Plot label used for the k_3 latent parameter.
     phi_3: \phi_{\rm 3} # Plot label used for the phi_3 latent parameter.
     k_4: k_{\rm 4} # Plot label used for the k_4 latent parameter.
