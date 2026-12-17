@@ -103,6 +103,7 @@ Stellar [ag.mp]
    Sersic
    SersicSph
    SersicApertureMass
+   SersicStellarMass
    Exponential
    ExponentialSph
    DevVaucouleurs
@@ -126,6 +127,8 @@ Dark [ag.mp]
    gNFWSph
    gNFWApertureMass
    gNFWApertureMassSph
+   gNFWM200
+   gNFWM200Sph
    NFWTruncatedSph
    NFWTruncatedMCRDuffySph
    NFWTruncatedMCRLudlowSph
@@ -134,6 +137,10 @@ Dark [ag.mp]
    NFWSph
    NFWApertureMass
    NFWApertureMassSph
+   NFWM200
+   NFWM200Sph
+   Ludlow16
+   Duffy08
    NFWMCRDuffySph
    NFWMCRLudlowSph
    NFWMCRScatterLudlow

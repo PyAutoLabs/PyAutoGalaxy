@@ -1,3 +1,5 @@
+import inspect
+
 import numpy as np
 from typing import List
 
@@ -15,6 +17,45 @@ from autogalaxy.profiles.mass.sheets.mass_sheet import MassSheet
 # The smallest lambda_0 the frame uses. It keeps 1 / lambda_0 finite for mass whose convergence
 # barely falls with radius, which is the mass a sheet describes almost completely.
 LAMBDA0_MIN = 0.02
+
+
+# The parameters a mass profile's deflections are proportional to.
+AMPLITUDE_NAMES = ("kappa_s", "mass_to_light_ratio")
+
+
+def scaled_profile_from(profile: MassProfile, factor: float) -> MassProfile:
+    """
+    A mass profile with `factor` times the mass of `profile`, as the standard profile of its shape.
+
+    The standard profile is the nearest parent class (or the class itself) which takes `kappa_s` or
+    `mass_to_light_ratio`. A `gNFWApertureMassSph`, for example, gives a `gNFWSph`, which has no
+    `mass_ap` left at its value before the scaling.
+
+    Parameters
+    ----------
+    profile
+        The mass profile to scale.
+    factor
+        The factor its mass is multiplied by.
+    """
+    for cls in type(profile).__mro__:
+        names = [
+            name
+            for name in inspect.signature(cls.__init__).parameters
+            if name != "self"
+        ]
+        amplitudes = [name for name in AMPLITUDE_NAMES if name in names]
+
+        if amplitudes:
+            parameters = {name: getattr(profile, name) for name in names}
+            parameters[amplitudes[0]] *= factor
+            return cls(**parameters)
+
+    raise exc.ProfileException(
+        f"A {type(profile).__name__} cannot be converted to physical units on its own, because it "
+        f"has no `kappa_s` or `mass_to_light_ratio` to scale. Use the `physical` property of the "
+        f"MassSheetFrame, which is the physical lens as a single mass profile."
+    )
 
 
 class ProfileSum:
@@ -228,7 +269,14 @@ class MassSheetFrame(RescaledProfileSum):
 
         **Back to physical units.** `lambda0`, `mass_scale`, `m_ap_physical` and `physical` (the
         physical lens, as a mass profile) convert a result. The physical mass-to-light ratio or
-        `kappa_s` of a profile in `profile_list` is its own value times `mass_scale`.
+        `kappa_s` of a profile in `profile_list` is its own value times `mass_scale`, and
+        `physical_profile_list` has the profiles with that done. For stars and dark matter it gives
+        the masses in solar masses::
+
+            stars, halo = frame.physical_profile_list
+            stars.stellar_mass_solar_masses(redshift_object=0.5, redshift_source=1.0)
+            halo.mass_at_200_solar_masses(redshift_object=0.5, redshift_source=1.0)
+            halo.concentration(redshift_profile=0.5, redshift_source=1.0)
 
         **How it differs from** :class:`MassSheet`. A `MassSheet` adds convergence to the lens, for
         example from mass along the line of sight, and its `kappa` is a parameter of the model. The
@@ -342,6 +390,22 @@ class MassSheetFrame(RescaledProfileSum):
         the summed profiles.
         """
         return MassSheetFramePhysical(frame=self)
+
+    @property
+    def physical_profile_list(self) -> List[MassProfile]:
+        """
+        The profiles of `profile_list` in physical units, each as the standard profile of its shape
+        with its `kappa_s` or `mass_to_light_ratio` multiplied by `mass_scale`.
+
+        It is for converting the result of a fit, with NumPy. Their summed lensing quantities are
+        those of `physical`.
+        """
+        mass_scale = self.mass_scale
+
+        return [
+            scaled_profile_from(profile=profile, factor=mass_scale)
+            for profile in self.profile_list
+        ]
 
     def amplitude_and_sheet_from(self, xp=np):
         lambda0, mass_scale = self.lambda0_and_mass_scale_from(xp=xp)

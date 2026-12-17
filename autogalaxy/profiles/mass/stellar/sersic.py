@@ -94,6 +94,46 @@ def cse_settings_from(
     return upper_dex, lower_dex, total_cses, sample_points
 
 
+def sersic_total_light_from(effective_radius, sersic_index, xp=np):
+    r"""
+    The total light of a Sersic profile of unit `intensity`, integrated to infinity:
+
+    .. math::
+
+        L = 2 \pi n R_{\rm e}^2 \, e^{b_n} \, b_n^{-2n} \, \Gamma(2n)
+
+    It does not depend on the axis ratio, because the effective radius is that of a circle with the
+    same area as the half-light ellipse.
+
+    Parameters
+    ----------
+    effective_radius
+        The effective (half-light) radius in arcseconds.
+    sersic_index
+        The Sersic index.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+    """
+    if xp is np:
+        from scipy.special import gammaln
+    else:
+        from jax.scipy.special import gammaln
+
+    sersic_constant = radial.sersic_constant(sersic_index)
+
+    return (
+        2.0
+        * np.pi
+        * sersic_index
+        * effective_radius**2
+        * xp.exp(
+            sersic_constant
+            - 2.0 * sersic_index * xp.log(sersic_constant)
+            + gammaln(2.0 * sersic_index)
+        )
+    )
+
+
 class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
     r"""
     Abstract base class for Sérsic stellar mass profiles.
@@ -236,9 +276,7 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
             xp=xp,
         )
 
-        scaled_effective_radius = self.effective_radius / xp.sqrt(
-            self.axis_ratio(xp)
-        )
+        scaled_effective_radius = self.effective_radius / xp.sqrt(self.axis_ratio(xp))
         radii_min = scaled_effective_radius / 10.0**lower_dex
         radii_max = scaled_effective_radius * 10.0**upper_dex
 
@@ -308,6 +346,41 @@ class Sersic(AbstractSersic, MassProfileCSE):
 
     pass
 
+    def stellar_mass_solar_masses(
+        self, redshift_object, redshift_source, cosmology=None, xp=np
+    ):
+        """
+        The total stellar mass of the profile in solar masses, its convergence integrated to infinity.
+
+        Parameters
+        ----------
+        redshift_object
+            The redshift of the galaxy.
+        redshift_source
+            The redshift of the source.
+        cosmology
+            The cosmology; `Planck15` if not given.
+        xp
+            The array module (`numpy` or `jax.numpy`).
+        """
+        from autogalaxy.profiles.mass.dark import mcr_util
+
+        return (
+            self.mass_to_light_ratio
+            * self.intensity
+            * sersic_total_light_from(
+                effective_radius=self.effective_radius,
+                sersic_index=self.sersic_index,
+                xp=xp,
+            )
+            * mcr_util.critical_surface_density_arcsec2_from(
+                redshift_object=redshift_object,
+                redshift_source=redshift_source,
+                cosmology=cosmology,
+                xp=xp,
+            )
+        )
+
 
 class SersicSph(Sersic, fixed={"ell_comps": (0.0, 0.0)}):
     r"""
@@ -326,4 +399,3 @@ class SersicSph(Sersic, fixed={"ell_comps": (0.0, 0.0)}):
     ----------
     - Sérsic 1963, Boletin de la Asociacion Argentina de Astronomia, 6, 41
     """
-

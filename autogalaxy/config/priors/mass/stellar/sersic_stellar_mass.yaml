@@ -1,0 +1,84 @@
+SersicStellarMass:
+  centre_0:
+    type: Gaussian
+    mean: 0.0
+    sigma: 0.1
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  centre_1:
+    type: Gaussian
+    mean: 0.0
+    sigma: 0.1
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  ell_comps_0:
+    type: TruncatedGaussian
+    mean: 0.0
+    sigma: 0.3
+    lower_limit: -1.0
+    upper_limit: 1.0
+    width_modifier:
+      type: Absolute
+      value: 0.2
+    limits:
+      lower: -1.0
+      upper: 1.0
+  ell_comps_1:
+    type: TruncatedGaussian
+    mean: 0.0
+    sigma: 0.3
+    lower_limit: -1.0
+    upper_limit: 1.0
+    width_modifier:
+      type: Absolute
+      value: 0.2
+    limits:
+      lower: -1.0
+      upper: 1.0
+  intensity:
+    type: Constant
+    value: 1.0
+  effective_radius:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 30.0
+    width_modifier:
+      type: Relative
+      value: 1.0
+    limits:
+      lower: 0.0
+      upper: inf
+  sersic_index:
+    type: Uniform
+    lower_limit: 0.8
+    upper_limit: 5.0
+    width_modifier:
+      type: Absolute
+      value: 1.5
+    limits:
+      lower: 0.8
+      upper: 5.0
+  stellar_mass:
+    type: LogUniform
+    lower_limit: 1000000000.0
+    upper_limit: 10000000000000.0
+    width_modifier:
+      type: Relative
+      value: 0.5
+    limits:
+      lower: 0.0
+      upper: inf
+  redshift_object:
+    type: Constant
+    value: 0.5
+  redshift_source:
+    type: Constant
+    value: 1.0

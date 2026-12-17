@@ -144,6 +144,13 @@ class SersicCore(Sersic):
             )
         )
 
+    def stellar_mass_solar_masses(
+        self, redshift_object, redshift_source, cosmology=None, xp=np
+    ):
+        raise NotImplementedError(
+            "The total stellar mass is not available for a cored Sersic profile."
+        )
+
     def intensity_prime(self, xp=np):
         """Overall intensity normalisation in the rescaled Core-Sersic light profiles (electrons per second)"""
         return radial.sersic_core_intensity_prime(
@@ -162,4 +169,3 @@ class SersicCoreSph(SersicCore, fixed={"ell_comps": (0.0, 0.0)}):
     """
     The spherical cored-Sersic stellar mass profile.
     """
-

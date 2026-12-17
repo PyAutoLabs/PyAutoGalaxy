@@ -299,11 +299,21 @@ def _init_argument_names_from(cls: type) -> Optional[Tuple[str, ...]]:
     """
     The names of ``cls.__init__``'s arguments, cached per class.
 
+    A profile which declares ``native_from`` converts its arguments to those of its shape, so
+    the names are its shape's: the deflections follow from them alone, and they are scalars even
+    when an argument is an object (a mass-concentration relation).
+
     Returns None -- meaning "not memoisable" -- for a constructor taking ``*args`` or
     ``**kwargs``, since an argument that is not a named parameter cannot be read back
     off the instance and a value that is not in the key can silently change the answer.
     """
     if cls in _init_argument_names:
+        return _init_argument_names[cls]
+
+    derivation = cls.__dict__.get("__derivation__")
+
+    if derivation is not None and derivation.native_from is not None:
+        _init_argument_names[cls] = _init_argument_names_from(derivation.init_from[0])
         return _init_argument_names[cls]
 
     try:
@@ -520,6 +530,9 @@ def _numpy_profile_from(profile, names: Tuple[str, ...], ratio_split: bool, xp=n
     A shallow copy of ``profile`` whose every constructor argument is a plain Python
     value, ready to be evaluated with numpy, or None if any of them is not.
 
+    Attributes the constructor derives from its arguments (the ``kappa_s`` of a halo set by
+    its mass) are converted too, because the deflections read them.
+
     This is the object the trace-time fold evaluates. Its whole purpose is that it
     carries **no tracer anywhere**: a 0-d concrete ``jax.Array`` parameter is read back
     as a float, and the final loop re-checks every argument rather than trusting that
@@ -536,10 +549,10 @@ def _numpy_profile_from(profile, names: Tuple[str, ...], ratio_split: bool, xp=n
 
     attributes = vars(profile_np)
 
-    for name in names:
-        if name not in attributes:
-            return None
+    if any(name not in attributes for name in names):
+        return None
 
+    for name in list(attributes):
         value = attributes[name]
         concrete = _concrete_scalar_value(value, xp=xp)
 
