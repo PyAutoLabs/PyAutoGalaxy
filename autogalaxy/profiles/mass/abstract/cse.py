@@ -13,6 +13,7 @@ class CSESpec:
         radii_max: float,
         total_cses: int,
         sample_points: int,
+        amplitude: float = 1.0,
     ):
         """
         How a mass profile's convergence is decomposed into cored steep ellipsoids (CSEs).
@@ -32,12 +33,17 @@ class CSESpec:
             The number of CSEs.
         sample_points
             The number of radii the fit samples (larger than `total_cses`).
+        amplitude
+            A factor the fitted CSE amplitudes are multiplied by. The fit is relative to
+            `func`, so `func` cannot be zero; a profile whose normalisation can be zero
+            gives `func` with unit normalisation and its normalisation here.
         """
         self.func = func
         self.radii_min = radii_min
         self.radii_max = radii_max
         self.total_cses = total_cses
         self.sample_points = sample_points
+        self.amplitude = amplitude
 
 
 class MassProfileCSE(ABC):
@@ -64,7 +70,8 @@ class MassProfileCSE(ABC):
     The amplitudes :math:`A_j` and core radii :math:`s_j` are found by linear least
     squares on a log-spaced radial grid.  The deflection angles of each CSE component
     are computed analytically from Oguri (2021) Eq. 19–20, and the total deflection is
-    their sum.
+    their sum. The lensing potential of each component is also analytic, so a potential and
+    deflections computed from the same CSEs agree exactly.
 
     References
     ----------
@@ -115,6 +122,46 @@ class MassProfileCSE(ABC):
         defl_y = (term4 * (phi + core_radius)) / bottom
         return xp.vstack((defl_y, defl_x))
 
+    @staticmethod
+    def potential_via_cse_from(
+        term1: float,
+        term2: float,
+        axis_ratio: float,
+        core_radius: float,
+        xp=np,
+    ) -> np.ndarray:
+        r"""
+        Returns the lensing potential of a cored steep ellipsoid (CSE), following Oguri 2021
+        (https://arxiv.org/abs/2106.11464):
+
+        .. math::
+
+            \psi = \frac{q}{2 s} \ln \frac{(\phi + s)^2 + (1 - q^2) x^2}{(1 + q)^2 s^2},
+            \qquad \phi = \sqrt{q^2 (s^2 + x^2) + y^2}
+
+        Its gradient is the deflection of `deflections_via_cse_from`, and it is zero at the
+        centre.
+
+        Parameters
+        ----------
+        term1
+            The term :math:`q^2 x^2 + y^2`.
+        term2
+            The term :math:`(1 - q^2) x^2`.
+        axis_ratio
+            The axis ratio :math:`q`.
+        core_radius
+            The core radius :math:`s`.
+        """
+        phi = xp.sqrt(axis_ratio**2.0 * core_radius**2.0 + term1)
+        Psi = (phi + core_radius) ** 2.0 + term2
+
+        return (
+            axis_ratio
+            / (2.0 * core_radius)
+            * xp.log(Psi / ((1.0 + axis_ratio) * core_radius) ** 2.0)
+        )
+
     @abstractmethod
     def cse_spec(self, grid_radii: np.ndarray, xp=np) -> "CSESpec":
         """
@@ -147,7 +194,7 @@ class MassProfileCSE(ABC):
         """
         spec = self.cse_spec(grid_radii=grid_radii, xp=xp)
 
-        return self._decompose_convergence_via_cse_from(
+        amplitude_list, core_radius_list = self._decompose_convergence_via_cse_from(
             func=spec.func,
             radii_min=spec.radii_min,
             radii_max=spec.radii_max,
@@ -155,6 +202,8 @@ class MassProfileCSE(ABC):
             sample_points=spec.sample_points,
             xp=xp,
         )
+
+        return spec.amplitude * amplitude_list, core_radius_list
 
     def _decompose_convergence_via_cse_from(
         self,
@@ -334,3 +383,40 @@ class MassProfileCSE(ABC):
         )
 
         return deflections_2d.T
+
+    @aa.over_sample
+    @aa.decorators.to_array
+    @aa.decorators.transform
+    def potential_2d_via_cse_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
+        """
+        The lensing potential of this profile via its CSE decomposition (see `cse_spec`).
+
+        It sums the analytic potentials of the CSEs `deflections_2d_via_cse_from` uses, so
+        its gradient is those deflections.
+
+        Parameters
+        ----------
+        grid
+            The grid of (y,x) arc-second coordinates the potential is computed on.
+        """
+        amplitude_list, core_radius_list = self.decompose_convergence_via_cse(
+            grid_radii=self.radial_grid_from(grid=grid, xp=xp, **kwargs), xp=xp
+        )
+        q = self.axis_ratio(xp)
+        q2 = q**2.0
+        gridx2 = grid.array[:, 1] ** 2.0
+        gridy2 = grid.array[:, 0] ** 2.0
+        term1 = q2 * gridx2 + gridy2
+        term2 = (1.0 - q2) * gridx2
+
+        return sum(
+            amplitude
+            * self.potential_via_cse_from(
+                term1=term1,
+                term2=term2,
+                axis_ratio=q,
+                core_radius=core_radius,
+                xp=xp,
+            )
+            for amplitude, core_radius in zip(amplitude_list, core_radius_list)
+        )

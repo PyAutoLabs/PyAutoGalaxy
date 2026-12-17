@@ -114,8 +114,8 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
     effective radius encloses half the total luminosity (approximated by a polynomial in
     :math:`n`).
 
-    Deflection angles are computed via a cored-steep-ellipsoid (CSE) decomposition
-    following Oguri (2021).
+    Deflection angles and the lensing potential are computed via a cored-steep-ellipsoid
+    (CSE) decomposition following Oguri (2021).
 
     References
     ----------
@@ -198,29 +198,12 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
             grid_radius, xp=xp
         )
 
-    @aa.over_sample
-    @aa.decorators.to_array
-    @aa.decorators.transform
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        return self._potential_2d_via_mge_from(grid=grid, xp=xp)
-
-    def mge_spec(self, quantity: str, xp=np):
         """
-        The potential is computed via an MGE of the projected convergence, with 30
-        Gaussians from `effective_radius / 100` to `20 * effective_radius`.
+        The lensing potential, from the same CSE decomposition as the deflections, so that
+        its gradient is `deflections_yx_2d_from`.
         """
-        from autogalaxy.profiles.mass.abstract.mge import MGESpec
-
-        if quantity == "potential":
-            return MGESpec(
-                radii_min=self.effective_radius / 100.0,
-                radii_max=self.effective_radius * 20.0,
-                total_gaussians=30,
-                ellipticity_convention="circularised",
-                three_D=False,
-            )
-
-        return super().mge_spec(quantity=quantity, xp=xp)
+        return self.potential_2d_via_cse_from(grid=grid, xp=xp, **kwargs)
 
     def image_2d_via_radii_from(self, radius: np.ndarray, xp=np):
         """
