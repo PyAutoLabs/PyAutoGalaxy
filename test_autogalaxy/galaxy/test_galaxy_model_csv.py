@@ -439,3 +439,91 @@ def test__unknown_column__raises_instead_of_silent_default(tmp_path):
 
     with pytest.raises(ValueError, match="einstien_radius"):
         galaxy_models_from_csv(path, family="mass")
+
+
+@pytest.mark.parametrize(
+    "relation, cell",
+    [
+        (None, None),
+        (8.0, "8.0"),
+        (ag.mp.Ludlow16(), "Ludlow16(scatter_sigma=0.0)"),
+        (ag.mp.Ludlow16(scatter_sigma=-0.7), "Ludlow16(scatter_sigma=-0.7)"),
+        (ag.mp.Duffy08(), "Duffy08()"),
+    ],
+)
+def test__halo_concentration__round_trips(tmp_path, relation, cell):
+    """
+    A relation was written as `<... object at 0x...>`, which could not be read back.
+    """
+    halo = ag.mp.NFWM200Sph(
+        mass_at_200=1.0e15, c200=relation, redshift_object=0.5, redshift_source=2.0
+    )
+    path = tmp_path / "mass.csv"
+    ag.galaxy_models_to_csv(
+        {"host": {"dark": halo}}, path, family="mass", redshifts={"host": 0.5}
+    )
+
+    assert _read_raw_rows(path)[0].get("c200") == cell
+
+    table = ag.galaxy_models_from_csv(path, family="mass")
+    galaxy = ag.galaxies_from_csv_tables(table)["host"]
+    model = ag.galaxy_af_models_from_csv_tables(table)["host"]
+
+    assert model.prior_count == 0
+
+    for dark in (galaxy.dark, model.instance_from_prior_medians().dark):
+        assert type(dark) is ag.mp.NFWM200Sph
+        assert dark.kappa_s == halo.kappa_s
+        assert dark.scale_radius == halo.scale_radius
+
+
+def test__halo_concentration__relation_without_brackets(tmp_path):
+    path = tmp_path / "mass.csv"
+    path.write_text(
+        "galaxy,attr_name,profile_class,mass_at_200,c200\n"
+        "host,dark,NFWM200Sph,1e15,Duffy08\n"
+    )
+    galaxies = ag.galaxies_from_csv_tables(
+        ag.galaxy_models_from_csv(path, family="mass")
+    )
+
+    assert (
+        galaxies["host"].dark.kappa_s
+        == ag.mp.NFWM200Sph(mass_at_200=1.0e15, c200=ag.mp.Duffy08()).kappa_s
+    )
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [
+        "<autogalaxy.profiles.mass.dark.concentration.Duffy08 object at 0x7>",
+        "Duffy",
+        "NFWSph()",
+        "ConcentrationRelation()",
+        "Ludlow16(0.7)",
+        "Ludlow16(scatter=0.7)",
+        "Ludlow16(scatter_sigma=abs(1))",
+    ],
+)
+def test__halo_concentration__invalid_cell_raises(tmp_path, cell):
+    path = tmp_path / "mass.csv"
+    path.write_text(
+        "galaxy,attr_name,profile_class,mass_at_200,c200\n"
+        f"host,dark,NFWM200Sph,1e15,{cell}\n"
+    )
+
+    with pytest.raises(ValueError, match="mass-concentration relation"):
+        ag.galaxy_models_from_csv(path, family="mass")
+
+
+def test__halo_concentration__custom_relation_raises_on_write(tmp_path):
+    class Constant(ag.mp.ConcentrationRelation):
+        def concentration_from(self, mass_at_200, redshift_object, xp=None):
+            return 5.0
+
+    with pytest.raises(ValueError, match="Constant"):
+        ag.galaxy_models_to_csv(
+            {"host": {"dark": ag.mp.NFWM200Sph(c200=Constant())}},
+            tmp_path / "mass.csv",
+            family="mass",
+        )

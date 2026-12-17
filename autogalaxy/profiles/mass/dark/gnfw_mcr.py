@@ -53,4 +53,6 @@ class gNFWMCRLudlow(gNFW, native_from=_gnfw_ludlow_native_from):
     `mass_at_200` is a prior on M200. The Ludlow concentration is taken as c = r200 / r_s, so
     `scale_radius` does not depend on `inner_slope` and `inner_slope=1` gives the
     `NFWMCRLudlow` halo (see `mcr_util.kappa_s_and_scale_radius_for_ludlow_gnfw`).
+
+    In new models use :class:`gNFWM200`, which gives the same halo.
     """

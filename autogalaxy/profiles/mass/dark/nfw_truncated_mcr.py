@@ -18,6 +18,8 @@ class NFWTruncatedMCRDuffySph(NFWTruncatedSph):
     Redshfit of Main Lens: 0.6
     Redshift of Source: 2.5
     A truncated NFW halo at z = 0.6 with tau = 2.0
+
+    In new models use :class:`NFWTruncatedM200Sph`, which gives the same halo with `c200=Duffy08()`.
     """
 
     def __init__(
@@ -59,5 +61,7 @@ class NFWTruncatedMCRLudlowSph(
 ):
     """
     Input m200: The m200 of the NFW part of the corresponding tNFW part. Unit: M_sun.
+
+    In new models use :class:`NFWTruncatedM200Sph`, which gives the same halo.
     """
 

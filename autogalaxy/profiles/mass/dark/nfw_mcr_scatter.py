@@ -41,6 +41,9 @@ class NFWMCRScatterLudlowSph(NFWSph, native_from=_nfw_ludlow_native_from):
     """
     The spherical NFW profile parameterised by its mass at 200 times the critical density, with its
     concentration given by the Ludlow mass-concentration relation and an input scatter.
+
+    In new models use :class:`NFWM200Sph`, which gives the same halo with
+    `c200=Ludlow16(scatter_sigma=...)`.
     """
 
 
@@ -48,4 +51,7 @@ class NFWMCRScatterLudlow(NFW, native_from=_nfw_ludlow_native_from):
     """
     The elliptical NFW profile parameterised by its mass at 200 times the critical density, with its
     concentration given by the Ludlow mass-concentration relation and an input scatter.
+
+    In new models use :class:`NFWM200`, which gives the same halo with
+    `c200=Ludlow16(scatter_sigma=...)`.
     """

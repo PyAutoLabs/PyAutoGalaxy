@@ -19,10 +19,14 @@ Profile-class dispatch goes through three family namespaces inside
   - ``light`` → :mod:`autogalaxy.profiles.light.standard`
   - ``point`` → :mod:`autogalaxy.profiles.point_sources`
 
+A mass-concentration relation (the ``c200`` of a halo set by its mass) is stored as the call which
+makes it, for example ``Ludlow16(scatter_sigma=0.7)``. The shorter ``Duffy08`` is also read.
+
 The module stays inside :mod:`autogalaxy`; PyAutoLens re-exports the public
 helpers under ``al.*`` so workspace scripts can use the canonical namespace.
 """
 
+import ast
 import inspect
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,7 +41,7 @@ from autogalaxy.profiles.light import linear as _lp_linear_module
 from autogalaxy.profiles.light import operated as _lp_operated_module
 from autogalaxy.profiles.light import linear_operated as _lp_linear_operated_module
 from autogalaxy.profiles import point_sources as _ps_module
-
+from autogalaxy.profiles.mass.dark.concentration import ConcentrationRelation
 
 _FAMILY_NAMESPACES = {
     "mass": _mp_module,
@@ -173,6 +177,67 @@ def _coerce_scalar(value):
     return value
 
 
+def _is_relation_class(cls) -> bool:
+    return inspect.isclass(cls) and issubclass(cls, ConcentrationRelation)
+
+
+def _cell_from_relation(relation: ConcentrationRelation) -> str:
+    """The cell for a mass-concentration relation, e.g. ``Ludlow16(scatter_sigma=0.7)``."""
+    cls = type(relation)
+
+    if getattr(_mp_module, cls.__name__, None) is not cls:
+        raise ValueError(
+            f"The concentration relation {cls.__name__!r} is not in "
+            f"'{_mp_module.__name__}', so a CSV file which contains it could not be read "
+            f"back. Give the halo a number for its concentration instead."
+        )
+
+    arguments = ", ".join(
+        f"{name}={float(getattr(relation, name))!r}"
+        for name, _ in _profile_init_params(cls)
+    )
+    return f"{cls.__name__}({arguments})"
+
+
+def _relation_from_cell(cell: str) -> ConcentrationRelation:
+    """
+    The mass-concentration relation of a cell written by `_cell_from_relation`.
+
+    The cell is parsed, not evaluated, so only a relation with numerical keyword arguments is
+    accepted.
+    """
+    try:
+        node = ast.parse(cell.strip(), mode="eval").body
+        keywords = node.keywords if isinstance(node, ast.Call) else []
+        name = node.func.id if isinstance(node, ast.Call) else node.id
+
+        if isinstance(node, ast.Call) and node.args:
+            raise ValueError("arguments must be given by name")
+
+        cls = getattr(_mp_module, name, None)
+
+        if not _is_relation_class(cls) or inspect.isabstract(cls):
+            raise ValueError(f"{name!r} is not a relation")
+
+        return cls(
+            **{
+                keyword.arg: float(ast.literal_eval(keyword.value))
+                for keyword in keywords
+            }
+        )
+    except (SyntaxError, AttributeError, TypeError, ValueError) as e:
+        relations = sorted(
+            name
+            for name, cls in vars(_mp_module).items()
+            if _is_relation_class(cls) and not inspect.isabstract(cls)
+        )
+        raise ValueError(
+            f"The concentration {cell!r} in a CSV file is not a number or a "
+            f"mass-concentration relation such as 'Ludlow16(scatter_sigma=0.7)' ({e}). "
+            f"The relations are {relations}."
+        ) from e
+
+
 def galaxy_models_to_csv(
     profiles_by_galaxy: Dict[str, Dict[str, Any]],
     file_path: Union[str, Path],
@@ -231,6 +296,8 @@ def galaxy_models_to_csv(
                     col0, col1 = _tuple_col_names(param_name)
                     row[col0] = float(value[0])
                     row[col1] = float(value[1])
+                elif isinstance(value, ConcentrationRelation):
+                    row[param_name] = _cell_from_relation(value)
                 else:
                     row[param_name] = (
                         float(value) if isinstance(value, (int, float)) else value
@@ -271,8 +338,9 @@ def galaxy_models_from_csv(
     Raises
     ------
     ValueError
-        If ``family`` is not one of the supported names, or if a row's
-        ``profile_class`` does not exist in the family namespace.
+        If ``family`` is not one of the supported names, if a row's
+        ``profile_class`` does not exist in the family namespace, or if a concentration is
+        neither a number nor a mass-concentration relation.
     """
     if family not in _FAMILY_NAMESPACES:
         raise ValueError(
@@ -300,7 +368,10 @@ def galaxy_models_from_csv(
                 consumed_columns.add(param_name)
                 v = raw.get(param_name)
                 if v not in ("", None):
-                    params[param_name] = _coerce_scalar(v)
+                    value = _coerce_scalar(v)
+                    if param_name == "c200" and isinstance(value, str):
+                        value = _relation_from_cell(value)
+                    params[param_name] = value
 
         rz_raw = raw.get(_REDSHIFT_HEADER)
         redshift = float(rz_raw) if rz_raw not in ("", None) else None

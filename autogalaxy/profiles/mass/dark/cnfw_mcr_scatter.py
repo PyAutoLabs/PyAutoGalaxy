@@ -54,6 +54,9 @@ class cNFWMCRScatterLudlow(cNFW, native_from=_cnfw_ludlow_native_from):
     """
     The elliptical cored NFW profile parameterised by its mass at 200 times the critical density, with its
     concentration given by the Ludlow mass-concentration relation and an input scatter.
+
+    In new models use :class:`cNFWM200`, which gives the same halo with
+    `c200=Ludlow16(scatter_sigma=...)`.
     """
 
 
@@ -61,4 +64,7 @@ class cNFWMCRScatterLudlowSph(cNFWSph, native_from=_cnfw_ludlow_native_from):
     """
     The spherical cored NFW profile parameterised by its mass at 200 times the critical density, with its
     concentration given by the Ludlow mass-concentration relation and an input scatter.
+
+    In new models use :class:`cNFWM200Sph`, which gives the same halo with
+    `c200=Ludlow16(scatter_sigma=...)`.
     """
