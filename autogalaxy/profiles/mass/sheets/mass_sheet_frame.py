@@ -213,6 +213,19 @@ class MassSheetFrame(RescaledProfileSum):
         images with physical magnifications up to :math:`1 / \lambda_0^2` times the threshold. The threshold of a PyAutoLens
         `PositionsLH` is the exception: it is given in physical units, and converted there.
 
+        **With a foreground shear.** The `shear_los` of a PyAutoLens `LineOfSightMinimalField` which
+        also has a `shear_od` is not its physical value divided by :math:`\lambda_0`. The frame adds its
+        sheet where light crosses the lens, which the foreground shear has distorted, so the physical
+        shear is
+
+        .. math::
+
+            \gamma_{\rm LOS} = \frac{\lambda_0 \gamma'_{\rm LOS} + 2 (1 - \lambda_0) \gamma_{\rm od}}
+            {1 + (1 - \lambda_0) |\gamma_{\rm od}|^2}
+
+        for each component, where :math:`\gamma'_{\rm LOS}` is the fitted `shear_los`. The `shear_od`
+        itself is the same in both units. The physical mass is also divided by the denominator.
+
         **Back to physical units.** `lambda0`, `mass_scale`, `m_ap_physical` and `physical` (the
         physical lens, as a mass profile) convert a result. The physical mass-to-light ratio or
         `kappa_s` of a profile in `profile_list` is its own value times `mass_scale`.
@@ -304,7 +317,7 @@ class MassSheetFrame(RescaledProfileSum):
     def lambda0(self) -> float:
         """
         The factor which takes frame units to physical units (the shear, and lengths in the source
-        plane).
+        plane). The shear needs another term if the lens has a foreground shear (see the class).
         """
         return self.lambda0_and_mass_scale_from()[0]
 
