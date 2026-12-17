@@ -7399,6 +7399,62 @@
   },
   "signature": "(m=4, centre: Tuple[float, float] = (0.0, 0.0), einstein_radius: float = 1.0, slope: float = 2.0, multipole_comps: Tuple[float, float] = (0.0, 0.0))"
  },
+ "mp.PowerLawMultipoleElliptical": {
+  "class_path": "autogalaxy.profiles.mass.total.power_law_multipole_elliptical.PowerLawMultipoleElliptical",
+  "identifier": "4baab95719c91e5cd06253a356ef980e",
+  "mro": [
+   "autogalaxy.profiles.mass.total.power_law_multipole_elliptical.PowerLawMultipoleElliptical",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "builtins.object"
+  ],
+  "prior_count": 8,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "einstein_radius": {
+    "lower_limit": 0.1,
+    "type": "Uniform",
+    "upper_limit": 4.0
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -0.3,
+    "type": "Uniform",
+    "upper_limit": 0.3
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -0.3,
+    "type": "Uniform",
+    "upper_limit": 0.3
+   },
+   "multipole_comps.multipole_comps_0": {
+    "lower_limit": -0.05,
+    "type": "Uniform",
+    "upper_limit": 0.05
+   },
+   "multipole_comps.multipole_comps_1": {
+    "lower_limit": -0.05,
+    "type": "Uniform",
+    "upper_limit": 0.05
+   },
+   "slope": {
+    "lower_limit": 1.5,
+    "type": "Uniform",
+    "upper_limit": 2.5
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), einstein_radius: float = 1.0, slope: float = 2.0, multipole_comps: Tuple[float, float] = (0.0, 0.0), m: int = 4, truncation: int = 96, projection_grid: int = 2048, method: str = 'ordinary')"
+ },
  "mp.PowerLawSph": {
   "class_path": "autogalaxy.profiles.mass.total.power_law.PowerLawSph",
   "identifier": "dd569411419ef6463c0acd2730bc2108",

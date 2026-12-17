@@ -55,6 +55,7 @@ OVERRIDES = {
     "MassSheetFrame": dict(profile_list=[ag.mp.Isothermal(ell_comps=(0.1, 0.05), einstein_radius=1.0)]),
     "ExternalPotential": dict(gamma_1=0.05, gamma_2=0.02, tau_1=0.01, tau_2=0.01, delta_1=0.01, delta_2=0.01),
     "PowerLawMultipole": dict(multipole_comps=(0.05, 0.02)),
+    "PowerLawMultipoleElliptical": dict(multipole_comps=(0.05, 0.02)),
     "PointMass": dict(einstein_radius=1.0),
 }
 

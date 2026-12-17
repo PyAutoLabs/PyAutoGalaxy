@@ -1,0 +1,90 @@
+PowerLawMultipoleElliptical:
+  centre_0:
+    type: Gaussian
+    mean: 0.0
+    sigma: 0.1
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  centre_1:
+    type: Gaussian
+    mean: 0.0
+    sigma: 0.1
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  ell_comps_0:
+    type: Uniform
+    lower_limit: -0.3
+    upper_limit: 0.3
+    width_modifier:
+      type: Absolute
+      value: 0.2
+    limits:
+      lower: -1.0
+      upper: 1.0
+  ell_comps_1:
+    type: Uniform
+    lower_limit: -0.3
+    upper_limit: 0.3
+    width_modifier:
+      type: Absolute
+      value: 0.2
+    limits:
+      lower: -1.0
+      upper: 1.0
+  einstein_radius:
+    type: Uniform
+    lower_limit: 0.1
+    upper_limit: 4.0
+    width_modifier:
+      type: Relative
+      value: 0.25
+    limits:
+      lower: 0.0
+      upper: inf
+  slope:
+    type: Uniform
+    lower_limit: 1.5
+    upper_limit: 2.5
+    width_modifier:
+      type: Absolute
+      value: 0.2
+    limits:
+      lower: 1.0
+      upper: 3.0
+  multipole_comps_0:
+    type: Uniform
+    lower_limit: -0.05
+    upper_limit: 0.05
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  multipole_comps_1:
+    type: Uniform
+    lower_limit: -0.05
+    upper_limit: 0.05
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  m:
+    type: Constant
+    value: 4
+  truncation:
+    type: Constant
+    value: 96
+  projection_grid:
+    type: Constant
+    value: 2048
