@@ -442,3 +442,76 @@ def test__mass_at_200__inner_slope_of_1_matches_nfw():
     assert near_nfw.mass_at_200_solar_masses(**kwargs) == pytest.approx(
         nfw.mass_at_200_solar_masses(**kwargs), rel=1.0e-7
     )
+
+
+@pytest.mark.parametrize(
+    "ell_comps, inner_slope, scale_radius",
+    [
+        ((0.1, 0.05), 0.0, 10.0),
+        ((0.1, 0.05), 1.0, 10.0),
+        ((0.1, 0.05), 2.0, 10.0),
+        ((0.1, 0.05), 2.4, 10.0),
+        ((0.1, 0.05), 2.5, 10.0),
+        ((0.1, 0.05), 2.5, 1.0),
+        ((0.5, 0.0), 2.4, 10.0),
+        ((0.0, 0.0), 2.4, 10.0),
+    ],
+)
+def test__potential_gradient_matches_deflections(ell_comps, inner_slope, scale_radius):
+    # With nodes spaced evenly along the radial line the gradient was off by 6e-3 at an
+    # inner slope of 2.4 and 1e-2 at 2.5 (PyAutoGalaxy#869).
+    mp = ag.mp.gNFW(
+        ell_comps=ell_comps,
+        kappa_s=1.0,
+        inner_slope=inner_slope,
+        scale_radius=scale_radius,
+    )
+
+    radii = np.repeat([0.2, 1.0, 3.0], 3)
+    angles = np.tile([0.1, 1.2, 2.5], 3)
+    points = np.stack([radii * np.sin(angles), radii * np.cos(angles)], axis=-1)
+
+    def potential(p):
+        return np.asarray(mp.potential_2d_from(grid=ag.Grid2DIrregular(p)))
+
+    step = 2.0e-3 * radii[:, None]
+    gradient = np.stack(
+        [
+            (
+                8.0 * (potential(points + step * d) - potential(points - step * d))
+                - (
+                    potential(points + 2.0 * step * d)
+                    - potential(points - 2.0 * step * d)
+                )
+            )
+            / (12.0 * step[:, 0])
+            for d in np.eye(2)
+        ],
+        axis=-1,
+    )
+
+    deflections = np.asarray(
+        mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular(points)).array
+    )
+    error = np.linalg.norm(gradient - deflections, axis=1)
+
+    assert (error < 1.0e-4 * np.linalg.norm(deflections, axis=1)).all()
+
+
+@pytest.mark.parametrize("cls_name", ["gNFW", "gNFWSph"])
+def test__potential_2d_from__centre_is_zero_with_a_finite_gradient(cls_name):
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    with jax.enable_x64(True):
+        mp = getattr(ag.mp, cls_name)(kappa_s=1.0, inner_slope=2.4, scale_radius=10.0)
+
+        def func(p):
+            return jnp.sum(
+                mp.potential_2d_from(grid=ag.Grid2DIrregular(p), xp=jnp).array
+            )
+
+        points = jnp.zeros((1, 2))
+
+        assert func(points) == pytest.approx(0.0, abs=1.0e-12)
+        assert np.isfinite(np.asarray(jax.grad(func)(points))).all()
