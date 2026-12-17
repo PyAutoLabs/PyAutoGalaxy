@@ -27,26 +27,33 @@ class PowerLawMultipoleElliptical(MassProfile):
 
         \kappa_m(R, \varphi) = \frac{1}{2}
             \left(\frac{\theta_{\rm E}}{R}\right)^{\gamma - 1}
-            a_m \cos\!\bigl(m(\varphi - \varphi_m)\bigr), \qquad
+            a_m \cos\!\bigl(m(\varphi + \phi - \phi_m)\bigr), \qquad
         R = \sqrt{q x^2 + y^2 / q}, \qquad
         \varphi = \arctan\!\frac{y}{q x}
 
     where :math:`x` and :math:`y` are along the major and minor axes of the ellipse, :math:`q` is its
-    axis ratio, :math:`\varphi` is its eccentric angle, :math:`\gamma` is the power-law slope and
-    :math:`\theta_{\rm E}` is the Einstein radius in the intermediate-axis convention
-    (``einstein_radius_intermediate_from``). The amplitude :math:`a_m` and phase :math:`\varphi_m` are
-    parameterised via:
+    axis ratio, :math:`\varphi` is its eccentric angle, :math:`\phi` is its position angle
+    (``angle()``), :math:`\gamma` is the power-law slope and :math:`\theta_{\rm E}` is the Einstein
+    radius in the intermediate-axis convention (``einstein_radius_intermediate_from``). The amplitude
+    :math:`a_m` and angle :math:`\phi_m` are parameterised via:
 
     .. math::
 
         \mathrm{multipole\_comps} =
-            \bigl(a_m \sin(m \varphi_m),\, a_m \cos(m \varphi_m)\bigr)
+            \bigl(a_m \sin(m \phi_m),\, a_m \cos(m \phi_m)\bigr)
 
-    **The phase is not a sky angle.** :math:`\varphi_m` is an eccentric angle measured from the major
-    axis of the ellipse, whereas the angle of :class:`PowerLawMultipole` is a polar angle measured on
-    the sky. The major axis points in the direction given by ``angle()``, which jumps from 135 to -45
-    degrees. The ellipses either side of the jump are almost the same but their major axes point in
-    opposite directions, so there the components of an ``m=1`` or ``m=3`` multipole change sign.
+    **The angle is referenced to the sky**, counter-clockwise from the positive x-axis, like the angle
+    of :class:`PowerLawMultipole`. For a circular profile the components of the two have the same meaning,
+    and for ``m=3`` and ``m=4`` the profiles are identical. For an ellipse,
+    :math:`\phi_m` is the position angle of the major axis plus the eccentric angle of the multipole
+    from that axis, :math:`\varphi_m = \phi_m - \phi`, so it is the direction on the sky only along the
+    axes of the ellipse. The shape of the contours depends on :math:`\varphi_m`, which
+    ``a_m_and_varphi_m_from`` returns: for ``m=4``, 0 degrees is disky and 45 degrees is boxy.
+
+    The components are not defined relative to the major axis because its direction is ambiguous by 180
+    degrees, which reverses an ``m=1`` or ``m=3`` multipole, and is undefined for a circle. With the
+    definition above the mass distribution varies continuously with ``ell_comps`` and
+    ``multipole_comps``, including where ``angle()`` jumps from 135 to -45 degrees and at a circle.
 
     **The amplitude is not a fractional distortion of the isodensity contours.** Relative to the
     :class:`PowerLaw` convergence :math:`\kappa_{\rm PL}`,
@@ -54,7 +61,7 @@ class PowerLawMultipoleElliptical(MassProfile):
     .. math::
 
         \frac{\kappa_m}{\kappa_{\rm PL}} =
-            \frac{a_m \cos\!\bigl(m(\varphi - \varphi_m)\bigr)}{3 - \gamma}
+            \frac{a_m \cos\!\bigl(m(\varphi + \phi - \phi_m)\bigr)}{3 - \gamma}
 
     so a small amplitude changes the radius of an isodensity contour by at most the fraction
     :math:`a_m / [(3 - \gamma)(\gamma - 1)]`. The total convergence is positive everywhere if the
@@ -77,8 +84,9 @@ class PowerLawMultipoleElliptical(MassProfile):
         Logarithmic density slope :math:`\gamma` (shared with the base :class:`PowerLaw`), which must
         satisfy 1 < slope < 3.
     multipole_comps : (float, float)
-        The components :math:`(a_m \sin(m \varphi_m),\, a_m \cos(m \varphi_m))` that encode the
-        multipole amplitude and phase.
+        The components :math:`(a_m \sin(m \phi_m),\, a_m \cos(m \phi_m))` that encode the multipole
+        amplitude and angle. ``convert.multipole_comps_from(k_m=a_m, phi_m=phi_m, m=m)`` returns them
+        from an amplitude and an angle in degrees.
     m : int
         Multipole order, which must be 1, 3 or 4.
     truncation : int
@@ -136,7 +144,7 @@ class PowerLawMultipoleElliptical(MassProfile):
         (
             "multipole_comps_0",
             "multipole_comps_1",
-        ): convert.elliptical_multipole_a_m_varphi_m_dict_from
+        ): convert.elliptical_multipole_a_m_phi_m_dict_from
     }
 
     def __init__(
@@ -200,6 +208,41 @@ class PowerLawMultipoleElliptical(MassProfile):
             * (2.0 / (1.0 + axis_ratio)) ** (1.0 / (self.slope - 1.0))
         )
 
+    def _ellipse_frame_comps_from(self, xp=np):
+        """
+        The multipole components with their angle measured from the major axis, as the solvers use them.
+
+        This subtracts ``angle()`` from the angle of the multipole. The grid is rotated by the same
+        ``angle()``, so where it jumps by 180 degrees the two changes cancel.
+
+        Parameters
+        ----------
+        xp
+            Numerical backend module, typically ``numpy`` or ``jax.numpy``.
+        """
+        m_angle = self.m * self.angle_radians(xp=xp)
+        cos, sin = xp.cos(m_angle), xp.sin(m_angle)
+        comp_sin, comp_cos = self.multipole_comps
+
+        return comp_sin * cos - comp_cos * sin, comp_cos * cos + comp_sin * sin
+
+    def a_m_and_varphi_m_from(self, xp=np) -> Tuple[float, float]:
+        """
+        The amplitude of the multipole and its eccentric angle from the major axis, in degrees.
+
+        These describe the shape of the isodensity contours. For ``m=4``, angles of 0 and 45 degrees are
+        disky and boxy contours for a positive amplitude. For ``m=1`` and ``m=3`` the angle depends on which
+        end of the major axis it is measured from, so it jumps where ``angle()`` does.
+
+        Parameters
+        ----------
+        xp
+            Numerical backend module, typically ``numpy`` or ``jax.numpy``.
+        """
+        return convert.multipole_k_m_and_phi_m_from(
+            multipole_comps=self._ellipse_frame_comps_from(xp=xp), m=self.m, xp=xp
+        )
+
     def _solver(self):
         """
         The solver selected by ``method``, set up for this profile's truncation and projection grid.
@@ -215,13 +258,15 @@ class PowerLawMultipoleElliptical(MassProfile):
         """
         This profile's parameters under the names and conventions of the solvers.
         """
+        a_sin, a_cos = self._ellipse_frame_comps_from(xp=xp)
+
         return dict(
             m=self.m,
             q=self.axis_ratio(xp=xp),
             gamma=self.slope,
             theta_E=self.einstein_radius_intermediate_from(xp=xp),
-            a_sin=self.multipole_comps[0],
-            a_cos=self.multipole_comps[1],
+            a_sin=a_sin,
+            a_cos=a_cos,
         )
 
     @staticmethod

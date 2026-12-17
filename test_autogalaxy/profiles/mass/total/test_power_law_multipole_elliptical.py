@@ -76,13 +76,12 @@ MACRO = dict(
 
 
 def multipole_from(m, slope, method="ordinary", amplitude=-0.02, varphi_m=0.12):
+    """A multipole at an eccentric angle `varphi_m` (radians) from the major axis, as in `eplmp`."""
+    phi_m = varphi_m + np.radians(23.0)
     return ag.mp.PowerLawMultipoleElliptical(
         **MACRO,
         slope=slope,
-        multipole_comps=(
-            amplitude * np.sin(m * varphi_m),
-            amplitude * np.cos(m * varphi_m),
-        ),
+        multipole_comps=(amplitude * np.sin(m * phi_m), amplitude * np.cos(m * phi_m)),
         m=m,
         method=method,
     )
@@ -212,6 +211,105 @@ def test__exact_centre(m, slope, method):
     assert convergence[1] == profile.convergence_2d_from(alone).array[0]
 
 
+def fields_from(ell_comps, m, method="ordinary", multipole_comps=(0.012, 0.02)):
+    """The potential, deflections and convergence, for parameters which are not at a special angle."""
+    profile = ag.mp.PowerLawMultipoleElliptical(
+        centre=(0.13, -0.07),
+        ell_comps=ell_comps,
+        einstein_radius=1.3,
+        slope=2.1,
+        multipole_comps=multipole_comps,
+        m=m,
+        method=method,
+    )
+    grid = ag.Grid2DIrregular(REFERENCE_GRID)
+    return np.column_stack(
+        (
+            profile.potential_2d_from(grid).array,
+            profile.deflections_yx_2d_from(grid).array,
+            profile.convergence_2d_from(grid).array,
+        )
+    )
+
+
+@pytest.mark.parametrize("method", ["ordinary", "weighted"])
+@pytest.mark.parametrize("m", [1, 3, 4])
+@pytest.mark.parametrize("ellipticity", [0.02, 0.2, 0.5])
+def test__continuous_where_position_angle_jumps(ellipticity, m, method):
+    above, below = (-ellipticity, 1e-10), (-ellipticity, -1e-10)
+
+    # The major axis reverses between these two almost identical ellipses.
+    assert ag.convert.angle_from(above) == pytest.approx(-45.0, abs=1e-6)
+    assert ag.convert.angle_from(below) == pytest.approx(135.0, abs=1e-6)
+
+    np.testing.assert_allclose(
+        fields_from(above, m, method), fields_from(below, m, method), atol=1e-9, rtol=0
+    )
+
+
+@pytest.mark.parametrize("m", [1, 3, 4])
+def test__circular_limit__does_not_depend_on_position_angle(m):
+    circular = fields_from((0.0, 0.0), m)
+
+    for angle in np.linspace(0.0, 2.0 * np.pi, 12, endpoint=False):
+        ell_comps = (1e-9 * np.sin(angle), 1e-9 * np.cos(angle))
+        np.testing.assert_allclose(
+            fields_from(ell_comps, m), circular, atol=1e-8, rtol=0
+        )
+
+
+@pytest.mark.parametrize("m", [3, 4])
+@pytest.mark.parametrize("slope", [1.8, 2.0, 2.2])
+def test__circular__same_as_power_law_multipole(m, slope):
+    """For a circle, the two profiles are the same mass distribution for the same components."""
+    parameters = dict(centre=(0.13, -0.07), einstein_radius=1.3, slope=slope, m=m)
+    comps = (0.012, 0.02)
+    grid = ag.Grid2DIrregular(REFERENCE_GRID)
+
+    elliptical = ag.mp.PowerLawMultipoleElliptical(**parameters, multipole_comps=comps)
+    circular = ag.mp.PowerLawMultipole(**parameters, multipole_comps=comps)
+
+    for name in ("convergence_2d_from", "deflections_yx_2d_from"):
+        np.testing.assert_allclose(
+            getattr(elliptical, name)(grid).array,
+            getattr(circular, name)(grid).array,
+            atol=1e-12,
+            rtol=0,
+        )
+
+
+@pytest.mark.parametrize("m", [1, 3, 4])
+def test__rotating_ellipse_and_multipole_rotates_mass_distribution(m):
+    """A rotation of the whole lens adds the same angle to `angle()` and to the multipole's angle."""
+
+    def convergence_from(rotation):
+        profile = ag.mp.PowerLawMultipoleElliptical(
+            ell_comps=ag.convert.ell_comps_from(axis_ratio=0.6, angle=20.0 + rotation),
+            multipole_comps=ag.convert.multipole_comps_from(
+                k_m=0.03, phi_m=35.0 + rotation, m=m
+            ),
+            m=m,
+        )
+        phi = np.radians(np.array([10.0, 75.0, 200.0]) + rotation)
+        grid = ag.Grid2DIrregular(np.column_stack((np.sin(phi), np.cos(phi))))
+        return profile.convergence_2d_from(grid).array
+
+    for rotation in (60.0, 114.0, 116.0, 180.0, 290.0):
+        np.testing.assert_allclose(
+            convergence_from(rotation), convergence_from(0.0), atol=1e-12, rtol=0
+        )
+
+
+@pytest.mark.parametrize("m", [1, 3, 4])
+def test__a_m_and_varphi_m_from(m):
+    a_m, varphi_m = multipole_from(
+        m=m, slope=2.0, amplitude=0.03, varphi_m=np.radians(10.0)
+    ).a_m_and_varphi_m_from()
+
+    assert a_m == pytest.approx(0.03)
+    assert varphi_m == pytest.approx(10.0)
+
+
 def test__zero_amplitude_and_array_wrappers():
     profile = ag.mp.PowerLawMultipoleElliptical(ell_comps=(0.1, 0.2))
 
@@ -308,7 +406,7 @@ def test__model__tied_to_power_law_and_json_round_trip(method):
     assert restored.method == method
 
 
-def test__latent_parameters__amplitude_and_eccentric_phase():
+def test__latent_parameters__amplitude_and_angle():
     model = af.Model(ag.mp.PowerLawMultipoleElliptical, m=3)
     values = dict(
         multipole_comps_0=0.03 * np.sin(3 * np.radians(10.0)),
@@ -321,7 +419,7 @@ def test__latent_parameters__amplitude_and_eccentric_phase():
     columns = dict(zip(latent.names, latent.parameter_array[0]))
 
     assert columns["a_m"] == pytest.approx(0.03)
-    assert columns["varphi_m"] == pytest.approx(10.0)
+    assert columns["phi_m"] == pytest.approx(10.0)
     assert columns["axis_ratio"] == pytest.approx(2.0 / 3.0)
 
 

@@ -616,18 +616,18 @@ def multipole_k_m_phi_m_dict_from(multipole_comps_0, multipole_comps_1, m, **kwa
     return {"k_m": k_m, "phi_m": Periodic(phi_m, period=360.0 / int(m))}
 
 
-def elliptical_multipole_a_m_varphi_m_dict_from(
+def elliptical_multipole_a_m_phi_m_dict_from(
     multipole_comps_0, multipole_comps_1, m, **kwargs
 ) -> dict:
     """
-    An elliptical multipole's amplitude ``a_m`` and phase ``varphi_m`` (degrees) from its components.
+    An elliptical multipole's amplitude ``a_m`` and angle ``phi_m`` (degrees) from its components.
 
-    The phase is an eccentric angle measured from the major axis of the ellipse, not a sky angle.
+    The angle is the position angle of the ellipse plus the multipole's eccentric angle from the major axis.
     """
-    a_m, varphi_m = multipole_k_m_and_phi_m_from(
+    a_m, phi_m = multipole_k_m_and_phi_m_from(
         multipole_comps=(multipole_comps_0, multipole_comps_1), m=int(m)
     )
-    return {"a_m": a_m, "varphi_m": Periodic(varphi_m, period=360.0 / int(m))}
+    return {"a_m": a_m, "phi_m": Periodic(phi_m, period=360.0 / int(m))}
 
 
 def scaled_multipole_k_m_phi_m_dict_from(
