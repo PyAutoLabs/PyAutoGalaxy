@@ -105,9 +105,9 @@ class MassProfileCSE(ABC):
         axis_ratio_squared: float,
         core_radius: float,
         xp=np,
-    ) -> np.ndarray:
+    ) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Returns the deflection angles of a 1d cored steep ellisoid (CSE) profile, given by equation (19) and (20) of
+        Returns the (y, x) deflection angles of a 1d cored steep ellisoid (CSE) profile, given by equation (19) and (20) of
         Oguri 2021 (https://arxiv.org/abs/2106.11464).
 
         To accelerate the deflection angle computation terms are computed separated, defined as term1, 2, 3, 4.
@@ -120,7 +120,7 @@ class MassProfileCSE(ABC):
         bottom = core_radius * phi * Psi
         defl_x = (term3 * (phi + axis_ratio_squared * core_radius)) / bottom
         defl_y = (term4 * (phi + core_radius)) / bottom
-        return xp.vstack((defl_y, defl_x))
+        return defl_y, defl_x
 
     @staticmethod
     def potential_via_cse_from(
@@ -161,6 +161,49 @@ class MassProfileCSE(ABC):
             / (2.0 * core_radius)
             * xp.log(Psi / ((1.0 + axis_ratio) * core_radius) ** 2.0)
         )
+
+    @staticmethod
+    def sum_over_cses_from(
+        func: Callable, amplitude_list: np.ndarray, core_radius_list: np.ndarray, xp=np
+    ) -> np.ndarray:
+        """
+        The sum over every cored steep ellipsoid (CSE) of its amplitude times `func`, a
+        function of the core radius which returns values at the points of a grid.
+
+        JAX evaluates all CSEs as one array of shape (total_cses, total_points). A
+        Python loop would put one copy of `func` per CSE in the compiled program, and the
+        second derivatives a critical curve needs then take minutes to compile. The sum is
+        a matrix product because `xp.sum` over the CSEs takes twice the time and memory,
+        and there is one product per component because stacking the components first makes
+        the deflections slower.
+
+        NumPy has nothing to compile, so it keeps the loop, which holds one CSE in memory
+        at a time instead of all of them. Over-sampled grids can have millions of points.
+
+        Parameters
+        ----------
+        func
+            The function of the core radius, whose last axis is the points of the grid. It
+            is called with one core radius (NumPy) or with all of them in an array of shape
+            (total_cses, 1) (JAX), so it must broadcast. A quantity with components, such as
+            the deflections, is returned as a tuple of them.
+        amplitude_list
+            The amplitude of every CSE.
+        core_radius_list
+            The core radius of every CSE.
+        """
+        if xp is np:
+            return sum(
+                amplitude * np.asarray(func(core_radius))
+                for amplitude, core_radius in zip(amplitude_list, core_radius_list)
+            )
+
+        values = func(core_radius_list[:, None])
+
+        if isinstance(values, tuple):
+            return xp.stack([amplitude_list @ component for component in values])
+
+        return amplitude_list @ values
 
     @abstractmethod
     def cse_spec(self, grid_radii: np.ndarray, xp=np) -> "CSESpec":
@@ -329,12 +372,13 @@ class MassProfileCSE(ABC):
             grid_radii=grid_radii, xp=xp
         )
 
-        return sum(
-            amplitude
-            * self.convergence_cse_1d_from(
+        return self.sum_over_cses_from(
+            func=lambda core_radius: self.convergence_cse_1d_from(
                 grid_radii=grid_radii, core_radius=core_radius, xp=xp
-            )
-            for amplitude, core_radius in zip(amplitude_list, core_radius_list)
+            ),
+            amplitude_list=amplitude_list,
+            core_radius_list=core_radius_list,
+            xp=xp,
         )
 
     def _deflections_2d_via_cse_from(self, grid: np.ndarray, xp=np, **kwargs) -> np.ndarray:
@@ -368,9 +412,8 @@ class MassProfileCSE(ABC):
         # To accelarate deflection angle computation, I define term1, term2, term3, term4 to avoid
         # repeated matrix operation. There might be still space for optimization.
 
-        deflections_2d = sum(
-            amplitude
-            * self.deflections_via_cse_from(
+        deflections_2d = self.sum_over_cses_from(
+            func=lambda core_radius: self.deflections_via_cse_from(
                 axis_ratio_squared=q2,
                 core_radius=core_radius,
                 term1=term1,
@@ -378,8 +421,10 @@ class MassProfileCSE(ABC):
                 term3=term3,
                 term4=term4,
                 xp=xp,
-            )
-            for amplitude, core_radius in zip(amplitude_list, core_radius_list)
+            ),
+            amplitude_list=amplitude_list,
+            core_radius_list=core_radius_list,
+            xp=xp,
         )
 
         return deflections_2d.T
@@ -409,14 +454,15 @@ class MassProfileCSE(ABC):
         term1 = q2 * gridx2 + gridy2
         term2 = (1.0 - q2) * gridx2
 
-        return sum(
-            amplitude
-            * self.potential_via_cse_from(
+        return self.sum_over_cses_from(
+            func=lambda core_radius: self.potential_via_cse_from(
                 term1=term1,
                 term2=term2,
                 axis_ratio=q,
                 core_radius=core_radius,
                 xp=xp,
-            )
-            for amplitude, core_radius in zip(amplitude_list, core_radius_list)
+            ),
+            amplitude_list=amplitude_list,
+            core_radius_list=core_radius_list,
+            xp=xp,
         )
