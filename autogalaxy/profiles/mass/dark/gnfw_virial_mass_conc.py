@@ -127,6 +127,14 @@ def kappa_s_and_scale_radius(
 
 
 class gNFWVirialMassConcSph(gNFWSph):
+    """
+    The spherical gNFW profile parameterised by its virial mass and by `c_2`, the virial radius divided by the
+    radius at which the density has a logarithmic slope of -2.
+
+    For an overdensity of 200, use :class:`gNFWM200Sph` in new models: with
+    `c200=(2 - inner_slope) * c_2` it gives the same halo.
+    """
+
     def __init__(
         self,
         centre: Tuple[float, float] = (0.0, 0.0),

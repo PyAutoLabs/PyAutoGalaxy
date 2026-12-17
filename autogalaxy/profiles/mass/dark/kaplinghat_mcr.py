@@ -144,6 +144,14 @@ def sidm_native_from(
 
 
 class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
+    """
+    The spherical self-interacting dark matter halo of :class:`KaplinghatCoredNFWSph`, parameterised by its
+    mass at 200 times the critical density, with its concentration before any scattering given by the
+    Ludlow mass-concentration relation.
+
+    In new models use :class:`KaplinghatCoredNFWM200Sph`, which gives the same halo.
+    """
+
     def __init__(
         self,
         centre: Tuple[float, float] = (0.0, 0.0),

@@ -70,6 +70,13 @@ def kappa_s_and_scale_radius(
 
 
 class NFWVirialMassConcSph(NFWSph):
+    """
+    The spherical NFW profile parameterised by its virial mass and concentration.
+
+    For an overdensity of 200, use :class:`NFWM200Sph` in new models: with `c200=concentration` it gives
+    the same halo.
+    """
+
     def __init__(
         self,
         centre: Tuple[float, float] = (0.0, 0.0),

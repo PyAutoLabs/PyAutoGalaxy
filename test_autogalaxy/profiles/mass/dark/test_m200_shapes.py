@@ -240,3 +240,65 @@ def dir_of(cls):
     import inspect
 
     return set(inspect.signature(cls).parameters)
+
+
+SCATTER = ag.mp.Ludlow16(scatter_sigma=0.7)
+DUFFY = ag.mp.Duffy08()
+
+
+# The inputs of each older class, and of the M200 class which its docstring names.
+# fmt: off
+REPLACEMENTS = {
+    "NFWMCRLudlow": ({}, "NFWM200", {}),
+    "NFWMCRLudlowSph": ({}, "NFWM200Sph", {}),
+    "NFWMCRScatterLudlow": (dict(scatter_sigma=0.7), "NFWM200", dict(c200=SCATTER)),
+    "NFWMCRScatterLudlowSph": (dict(scatter_sigma=0.7), "NFWM200Sph", dict(c200=SCATTER)),
+    "NFWMCRDuffySph": ({}, "NFWM200Sph", dict(c200=DUFFY)),
+    "gNFWMCRLudlow": (dict(inner_slope=1.4), "gNFWM200", dict(inner_slope=1.4)),
+    "cNFWMCRLudlow": (dict(f_c=0.1), "cNFWM200", dict(f_c=0.1)),
+    "cNFWMCRLudlowSph": (dict(f_c=0.1), "cNFWM200Sph", dict(f_c=0.1)),
+    "cNFWMCRScatterLudlow": (dict(f_c=0.1, scatter_sigma=0.7), "cNFWM200", dict(f_c=0.1, c200=SCATTER)),
+    "cNFWMCRScatterLudlowSph": (dict(f_c=0.1, scatter_sigma=0.7), "cNFWM200Sph", dict(f_c=0.1, c200=SCATTER)),
+    "NFWTruncatedMCRLudlowSph": ({}, "NFWTruncatedM200Sph", {}),
+    "NFWTruncatedMCRScatterLudlowSph": (dict(scatter_sigma=0.7), "NFWTruncatedM200Sph", dict(c200=SCATTER)),
+    "NFWTruncatedMCRDuffySph": ({}, "NFWTruncatedM200Sph", dict(c200=DUFFY)),
+    "KaplinghatCoredNFWMCRLudlowSph": (dict(sigma_over_m=2.0), "KaplinghatCoredNFWM200Sph", dict(sigma_over_m=2.0)),
+    "YangSIDMMCRLudlowSph": (dict(sigma_over_m=2.0), "YangSIDMM200Sph", dict(sigma_over_m=2.0)),
+    "NFWVirialMassConcSph": (dict(virial_mass=3.0e11, concentration=8.0), "NFWM200Sph", dict(c200=8.0)),
+    "gNFWVirialMassConcSph": (dict(log10m_vir=np.log10(3.0e11), c_2=10.0, overdens=200.0, inner_slope=1.4), "gNFWM200Sph", dict(c200=0.6 * 10.0, inner_slope=1.4)),
+    "gNFWVirialMassgNFWConcSph": (dict(log10m_vir=np.log10(3.0e11), c_gNFW=8.0, overdens=200.0, inner_slope=1.4), "gNFWM200Sph", dict(c200=8.0, inner_slope=1.4)),
+}
+# fmt: on
+
+
+def test__every_combination_class_has_a_replacement():
+    names = {name for name in dir(ag.mp) if "MCR" in name or "VirialMass" in name}
+
+    assert names == set(REPLACEMENTS)
+
+
+@pytest.mark.parametrize("name", REPLACEMENTS)
+def test__replacement_named_in_docstring_gives_the_same_halo(name):
+    kwargs, new_name, new_kwargs = REPLACEMENTS[name]
+
+    cls = getattr(ag.mp, name)
+    assert f":class:`{new_name}`" in cls.__doc__
+
+    mass = {} if "VirialMass" in name else {"mass_at_200": 3.0e11}
+    halo = cls(**mass, **kwargs, **REDSHIFTS)
+    replacement = getattr(ag.mp, new_name)(
+        mass_at_200=3.0e11, **new_kwargs, **REDSHIFTS
+    )
+
+    for attribute in (
+        "kappa_s",
+        "scale_radius",
+        "inner_slope",
+        "core_radius",
+        "truncation_radius",
+        "tau",
+    ):
+        if hasattr(halo, attribute):
+            assert getattr(replacement, attribute) == pytest.approx(
+                getattr(halo, attribute), rel=1e-8
+            )

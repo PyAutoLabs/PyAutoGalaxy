@@ -51,4 +51,7 @@ class NFWTruncatedMCRScatterLudlowSph(
     The spherical truncated NFW profile parameterised by its mass at 200 times the critical density, with
     its concentration given by the Ludlow mass-concentration relation and an input scatter, truncated at twice
     the radius enclosing 200 times the critical density.
+
+    In new models use :class:`NFWTruncatedM200Sph`, which gives the same halo with
+    `c200=Ludlow16(scatter_sigma=...)`.
     """

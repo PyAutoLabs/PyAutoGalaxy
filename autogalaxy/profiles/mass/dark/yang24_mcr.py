@@ -242,6 +242,8 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
         the arc-second unit conversions.
     redshift_source
         The source redshift, setting the critical surface density.
+
+    In new models use :class:`YangSIDMM200Sph`, which gives the same halo.
     """
 
     def __init__(

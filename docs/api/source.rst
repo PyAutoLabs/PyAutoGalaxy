@@ -124,36 +124,61 @@ Dark [ag.mp]
    :template: custom-class-template.rst
    :recursive:
 
-   gNFW
-   gNFWSph
-   gNFWApertureMass
-   gNFWApertureMassSph
-   gNFWM200
-   gNFWM200Sph
-   NFWTruncatedSph
-   NFWTruncatedM200Sph
-   NFWTruncatedMCRDuffySph
-   NFWTruncatedMCRLudlowSph
-   NFWTruncatedMCRScatterLudlowSph
    NFW
    NFWSph
-   NFWApertureMass
-   NFWApertureMassSph
    NFWM200
    NFWM200Sph
-   Ludlow16
-   Duffy08
-   NFWMCRDuffySph
-   NFWMCRLudlowSph
-   NFWMCRScatterLudlow
-   NFWMCRScatterLudlowSph
-   NFWMCRLudlow
-   gNFWMCRLudlow
+   NFWApertureMass
+   NFWApertureMassSph
+   gNFW
+   gNFWSph
+   gNFWM200
+   gNFWM200Sph
+   gNFWApertureMass
+   gNFWApertureMassSph
    cNFW
    cNFWSph
    cNFWM200
    cNFWM200Sph
+   NFWTruncatedSph
+   NFWTruncatedM200Sph
    KaplinghatCoredNFWSph
    KaplinghatCoredNFWM200Sph
    YangSIDMSph
    YangSIDMM200Sph
+   Ludlow16
+   Duffy08
+   ConcentrationRelation
+
+Dark, for existing models [ag.mp]
+---------------------------------
+
+Each of these classes combines a halo shape with one mass-concentration relation or definition of the
+virial mass. They keep working. New models should use the ``M200`` class of the same shape, which takes
+the concentration as a separate input: the page of each class names it.
+
+.. currentmodule:: autogalaxy.profiles.mass
+
+.. autosummary::
+   :toctree: _autosummary
+   :template: custom-class-template.rst
+   :recursive:
+
+   NFWMCRLudlow
+   NFWMCRLudlowSph
+   NFWMCRScatterLudlow
+   NFWMCRScatterLudlowSph
+   NFWMCRDuffySph
+   NFWVirialMassConcSph
+   gNFWMCRLudlow
+   gNFWVirialMassConcSph
+   gNFWVirialMassgNFWConcSph
+   cNFWMCRLudlow
+   cNFWMCRLudlowSph
+   cNFWMCRScatterLudlow
+   cNFWMCRScatterLudlowSph
+   NFWTruncatedMCRLudlowSph
+   NFWTruncatedMCRScatterLudlowSph
+   NFWTruncatedMCRDuffySph
+   KaplinghatCoredNFWMCRLudlowSph
+   YangSIDMMCRLudlowSph
