@@ -130,6 +130,7 @@ Dark [ag.mp]
    gNFWM200
    gNFWM200Sph
    NFWTruncatedSph
+   NFWTruncatedM200Sph
    NFWTruncatedMCRDuffySph
    NFWTruncatedMCRLudlowSph
    NFWTruncatedMCRScatterLudlowSph
@@ -147,3 +148,11 @@ Dark [ag.mp]
    NFWMCRScatterLudlowSph
    NFWMCRLudlow
    gNFWMCRLudlow
+   cNFW
+   cNFWSph
+   cNFWM200
+   cNFWM200Sph
+   KaplinghatCoredNFWSph
+   KaplinghatCoredNFWM200Sph
+   YangSIDMSph
+   YangSIDMM200Sph

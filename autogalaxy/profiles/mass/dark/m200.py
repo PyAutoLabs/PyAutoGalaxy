@@ -1,10 +1,16 @@
-from typing import Union
+from typing import Tuple, Union
 
 from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark import mcr_util
+from autogalaxy.profiles.mass.dark.cnfw import cNFW, cNFWSph
 from autogalaxy.profiles.mass.dark.concentration import ConcentrationRelation, Ludlow16
 from autogalaxy.profiles.mass.dark.gnfw import gNFW, gNFWSph
+from autogalaxy.profiles.mass.dark.kaplinghat import KaplinghatCoredNFWSph
+from autogalaxy.profiles.mass.dark.kaplinghat_mcr import sidm_native_from
 from autogalaxy.profiles.mass.dark.nfw import NFW, NFWSph
+from autogalaxy.profiles.mass.dark.nfw_truncated import NFWTruncatedSph
+from autogalaxy.profiles.mass.dark.yang24 import YangSIDMSph
+from autogalaxy.profiles.mass.dark.yang24_mcr import sidm_native_and_diagnostics_from
 
 
 def concentration_and_xp_from(mass_at_200, c200, redshift_object, *values):
@@ -124,6 +130,147 @@ def _gnfw_native_from(
     }
 
 
+def _cnfw_native_from(
+    mass_at_200: float = 1e13,
+    c200: Union[float, ConcentrationRelation, None] = None,
+    f_c: float = 0.01,
+    redshift_object: float = 0.5,
+    redshift_source: float = 1.0,
+):
+    """
+    The cored NFW `kappa_s`, `scale_radius` and `core_radius` of a halo of mass `mass_at_200` and
+    concentration `c200`.
+
+    Parameters
+    ----------
+    mass_at_200
+        The mass of the halo inside r200, the radius within which its mean density is 200 times the
+        critical density of the Universe at its redshift, in solar masses.
+    c200
+        The concentration, r200 divided by the scale radius: a number, or a mass-concentration
+        relation such as `Ludlow16` or `Duffy08`. The default is `Ludlow16` without scatter.
+    f_c
+        The core radius as a fraction of the scale radius (above 0 and below 1).
+    redshift_object
+        The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+    redshift_source
+        The redshift of the source, used to compute the critical surface density.
+    """
+    concentration, xp = concentration_and_xp_from(
+        mass_at_200, c200, redshift_object, redshift_source, f_c
+    )
+
+    kappa_s, scale_radius, _ = mcr_util.kappa_s_and_scale_radius_for_concentration(
+        mass_at_200=mass_at_200,
+        concentration=concentration,
+        lensing_units=mcr_util.lensing_units_from(
+            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+        ),
+        f_c=f_c,
+        xp=xp,
+    )
+
+    return {
+        "kappa_s": kappa_s,
+        "scale_radius": scale_radius,
+        "core_radius": f_c * scale_radius,
+    }
+
+
+def _nfw_truncated_native_from(
+    mass_at_200: float = 1e9,
+    c200: Union[float, ConcentrationRelation, None] = None,
+    truncation_factor: float = 2.0,
+    redshift_object: float = 0.5,
+    redshift_source: float = 1.0,
+):
+    """
+    The truncated NFW `kappa_s`, `scale_radius` and `truncation_radius` of a halo which had the mass
+    `mass_at_200` and concentration `c200` before its truncation.
+
+    Parameters
+    ----------
+    mass_at_200
+        The mass inside r200 of the NFW halo before its truncation, in solar masses, where r200 is the
+        radius within which the mean density is 200 times the critical density of the Universe.
+    c200
+        The concentration, r200 divided by the scale radius: a number, or a mass-concentration
+        relation such as `Ludlow16` or `Duffy08`. The default is `Ludlow16` without scatter.
+    truncation_factor
+        The truncation radius, in units of r200.
+    redshift_object
+        The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+    redshift_source
+        The redshift of the source, used to compute the critical surface density.
+    """
+    concentration, xp = concentration_and_xp_from(
+        mass_at_200, c200, redshift_object, redshift_source, truncation_factor
+    )
+    lensing_units = mcr_util.lensing_units_from(
+        redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+    )
+
+    kappa_s, scale_radius, radius_at_200 = (
+        mcr_util.kappa_s_and_scale_radius_for_concentration(
+            mass_at_200=mass_at_200,
+            concentration=concentration,
+            lensing_units=lensing_units,
+            xp=xp,
+        )
+    )
+    _, _, kpc_per_arcsec = lensing_units
+
+    return {
+        "kappa_s": kappa_s,
+        "scale_radius": scale_radius,
+        "truncation_radius": truncation_factor * (radius_at_200 / kpc_per_arcsec),
+    }
+
+
+def _kaplinghat_native_from(
+    mass_at_200: float = 1e9,
+    c200: Union[float, ConcentrationRelation, None] = None,
+    sigma_over_m: float = 1.0,
+    t_age: float = 10.0,
+    redshift_object: float = 0.5,
+    redshift_source: float = 1.0,
+):
+    """
+    The parameters of a `KaplinghatCoredNFWSph` halo of mass `mass_at_200` and concentration `c200`.
+
+    Parameters
+    ----------
+    mass_at_200
+        The mass of the halo inside r200, the radius within which its mean density is 200 times the
+        critical density of the Universe at its redshift, in solar masses.
+    c200
+        The concentration, r200 divided by the scale radius: a number, or a mass-concentration
+        relation such as `Ludlow16` or `Duffy08`. The default is `Ludlow16` without scatter.
+    sigma_over_m
+        The self-interaction cross section per unit mass, in cm^2 / g.
+    t_age
+        The age of the halo, in Gyr.
+    redshift_object
+        The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+    redshift_source
+        The redshift of the source, used to compute the critical surface density.
+    """
+    concentration, xp = concentration_and_xp_from(
+        mass_at_200, c200, redshift_object, redshift_source, sigma_over_m, t_age
+    )
+
+    return sidm_native_from(
+        mass_at_200=mass_at_200,
+        concentration=concentration,
+        sigma_over_m=sigma_over_m,
+        t_age=t_age,
+        lensing_units=mcr_util.lensing_units_from(
+            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+        ),
+        xp=xp,
+    )
+
+
 class NFWM200(NFW, native_from=_nfw_native_from):
     """
     The elliptical NFW profile set by its mass M200 and its concentration.
@@ -172,3 +319,124 @@ class gNFWM200Sph(gNFWSph, native_from=_gnfw_native_from):
     The spherical gNFW profile set by its mass M200, its concentration and its inner slope. See
     :class:`gNFWM200` for the definition of the concentration and for the choice of priors.
     """
+
+
+class cNFWM200(cNFW, native_from=_cnfw_native_from):
+    """
+    The elliptical cored NFW profile set by its mass M200, its concentration and the size of its core.
+
+    The concentration `c200` is a number or a mass-concentration relation (see :class:`NFWM200`). The
+    mass inside r200 is `mass_at_200` for every core size. This is not true of
+    :class:`cNFWMCRLudlow` and :class:`cNFWMCRScatterLudlow`, which enclose more than their
+    `mass_at_200`: about 7% more for `f_c=0.01` and more than twice as much for `f_c=0.1`.
+    """
+
+
+class cNFWM200Sph(cNFWSph, native_from=_cnfw_native_from):
+    """
+    The spherical cored NFW profile set by its mass M200, its concentration and the size of its core
+    (see :class:`cNFWM200`).
+    """
+
+
+class NFWTruncatedM200Sph(NFWTruncatedSph, native_from=_nfw_truncated_native_from):
+    """
+    The spherical truncated NFW profile set by the mass M200 and concentration it had before its
+    truncation, and by its truncation radius in units of r200.
+
+    The concentration `c200` is a number or a mass-concentration relation (see :class:`NFWM200`).
+    """
+
+
+class KaplinghatCoredNFWM200Sph(
+    KaplinghatCoredNFWSph, native_from=_kaplinghat_native_from
+):
+    """
+    The spherical self-interacting dark matter halo of :class:`KaplinghatCoredNFWSph`, set by its mass
+    M200, its concentration before any scattering, the cross section and its age.
+
+    The concentration `c200` is a number or a mass-concentration relation (see :class:`NFWM200`).
+    """
+
+
+class YangSIDMM200Sph(YangSIDMSph):
+    def __init__(
+        self,
+        centre: Tuple[float, float] = (0.0, 0.0),
+        mass_at_200: float = 1e9,
+        c200: Union[float, ConcentrationRelation, None] = None,
+        sigma_over_m: float = 1.0,
+        velocity_exponent: float = 0.0,
+        velocity_ref: float = 10.0,
+        t_age: float = 10.0,
+        redshift_object: float = 0.5,
+        redshift_source: float = 1.0,
+    ):
+        """
+        The spherical self-interacting dark matter halo of :class:`YangSIDMSph`, set by its mass M200,
+        its concentration before any scattering, the cross section and its age.
+
+        The gravothermal time `tau` is computed as in :class:`YangSIDMMCRLudlowSph`.
+
+        Parameters
+        ----------
+        centre
+            The (y,x) arc-second coordinates of the profile centre.
+        mass_at_200
+            The mass of the halo inside r200, the radius within which its mean density is 200 times the
+            critical density of the Universe at its redshift, in solar masses.
+        c200
+            The concentration, r200 divided by the scale radius: a number, or a mass-concentration
+            relation such as `Ludlow16` or `Duffy08`. The default is `Ludlow16` without scatter.
+        sigma_over_m
+            The self-interaction cross section per unit mass at `velocity_ref`, in cm^2 / g.
+        velocity_exponent
+            The power-law index of the fall of the cross section with velocity (less than 8). Zero
+            gives a cross section which does not depend on velocity.
+        velocity_ref
+            The velocity at which `sigma_over_m` is quoted, in km/s.
+        t_age
+            The age of the halo, in Gyr.
+        redshift_object
+            The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+        redshift_source
+            The redshift of the source, used to compute the critical surface density.
+        """
+        self.mass_at_200 = mass_at_200
+        self.c200 = c200
+        self.sigma_over_m = sigma_over_m
+        self.velocity_exponent = velocity_exponent
+        self.velocity_ref = velocity_ref
+        self.t_age = t_age
+        self.redshift_object = redshift_object
+        self.redshift_source = redshift_source
+
+        concentration, xp = concentration_and_xp_from(
+            mass_at_200,
+            c200,
+            redshift_object,
+            redshift_source,
+            sigma_over_m,
+            velocity_exponent,
+            velocity_ref,
+            t_age,
+        )
+
+        native, diagnostics = sidm_native_and_diagnostics_from(
+            mass_at_200=mass_at_200,
+            concentration=concentration,
+            sigma_over_m=sigma_over_m,
+            velocity_exponent=velocity_exponent,
+            velocity_ref=velocity_ref,
+            t_age=t_age,
+            lensing_units=mcr_util.lensing_units_from(
+                redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            ),
+            xp=xp,
+        )
+
+        self.nu_eff = diagnostics["nu_eff"]
+        self.sigma_eff_over_m = diagnostics["sigma_eff_over_m"]
+        self.tau_physical = diagnostics["tau_physical"]
+
+        super().__init__(centre=centre, **native)

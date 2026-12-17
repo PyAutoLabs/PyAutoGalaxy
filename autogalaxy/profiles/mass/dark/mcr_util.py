@@ -130,22 +130,83 @@ def hyp2f1_enclosed_mass_from(a, concentration, xp=np):
     )
 
 
-def kappa_s_and_scale_radius_for_concentration(
-    mass_at_200, concentration, lensing_units, inner_slope=None, xp=np
+def halo_in_kpc_from(
+    mass_at_200, concentration, critical_density, inner_slope=None, f_c=None, xp=np
 ):
     r"""
-    The `kappa_s` and `scale_radius` of an NFW or gNFW halo of mass `mass_at_200` and concentration
+    The characteristic density, scale radius and r200 of a halo of mass `mass_at_200` and concentration
     `concentration`, which encloses that mass inside r200.
 
-    With :math:`\rho_{\rm s}` the characteristic density and :math:`c = r_{200} / r_{\rm s}`,
+    With :math:`c = r_{200} / r_{\rm s}`, the characteristic density is
 
     .. math::
 
         \rho_{\rm s} = \frac{200}{3} \, \rho_{\rm crit} \, \frac{c^3}{m(c)},
 
-    where :math:`m(c)` is :math:`\ln(1 + c) - c / (1 + c)` for an NFW and
-    :math:`c^{3 - \gamma} \, {}_2F_1(3 - \gamma, 3 - \gamma; 4 - \gamma; -c) / (3 - \gamma)` for a
-    gNFW of inner slope :math:`\gamma` (see `hyp2f1_enclosed_mass_from`).
+    where :math:`m(c) = \int_0^c x^2 \rho(x) / \rho_{\rm s} \, {\rm d}x` is, for an NFW,
+    :math:`\ln(1 + c) - c / (1 + c)`; for a gNFW of inner slope :math:`\gamma`,
+    :math:`c^{3 - \gamma} \, {}_2F_1(3 - \gamma, 3 - \gamma; 4 - \gamma; -c) / (3 - \gamma)` (see
+    `hyp2f1_enclosed_mass_from`); and for a cored NFW whose core radius is :math:`f` scale radii,
+
+    .. math::
+
+        m(c) = \frac{f^2 \ln(1 + c / f) + (1 - 2 f) \ln(1 + c)}{(1 - f)^2} - \frac{c}{(1 + c)(1 - f)}.
+
+    Parameters
+    ----------
+    mass_at_200
+        The mass inside r200, the radius within which the mean density is 200 times the critical
+        density of the Universe, in solar masses.
+    concentration
+        The concentration r200 / scale radius.
+    critical_density
+        The critical density of the Universe at the redshift of the halo, in solar masses per kpc^3.
+    inner_slope
+        The inner slope of a gNFW (less than 3); None for the other shapes.
+    f_c
+        The core radius of a cored NFW in units of its scale radius (less than 1); None for the other
+        shapes.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+
+    Returns
+    -------
+    rho_s
+        The characteristic density, in solar masses per kpc^3.
+    scale_radius_kpc
+        The scale radius, in kpc.
+    radius_at_200
+        The radius r200, in kpc.
+    """
+    radius_at_200 = (
+        mass_at_200 / (200.0 * critical_density * (4.0 * xp.pi / 3.0))
+    ) ** (1.0 / 3.0)
+
+    if inner_slope is not None:
+        a = 3.0 - inner_slope
+        hyp = hyp2f1_enclosed_mass_from(a=a, concentration=concentration, xp=xp)
+        de_c = (200.0 / 3.0) * a * concentration**inner_slope / hyp
+    else:
+        if f_c is not None:
+            mass_integral = (
+                f_c**2 * xp.log(1.0 + concentration / f_c)
+                + (1.0 - 2.0 * f_c) * xp.log(1.0 + concentration)
+            ) / (1.0 - f_c) ** 2 - concentration / ((1.0 + concentration) * (1.0 - f_c))
+        else:
+            mass_integral = xp.log(1.0 + concentration) - concentration / (
+                1.0 + concentration
+            )
+        de_c = 200.0 / 3.0 * (concentration**3 / mass_integral)
+
+    return critical_density * de_c, radius_at_200 / concentration, radius_at_200
+
+
+def kappa_s_and_scale_radius_for_concentration(
+    mass_at_200, concentration, lensing_units, inner_slope=None, f_c=None, xp=np
+):
+    """
+    The `kappa_s` and `scale_radius` of an NFW, gNFW or cored NFW halo of mass `mass_at_200` and
+    concentration `concentration` (see `halo_in_kpc_from`).
 
     Parameters
     ----------
@@ -157,7 +218,10 @@ def kappa_s_and_scale_radius_for_concentration(
     lensing_units
         The three quantities of `lensing_units_from`, for the redshifts of the halo and the source.
     inner_slope
-        The inner slope of a gNFW (less than 3), or None for an NFW.
+        The inner slope of a gNFW (less than 3); None for the other shapes.
+    f_c
+        The core radius of a cored NFW in units of its scale radius (less than 1); None for the other
+        shapes.
     xp
         The array module (`numpy` or `jax.numpy`).
 
@@ -172,26 +236,15 @@ def kappa_s_and_scale_radius_for_concentration(
     """
     critical_density, critical_surface_density, kpc_per_arcsec = lensing_units
 
-    radius_at_200 = (
-        mass_at_200 / (200.0 * critical_density * (4.0 * xp.pi / 3.0))
-    ) ** (1.0 / 3.0)
+    rho_s, scale_radius_kpc, radius_at_200 = halo_in_kpc_from(
+        mass_at_200=mass_at_200,
+        concentration=concentration,
+        critical_density=critical_density,
+        inner_slope=inner_slope,
+        f_c=f_c,
+        xp=xp,
+    )
 
-    if inner_slope is None:
-        de_c = (
-            200.0
-            / 3.0
-            * (
-                concentration**3
-                / (xp.log(1.0 + concentration) - concentration / (1.0 + concentration))
-            )
-        )
-    else:
-        a = 3.0 - inner_slope
-        hyp = hyp2f1_enclosed_mass_from(a=a, concentration=concentration, xp=xp)
-        de_c = (200.0 / 3.0) * a * concentration**inner_slope / hyp
-
-    scale_radius_kpc = radius_at_200 / concentration
-    rho_s = critical_density * de_c
     kappa_s = rho_s * scale_radius_kpc / critical_surface_density
 
     return kappa_s, scale_radius_kpc / kpc_per_arcsec, radius_at_200

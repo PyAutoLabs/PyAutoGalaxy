@@ -115,6 +115,87 @@ def _tau_from(sigma_eff_over_m, t_age, rho_s, scale_radius_kpc, xp=np):
     return _scalar_from(xp.where(is_active, tau, 0.0))
 
 
+def sidm_native_and_diagnostics_from(
+    mass_at_200,
+    concentration,
+    sigma_over_m,
+    velocity_exponent,
+    velocity_ref,
+    t_age,
+    lensing_units,
+    xp=np,
+):
+    """
+    The parameters of a `YangSIDMSph` halo of mass `mass_at_200` and concentration `concentration`, and
+    the quantities its gravothermal time is computed from.
+
+    Parameters
+    ----------
+    mass_at_200
+        The mass of the halo inside r200, in solar masses.
+    concentration
+        The concentration r200 / scale radius of the NFW halo before any scattering.
+    sigma_over_m
+        The self-interaction cross section per unit mass at `velocity_ref`, in cm^2 / g.
+    velocity_exponent
+        The power-law index of the fall of the cross section with velocity.
+    velocity_ref
+        The velocity at which `sigma_over_m` is quoted, in km/s.
+    t_age
+        The age of the halo, in Gyr.
+    lensing_units
+        The three quantities of `mcr_util.lensing_units_from`.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+
+    Returns
+    -------
+    native
+        The `kappa_s`, `scale_radius` and `tau` of the halo.
+    diagnostics
+        The effective velocity dispersion `nu_eff` (km/s), the effective cross section
+        `sigma_eff_over_m` (cm^2 / g) and `tau_physical`, the gravothermal time before the base class
+        limits it to the fitted range of 0 to 1 (for example to count collapsed cores).
+    """
+    critical_density, critical_surface_density, kpc_per_arcsec = lensing_units
+
+    rho_s, scale_radius_kpc, _ = mcr_util.halo_in_kpc_from(
+        mass_at_200=mass_at_200,
+        concentration=concentration,
+        critical_density=critical_density,
+        xp=xp,
+    )
+
+    nu_eff = _nu_eff_km_s_from(rho_s=rho_s, scale_radius_kpc=scale_radius_kpc, xp=xp)
+    sigma_eff_over_m = _sigma_eff_over_m_from(
+        sigma_over_m=sigma_over_m,
+        velocity_exponent=velocity_exponent,
+        velocity_ref=velocity_ref,
+        nu_eff_km_s=nu_eff,
+        xp=xp,
+    )
+    tau = _tau_from(
+        sigma_eff_over_m=sigma_eff_over_m,
+        t_age=t_age,
+        rho_s=rho_s,
+        scale_radius_kpc=scale_radius_kpc,
+        xp=xp,
+    )
+
+    native = {
+        "kappa_s": rho_s * scale_radius_kpc / critical_surface_density,
+        "scale_radius": scale_radius_kpc / kpc_per_arcsec,
+        "tau": tau,
+    }
+    diagnostics = {
+        "nu_eff": nu_eff,
+        "sigma_eff_over_m": sigma_eff_over_m,
+        "tau_physical": tau,
+    }
+
+    return native, diagnostics
+
+
 class YangSIDMMCRLudlowSph(YangSIDMSph):
     r"""
     The Yang et al. (2024) parametric SIDM halo constructed from physical
@@ -192,60 +273,26 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
             redshift_source,
         )
 
-        (
-            concentration,
-            cosmic_average_density,
-            critical_surface_density,
-            kpc_per_arcsec,
-        ) = mcr_util.ludlow16_cosmology(
+        concentration, *lensing_units = mcr_util.ludlow16_cosmology(
             mass_at_200=mass_at_200,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
             xp=xp,
         )
 
-        radius_at_200 = (
-            mass_at_200 / (200.0 * cosmic_average_density * (4.0 * np.pi / 3.0))
-        ) ** (1.0 / 3.0)
-        scale_radius_kpc = radius_at_200 / concentration
-
-        de_c = (
-            200.0
-            / 3.0
-            * (
-                concentration**3
-                / (xp.log(1.0 + concentration) - concentration / (1.0 + concentration))
-            )
-        )
-        rho_s = cosmic_average_density * de_c
-        kappa_s = rho_s * scale_radius_kpc / critical_surface_density
-        scale_radius = scale_radius_kpc / kpc_per_arcsec
-
-        self.nu_eff = _nu_eff_km_s_from(
-            rho_s=rho_s, scale_radius_kpc=scale_radius_kpc, xp=xp
-        )
-        self.sigma_eff_over_m = _sigma_eff_over_m_from(
+        native, diagnostics = sidm_native_and_diagnostics_from(
+            mass_at_200=mass_at_200,
+            concentration=concentration,
             sigma_over_m=sigma_over_m,
             velocity_exponent=velocity_exponent,
             velocity_ref=velocity_ref,
-            nu_eff_km_s=self.nu_eff,
-            xp=xp,
-        )
-
-        # The un-truncated tau (the base class truncates into the fitted
-        # [0, 1] range), kept for diagnostics such as core-collapse fractions.
-        self.tau_physical = _tau_from(
-            sigma_eff_over_m=self.sigma_eff_over_m,
             t_age=t_age,
-            rho_s=rho_s,
-            scale_radius_kpc=scale_radius_kpc,
+            lensing_units=lensing_units,
             xp=xp,
         )
-        tau = self.tau_physical
 
-        super().__init__(
-            centre=centre,
-            kappa_s=kappa_s,
-            scale_radius=scale_radius,
-            tau=tau,
-        )
+        self.nu_eff = diagnostics["nu_eff"]
+        self.sigma_eff_over_m = diagnostics["sigma_eff_over_m"]
+        self.tau_physical = diagnostics["tau_physical"]
+
+        super().__init__(centre=centre, **native)

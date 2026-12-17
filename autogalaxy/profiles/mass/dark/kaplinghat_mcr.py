@@ -94,6 +94,55 @@ def _interaction_radius_kpc_from(
     return _scalar_from(xp.where(is_active, radius, 0.0))
 
 
+def sidm_native_from(
+    mass_at_200, concentration, sigma_over_m, t_age, lensing_units, xp=np
+):
+    """
+    The parameters of a `KaplinghatCoredNFWSph` halo of mass `mass_at_200` and concentration
+    `concentration`, whose `interaction_radius` is where a particle has scattered once in its age.
+
+    Parameters
+    ----------
+    mass_at_200
+        The mass of the halo inside r200, in solar masses.
+    concentration
+        The concentration r200 / scale radius of the NFW halo before any scattering.
+    sigma_over_m
+        The self-interaction cross section per unit mass, in cm^2 / g.
+    t_age
+        The age of the halo, in Gyr.
+    lensing_units
+        The three quantities of `mcr_util.lensing_units_from`.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+    """
+    critical_density, critical_surface_density, kpc_per_arcsec = lensing_units
+
+    rho_s, scale_radius_kpc, radius_at_200 = mcr_util.halo_in_kpc_from(
+        mass_at_200=mass_at_200,
+        concentration=concentration,
+        critical_density=critical_density,
+        xp=xp,
+    )
+
+    interaction_radius_kpc = _interaction_radius_kpc_from(
+        sigma_over_m=sigma_over_m,
+        t_age=t_age,
+        rho_s=rho_s,
+        scale_radius_kpc=scale_radius_kpc,
+        radius_at_200=radius_at_200,
+        xp=xp,
+    )
+
+    return {
+        "kappa_s": rho_s * scale_radius_kpc / critical_surface_density,
+        "scale_radius": scale_radius_kpc / kpc_per_arcsec,
+        "sigma_over_m": sigma_over_m,
+        "t_age": t_age,
+        "interaction_radius": interaction_radius_kpc / kpc_per_arcsec,
+    }
+
+
 class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
     def __init__(
         self,
@@ -114,50 +163,21 @@ class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
             mass_at_200, sigma_over_m, t_age, redshift_object, redshift_source
         )
 
-        (
-            concentration,
-            cosmic_average_density,
-            critical_surface_density,
-            kpc_per_arcsec,
-        ) = mcr_util.ludlow16_cosmology(
+        concentration, *lensing_units = mcr_util.ludlow16_cosmology(
             mass_at_200=mass_at_200,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
             xp=xp,
         )
 
-        radius_at_200 = (
-            mass_at_200 / (200.0 * cosmic_average_density * (4.0 * np.pi / 3.0))
-        ) ** (1.0 / 3.0)
-        scale_radius_kpc = radius_at_200 / concentration
-
-        de_c = (
-            200.0
-            / 3.0
-            * (
-                concentration**3
-                / (xp.log(1.0 + concentration) - concentration / (1.0 + concentration))
-            )
-        )
-        rho_s = cosmic_average_density * de_c
-        kappa_s = rho_s * scale_radius_kpc / critical_surface_density
-        scale_radius = scale_radius_kpc / kpc_per_arcsec
-
-        interaction_radius_kpc = _interaction_radius_kpc_from(
-            sigma_over_m=sigma_over_m,
-            t_age=t_age,
-            rho_s=rho_s,
-            scale_radius_kpc=scale_radius_kpc,
-            radius_at_200=radius_at_200,
-            xp=xp,
-        )
-        interaction_radius = interaction_radius_kpc / kpc_per_arcsec
-
         super().__init__(
             centre=centre,
-            kappa_s=kappa_s,
-            scale_radius=scale_radius,
-            sigma_over_m=sigma_over_m,
-            t_age=t_age,
-            interaction_radius=interaction_radius,
+            **sidm_native_from(
+                mass_at_200=mass_at_200,
+                concentration=concentration,
+                sigma_over_m=sigma_over_m,
+                t_age=t_age,
+                lensing_units=lensing_units,
+                xp=xp,
+            ),
         )
