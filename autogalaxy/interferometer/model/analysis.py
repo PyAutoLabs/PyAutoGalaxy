@@ -53,6 +53,10 @@ SPARSE_TERMS_HEADER_KEYS = {
     "mask_fingerprint": "MASKFP",
 }
 
+# The FITS header key set to `True` by `interferometer_hdu_list_from` when an in-memory dataset has a sparse
+# operator attached, so the aggregator re-attaches one on reload. Absent otherwise.
+SPARSE_OPERATOR_HEADER_KEY = "SPARSEOP"
+
 # The order of the float64 1-D array in the `SPARSE_TERMS_SCALARS` HDU, the lossless store of the numeric
 # `SparseTerms` scalars. A FITS header card holds at most 20 characters of value, so astropy truncates
 # exponent-form float64 values (e.g. `1.2345678901234567e+20` is written as `1.23456789012345E+20`); the
@@ -101,7 +105,10 @@ def interferometer_hdu_list_from(
     dataset.
 
     An in-memory dataset writes the real-space mask (in the `PrimaryHDU`), the visibilities, the noise-map and
-    the uv-wavelengths, with EXTNAMEs `MASK`, `DATA`, `NOISE_MAP` and `UV_WAVELENGTHS`.
+    the uv-wavelengths, with EXTNAMEs `MASK`, `DATA`, `NOISE_MAP` and `UV_WAVELENGTHS`. If it has a sparse
+    operator attached (e.g. via `dataset.apply_sparse_operator()`) the header also has the card
+    `SPARSE_OPERATOR_HEADER_KEY`, from which the aggregator rebuilds the operator; the operator itself is not
+    written, because it is computed from the visibilities in seconds. Without an operator there is no card.
 
     An array-free dataset (built by `Interferometer.from_stream` / `from_sparse_terms`) has no visibility arrays,
     so it instead writes its `SparseTerms`: the real-space mask (in the `PrimaryHDU`), the NUFFT precision
@@ -150,6 +157,11 @@ def interferometer_hdu_list_from(
         primary_beam_ext_names = ["primary_beam"]
 
     if not dataset.is_array_free:
+        header_dict = dict(mask.header_dict)
+
+        if dataset.sparse_operator is not None:
+            header_dict[SPARSE_OPERATOR_HEADER_KEY] = True
+
         return hdu_list_for_output_from(
             values_list=[
                 mask.astype("float"),
@@ -165,7 +177,7 @@ def interferometer_hdu_list_from(
                 "uv_wavelengths",
                 *primary_beam_ext_names,
             ],
-            header_dict=mask.header_dict,
+            header_dict=header_dict,
         )
 
     terms = dataset.sparse_terms

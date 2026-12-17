@@ -27,6 +27,7 @@ import autoarray as aa
 
 from autogalaxy.aggregator import agg_util
 from autogalaxy.interferometer.model.analysis import (
+    SPARSE_OPERATOR_HEADER_KEY,
     SPARSE_TERMS_HEADER_KEYS,
     SPARSE_TERMS_SCALARS_ORDER,
 )
@@ -216,6 +217,13 @@ def _interferometer_from(
     and is not touched. Without the file the dataset reloads exactly as before; if the setup cannot be
     reapplied a warning is logged and the dataset reloads without it.
 
+    If an in-memory dataset had a sparse operator attached without a setup (`dataset.apply_sparse_operator()`),
+    the header of `dataset.fits` records it (`SPARSE_OPERATOR_HEADER_KEY`) and the operator is rebuilt from the
+    reloaded visibilities, so a fit of the dataset uses the same inversion class as the search. It is rebuilt
+    with the default build options (e.g. `batch_size`), which are not recorded. If it cannot be rebuilt the
+    error of `apply_sparse_operator` is raised, not swallowed. A file without the card (no operator, or written
+    before it was recorded) reloads with none attached.
+
     If multiple `Interferometer` objects were fitted simultaneously via analysis summing, the `fit.child_values()`
     method is instead used to load lists of the data, noise-map, PSF and mask and combine them into a list of
     `Interferometer` objects.
@@ -268,6 +276,14 @@ def _interferometer_from(
         )
 
         dataset = agg_util.dataset_with_setup_from(fit=fit, dataset=dataset)
+
+        # A reapplied setup has already decided the operator route, so the card is only used without one.
+        if (
+            dataset.setup is None
+            and dataset.sparse_operator is None
+            and hdu_list[0].header.get(SPARSE_OPERATOR_HEADER_KEY, False)
+        ):
+            dataset = dataset.apply_sparse_operator()
 
         dataset_list.append(dataset)
 

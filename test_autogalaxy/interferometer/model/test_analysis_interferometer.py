@@ -170,6 +170,9 @@ def test__interferometer_hdu_list_from__in_memory_dataset__unchanged_layout(
     np.testing.assert_array_equal(hdu_list[2].data, interferometer_7.noise_map.in_array)
     np.testing.assert_array_equal(hdu_list[3].data, interferometer_7.uv_wavelengths)
 
+    # A dataset without a sparse operator writes no `SPARSEOP` card.
+    assert "SPARSEOP" not in hdu_list[0].header
+
     # A dataset without a primary beam writes no `PRIMARY_BEAM` HDU, so the layout is pinned at 4 HDUs.
     assert len(hdu_list) == 4
 
@@ -291,6 +294,85 @@ def test__save_attributes__in_memory_dataset__aggregator_round_trip(
     np.testing.assert_array_equal(
         dataset_reloaded.uv_wavelengths, interferometer_7.uv_wavelengths
     )
+
+
+def test__save_attributes__in_memory_sparse_operator__aggregator_round_trip(
+    interferometer_7, tmp_path
+):
+    """
+    A sparse operator attached without a compute setup is recorded in `dataset.fits` and rebuilt on reload, so
+    a fit of the reloaded dataset uses the same inversion class. The lazy policy is off, because it would build
+    an operator for a dataset which has none and hide a lost one.
+    """
+    import pytest
+
+    from autogalaxy.aggregator.interferometer.interferometer import (
+        _interferometer_from,
+    )
+
+    settings = ag.Settings(lazy_sparse_operator="off")
+    galaxies = _pixelization_only_galaxies()
+
+    inversion_classes = []
+
+    for name, dataset in (
+        ("sparse", interferometer_7.apply_sparse_operator()),
+        ("dense", interferometer_7),
+    ):
+        paths = af.DirectoryPaths(name=name, path_prefix=str(tmp_path))
+
+        analysis = ag.AnalysisInterferometer(dataset=dataset, use_jax=False)
+        analysis.save_attributes(paths=paths)
+
+        dataset_reloaded = _interferometer_from(fit=_FitStub(paths=paths))[0]
+
+        assert dataset_reloaded.setup is None
+        assert (dataset_reloaded.sparse_operator is None) == (
+            dataset.sparse_operator is None
+        )
+
+        fit = ag.FitInterferometer(
+            dataset=dataset, galaxies=galaxies, settings=settings
+        )
+        fit_reloaded = ag.FitInterferometer(
+            dataset=dataset_reloaded, galaxies=galaxies, settings=settings
+        )
+
+        assert type(fit_reloaded.inversion) is type(fit.inversion)
+        assert fit_reloaded.log_evidence == pytest.approx(
+            fit.log_evidence, rel=1.0e-8
+        )
+
+        inversion_classes.append(type(fit.inversion))
+
+    assert inversion_classes[0] is not inversion_classes[1]
+
+
+def test__interferometer_from__sparse_operator_cannot_be_rebuilt__raises(
+    interferometer_7, tmp_path, monkeypatch
+):
+    import pytest
+
+    import autoarray as aa
+
+    from autogalaxy.aggregator.interferometer.interferometer import (
+        _interferometer_from,
+    )
+
+    paths = af.DirectoryPaths(name="sparse_raises", path_prefix=str(tmp_path))
+
+    analysis = ag.AnalysisInterferometer(
+        dataset=interferometer_7.apply_sparse_operator(), use_jax=False
+    )
+    analysis.save_attributes(paths=paths)
+
+    def raise_(self, **kwargs):
+        raise aa.exc.DatasetException("cannot build")
+
+    monkeypatch.setattr(aa.Interferometer, "apply_sparse_operator", raise_)
+
+    with pytest.raises(aa.exc.DatasetException, match="cannot build"):
+        _interferometer_from(fit=_FitStub(paths=paths))
 
 
 def test__interferometer_hdu_list_from__array_free_dataset__scalars_round_trip_losslessly_through_disk(
