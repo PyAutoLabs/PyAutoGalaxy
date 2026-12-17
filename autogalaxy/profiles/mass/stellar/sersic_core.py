@@ -3,7 +3,8 @@ from typing import Tuple
 
 import autoarray as aa
 
-from autogalaxy.profiles.mass.stellar.sersic import Sersic
+from autogalaxy.profiles.mass.abstract.cse import CSESpec
+from autogalaxy.profiles.mass.stellar.sersic import Sersic, cse_settings_from
 from autogalaxy.profiles import radial
 
 
@@ -60,27 +61,48 @@ class SersicCore(Sersic):
         self.alpha = alpha
         self.gamma = gamma
 
-    def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        return self.deflections_2d_via_mge_from(grid=grid, xp=xp, **kwargs)
-
-    def mge_spec(self, quantity: str, xp=np):
+    def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:
         """
-        The deflections are computed via an MGE of the projected convergence, with 20
-        Gaussians from `effective_radius / 50` to `20 * effective_radius`; the potential as
-        for the Sersic profile.
-        """
-        from autogalaxy.profiles.mass.abstract.mge import MGESpec
+        The convergence is decomposed into CSEs fitted to the core-Sersic function, over the
+        range and with the numbers of CSEs and sample points of the Sersic profile.
 
-        if quantity == "deflections":
-            return MGESpec(
-                radii_min=self.effective_radius / 50.0,
-                radii_max=self.effective_radius * 20.0,
-                total_gaussians=20,
-                ellipticity_convention="circularised",
-                three_D=False,
+        The function is fitted with unit normalisation, so a mass-to-light ratio or
+        intensity of zero gives zero deflections.
+        """
+        upper_dex, lower_dex, total_cses, sample_points = cse_settings_from(
+            effective_radius=self.effective_radius,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
+            mass_to_light_gradient=0.0,
+            xp=xp,
+        )
+
+        # The CSEs are functions of the major-axis radius r, the convergence of the
+        # eccentric radius sqrt(q) r.
+        sqrt_axis_ratio = xp.sqrt(self.axis_ratio(xp))
+        scaled_effective_radius = self.effective_radius / sqrt_axis_ratio
+
+        def sersic_core_2d(r):
+            return radial.sersic_core(
+                radii=sqrt_axis_ratio * r,
+                intensity_prime=1.0,
+                effective_radius=self.effective_radius,
+                sersic_index=self.sersic_index,
+                sersic_constant=self.sersic_constant,
+                radius_break=self.radius_break,
+                alpha=self.alpha,
+                gamma=self.gamma,
+                xp=xp,
             )
 
-        return super().mge_spec(quantity=quantity, xp=xp)
+        return CSESpec(
+            func=sersic_core_2d,
+            radii_min=scaled_effective_radius / 10.0**lower_dex,
+            radii_max=scaled_effective_radius * 10.0**upper_dex,
+            total_cses=total_cses,
+            sample_points=sample_points,
+            amplitude=self.mass_to_light_ratio * self.intensity_prime(xp),
+        )
 
     def image_2d_via_radii_from(self, grid_radii: np.ndarray, xp=np):
         """

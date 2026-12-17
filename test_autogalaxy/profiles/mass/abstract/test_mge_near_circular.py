@@ -50,12 +50,6 @@ def _gaussian(e):
     return ag.mp.Gaussian(ell_comps=e, intensity=1.0, sigma=0.8)
 
 
-def _sersic_core(e):
-    return ag.mp.SersicCore(
-        ell_comps=e, intensity=1.0, effective_radius=0.8, sersic_index=3.0
-    )
-
-
 PROFILES = [
     pytest.param(_gnfw(0.5), id="gNFW_0.5"),
     pytest.param(_gnfw(1.0), id="gNFW_1.0"),
@@ -77,7 +71,6 @@ PROFILES = [
         ),
         id="gNFWApertureMass",
     ),
-    pytest.param(_sersic_core, id="SersicCore"),
     pytest.param(_gaussian, id="Gaussian"),
 ]
 

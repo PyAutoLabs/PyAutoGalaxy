@@ -173,7 +173,7 @@ def test_spherical_mass_to_light_ratio_scales_mass(ratio):
     for method in ("convergence_2d_from", "deflections_yx_2d_from"):
         reference = getattr(unit, method)(grid=grid).array
         result = getattr(scaled, method)(grid=grid).array
-        # Deflections use a numerical MGE decomposition (existing profile pins
+        # Deflections use a numerical CSE decomposition (existing profile pins
         # use 1e-4); convergence is analytic and can be checked tightly.
         rtol = 1e-6 if method == "deflections_yx_2d_from" else 1e-12
         np.testing.assert_allclose(result, ratio * reference, rtol=rtol, atol=1e-14)
