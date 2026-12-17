@@ -11,15 +11,49 @@ REDSHIFTS = {"redshift_object": 0.5, "redshift_source": 1.0}
 GRID = ag.Grid2DIrregular([(0.3, 0.5), (1.0, 0.4), (2.0, -1.1)])
 
 
+def cored_nfw_from(cls, mass_at_200, f_c):
+    """
+    A cored NFW of the given class, and the concentration it has.
+    """
+    kwargs = {"mass_at_200": mass_at_200, "f_c": f_c, **REDSHIFTS}
+
+    if "Scatter" in cls.__name__:
+        kwargs["scatter_sigma"] = 0.7
+    if "M200" in cls.__name__:
+        kwargs["c200"] = 5.0
+        return cls(**kwargs), 5.0
+
+    relation = ag.mp.Ludlow16(scatter_sigma=kwargs.get("scatter_sigma", 0.0))
+
+    return cls(**kwargs), relation.concentration_from(
+        mass_at_200=float(mass_at_200), redshift_object=0.5
+    )
+
+
 @pytest.mark.parametrize("use_jax", [False, True])
-@pytest.mark.parametrize("f_c", [1.0e-4, 0.01, 0.1, 0.3, 0.5])
-def test__cnfw__encloses_mass_at_200_inside_r200(f_c, use_jax):
+@pytest.mark.parametrize("f_c", [1.0e-4, 0.01, 0.1, 0.2, 0.3, 0.5, 1.0])
+@pytest.mark.parametrize(
+    "cls",
+    [
+        ag.mp.cNFWM200,
+        ag.mp.cNFWM200Sph,
+        ag.mp.cNFWMCRLudlow,
+        ag.mp.cNFWMCRLudlowSph,
+        ag.mp.cNFWMCRScatterLudlow,
+        ag.mp.cNFWMCRScatterLudlowSph,
+    ],
+)
+def test__cnfw__encloses_mass_at_200_inside_r200(cls, f_c, use_jax):
+    """
+    The mass is integrated from the density, so this does not depend on the closed form that the
+    classes use. It was too large in the combination classes (PyAutoGalaxy#881).
+    """
     mass_at_200 = 1.0e13
 
     if use_jax:
         mass_at_200 = pytest.importorskip("jax.numpy").asarray(mass_at_200)
 
-    halo = ag.mp.cNFWM200Sph(mass_at_200=mass_at_200, c200=5.0, f_c=f_c, **REDSHIFTS)
+    halo, concentration = cored_nfw_from(cls=cls, mass_at_200=mass_at_200, f_c=f_c)
 
     _, critical_surface_density, kpc_per_arcsec = mcr_util.lensing_units_from(
         **REDSHIFTS
@@ -27,7 +61,11 @@ def test__cnfw__encloses_mass_at_200_inside_r200(f_c, use_jax):
     scale_radius_kpc = float(halo.scale_radius) * kpc_per_arcsec
     rho_s = float(halo.kappa_s) * critical_surface_density / scale_radius_kpc
     integral = quad(
-        lambda x: x**2 / ((x + f_c) * (1.0 + x) ** 2), 0.0, 5.0, epsrel=1e-11, limit=400
+        lambda x: x**2 / ((x + f_c) * (1.0 + x) ** 2),
+        0.0,
+        concentration,
+        epsrel=1e-11,
+        limit=400,
     )[0]
 
     assert 4.0 * np.pi * rho_s * scale_radius_kpc**3 * integral == pytest.approx(
@@ -36,6 +74,44 @@ def test__cnfw__encloses_mass_at_200_inside_r200(f_c, use_jax):
     assert float(halo.core_radius) == pytest.approx(
         f_c * float(halo.scale_radius), rel=1e-12
     )
+    assert halo.mass_at_200_solar_masses(**REDSHIFTS) == pytest.approx(1.0e13, rel=1e-6)
+    assert halo.concentration(
+        redshift_profile=0.5, redshift_source=1.0
+    ) == pytest.approx(concentration, rel=1e-6)
+
+
+@pytest.mark.parametrize("concentration", [0.5, 5.0, 30.0])
+@pytest.mark.parametrize("f_c", [0.0, 0.998, 0.9995, 1.0, 1.0007, 1.002, 3.0])
+def test__cored_nfw_mass_integral(f_c, concentration):
+    integral = quad(
+        lambda x: x**2 / ((x + f_c) * (1.0 + x) ** 2) if x > 0.0 else 0.0,
+        0.0,
+        concentration,
+        epsrel=1e-11,
+    )[0]
+
+    assert mcr_util.cored_nfw_mass_integral_from(
+        concentration=concentration, f_c=f_c
+    ) == pytest.approx(integral, rel=1e-6)
+
+
+def test__cnfw__central_density_too_low_for_r200():
+    halo = ag.mp.cNFWSph(kappa_s=1.0e-9, scale_radius=10.0, core_radius=10.0)
+
+    with pytest.raises(ag.exc.ProfileException, match="cored NFW"):
+        halo.mass_at_200_solar_masses(**REDSHIFTS)
+
+
+def test__cnfw__gradient_in_core_radius_is_finite():
+    jax = pytest.importorskip("jax")
+
+    for f_c in (0.1, 1.0):
+        gradient = jax.grad(
+            lambda f: ag.mp.cNFWMCRLudlowSph(mass_at_200=1.0e13, f_c=f).kappa_s
+        )(f_c)
+
+        assert np.isfinite(gradient)
+        assert gradient > 0.0
 
 
 def test__cnfw__small_core_is_nfw():

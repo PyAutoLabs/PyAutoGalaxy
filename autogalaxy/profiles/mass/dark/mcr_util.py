@@ -1,5 +1,6 @@
 import numpy as np
 
+from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark.concentration import Duffy08, Ludlow16
 
 
@@ -130,6 +131,48 @@ def hyp2f1_enclosed_mass_from(a, concentration, xp=np):
     )
 
 
+def cored_nfw_mass_integral_from(concentration, f_c, xp=np):
+    r"""
+    The mass integral of a cored NFW halo, which sets the 3D mass it encloses inside c scale radii:
+
+    .. math::
+
+        m(c) = \int_0^c \frac{x^2}{(x + f)(1 + x)^2} \, {\rm d}x
+        = \frac{f^2 \ln(1 + c / f) + (1 - 2 f) \ln(1 + c)}{(1 - f)^2} - \frac{c}{(1 + c)(1 - f)},
+
+    where :math:`f` is the core radius in units of the scale radius. It is positive for every core.
+
+    The closed form is 0 / 0 at :math:`f = 1`, where the integral is smooth, so within 1e-3 of it the
+    value is interpolated between the two sides (accurate to about 1e-7).
+
+    Parameters
+    ----------
+    concentration
+        The radius c in units of the scale radius.
+    f_c
+        The core radius in units of the scale radius. Zero gives the NFW integral.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+    """
+    window = 1.0e-3
+
+    def closed_form_from(f):
+        return (
+            f**2 * xp.log(1.0 + concentration / f)
+            + (1.0 - 2.0 * f) * xp.log(1.0 + concentration)
+        ) / (1.0 - f) ** 2 - concentration / ((1.0 + concentration) * (1.0 - f))
+
+    is_near_one = xp.abs(f_c - 1.0) < window
+    fraction = (f_c - (1.0 - window)) / (2.0 * window)
+
+    return xp.where(
+        is_near_one,
+        (1.0 - fraction) * closed_form_from(1.0 - window)
+        + fraction * closed_form_from(1.0 + window),
+        closed_form_from(xp.where(is_near_one, 0.5, xp.maximum(f_c, 1.0e-30))),
+    )
+
+
 def halo_in_kpc_from(
     mass_at_200, concentration, critical_density, inner_slope=None, f_c=None, xp=np
 ):
@@ -146,11 +189,7 @@ def halo_in_kpc_from(
     where :math:`m(c) = \int_0^c x^2 \rho(x) / \rho_{\rm s} \, {\rm d}x` is, for an NFW,
     :math:`\ln(1 + c) - c / (1 + c)`; for a gNFW of inner slope :math:`\gamma`,
     :math:`c^{3 - \gamma} \, {}_2F_1(3 - \gamma, 3 - \gamma; 4 - \gamma; -c) / (3 - \gamma)` (see
-    `hyp2f1_enclosed_mass_from`); and for a cored NFW whose core radius is :math:`f` scale radii,
-
-    .. math::
-
-        m(c) = \frac{f^2 \ln(1 + c / f) + (1 - 2 f) \ln(1 + c)}{(1 - f)^2} - \frac{c}{(1 + c)(1 - f)}.
+    `hyp2f1_enclosed_mass_from`); and for a cored NFW that of `cored_nfw_mass_integral_from`.
 
     Parameters
     ----------
@@ -164,8 +203,7 @@ def halo_in_kpc_from(
     inner_slope
         The inner slope of a gNFW (less than 3); None for the other shapes.
     f_c
-        The core radius of a cored NFW in units of its scale radius (less than 1); None for the other
-        shapes.
+        The core radius of a cored NFW in units of its scale radius; None for the other shapes.
     xp
         The array module (`numpy` or `jax.numpy`).
 
@@ -188,10 +226,9 @@ def halo_in_kpc_from(
         de_c = (200.0 / 3.0) * a * concentration**inner_slope / hyp
     else:
         if f_c is not None:
-            mass_integral = (
-                f_c**2 * xp.log(1.0 + concentration / f_c)
-                + (1.0 - 2.0 * f_c) * xp.log(1.0 + concentration)
-            ) / (1.0 - f_c) ** 2 - concentration / ((1.0 + concentration) * (1.0 - f_c))
+            mass_integral = cored_nfw_mass_integral_from(
+                concentration=concentration, f_c=f_c, xp=xp
+            )
         else:
             mass_integral = xp.log(1.0 + concentration) - concentration / (
                 1.0 + concentration
@@ -220,8 +257,7 @@ def kappa_s_and_scale_radius_for_concentration(
     inner_slope
         The inner slope of a gNFW (less than 3); None for the other shapes.
     f_c
-        The core radius of a cored NFW in units of its scale radius (less than 1); None for the other
-        shapes.
+        The core radius of a cored NFW in units of its scale radius; None for the other shapes.
     xp
         The array module (`numpy` or `jax.numpy`).
 
@@ -408,67 +444,27 @@ def kappa_s_scale_radius_and_core_radius_for_ludlow(
     mass_at_200, scatter_sigma, f_c, redshift_object, redshift_source
 ):
     """
-    Computes the AutoGalaxy cNFW parameters (kappa_s, scale_radius, core_radius) for a cored NFW halo of the given
-    mass, enforcing the Penarrubia '12 mass-concentration relation.
+    Computes the AutoGalaxy cNFW parameters (kappa_s, scale_radius, core_radius) for a cored NFW halo of
+    the given mass, enforcing the Ludlow et al. 2016 mass-concentration relation.
 
-    Interprets mass as *`M_{200c}`*, not `M_{200m}`.
+    Interprets mass as *`M_{200c}`*, not `M_{200m}`. The 3D mass inside r200 equals `mass_at_200` for
+    every core radius. (Up to version 2026.12.17.1 it was larger, by 7% at `f_c=0.01` and by more than
+    a factor of 2 at `f_c=0.1`, because of an error in the mass integral.)
 
     f_c = core_radius / scale radius
     """
+    xp = xp_from(mass_at_200, scatter_sigma, f_c, redshift_object, redshift_source)
 
-    if isinstance(mass_at_200, (float, np.ndarray, np.float64)):
-        xp = np
-    else:
-        import jax.numpy as jnp
-
-        xp = jnp
-
-    (
-        concentration,
-        cosmic_average_density,
-        critical_surface_density,
-        kpc_per_arcsec,
-    ) = ludlow16_cosmology(
-        mass_at_200,
-        redshift_object,
-        redshift_source,
+    kappa_s, scale_radius, radius_at_200 = kappa_s_and_scale_radius_for_concentration(
+        mass_at_200=mass_at_200,
+        concentration=Ludlow16(scatter_sigma=scatter_sigma).concentration_from(
+            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
+        ),
+        lensing_units=lensing_units_from(
+            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+        ),
+        f_c=f_c,
         xp=xp,
     )
 
-    # Apply scatter (JAX-safe)
-    concentration = 10.0 ** (xp.log10(concentration) + scatter_sigma * 0.15)
-
-    radius_at_200 = (
-        mass_at_200 / (200.0 * cosmic_average_density * (4.0 * xp.pi / 3.0))
-    ) ** (
-        1.0 / 3.0
-    )  # r200
-
-    mcr_penarrubia = (
-        f_c**2 * xp.log(1 + concentration / f_c)
-        + (1 - 2 * f_c) * xp.log(1 + concentration)
-    ) / (1 + f_c) ** 2 - concentration / (
-        (1 + concentration) * (1 - f_c)
-    )  # mass concentration relation (Penarrubia+2012)
-
-    if xp is np and mcr_penarrubia <= 0:
-        import warnings
-
-        warnings.warn(
-            f"cNFW Penarrubia MCR integral factor is non-positive "
-            f"({mcr_penarrubia:.4e}) for f_c={f_c:.4f}, "
-            f"concentration={concentration:.2f}. This produces an unphysical "
-            f"negative kappa_s. The cored NFW parameterisation is not valid "
-            f"for core fractions this large (f_c > ~0.18 for typical "
-            f"concentrations). Clamping to a small positive value.",
-            stacklevel=3,
-        )
-        mcr_penarrubia = 1e-10
-
-    scale_radius_kpc = radius_at_200 / concentration  # scale radius in kpc
-    rho_0 = mass_at_200 / (4 * xp.pi * scale_radius_kpc**3 * mcr_penarrubia)
-    kappa_s = rho_0 * scale_radius_kpc / critical_surface_density  # kappa_s
-    scale_radius = scale_radius_kpc / kpc_per_arcsec  # scale radius in arcsec
-    core_radius = f_c * scale_radius  # core radius in arcsec
-
-    return kappa_s, scale_radius, core_radius, radius_at_200
+    return kappa_s, scale_radius, f_c * scale_radius, radius_at_200

@@ -150,7 +150,7 @@ def _cnfw_native_from(
         The concentration, r200 divided by the scale radius: a number, or a mass-concentration
         relation such as `Ludlow16` or `Duffy08`. The default is `Ludlow16` without scatter.
     f_c
-        The core radius as a fraction of the scale radius (above 0 and below 1).
+        The core radius as a fraction of the scale radius.
     redshift_object
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
@@ -326,9 +326,7 @@ class cNFWM200(cNFW, native_from=_cnfw_native_from):
     The elliptical cored NFW profile set by its mass M200, its concentration and the size of its core.
 
     The concentration `c200` is a number or a mass-concentration relation (see :class:`NFWM200`). The
-    mass inside r200 is `mass_at_200` for every core size. This is not true of
-    :class:`cNFWMCRLudlow` and :class:`cNFWMCRScatterLudlow`, which enclose more than their
-    `mass_at_200`: about 7% more for `f_c=0.01` and more than twice as much for `f_c=0.1`.
+    mass inside r200 is `mass_at_200` for every core size.
     """
 
 
