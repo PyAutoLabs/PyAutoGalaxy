@@ -5,7 +5,9 @@ from typing import Tuple
 from autogalaxy.profiles.mass.dark.abstract import AbstractgNFW
 
 import autoarray as aa
+from autogalaxy import exc
 from autogalaxy.profiles import validate
+from autogalaxy.profiles.mass.dark import mcr_util
 
 
 def _F_and_dev_F_small_from(theta, radius, is_small, xp=np):
@@ -201,6 +203,44 @@ class cNFW(AbstractgNFW):
             ellipticity_convention="major",
             three_D=True,
         )
+
+    def _concentration_from(self, delta_concentration, xp=np):
+        r"""
+        Solves for the concentration of a cored NFW, whose mean density inside :math:`c` scale radii
+        depends on its core:
+
+        .. math::
+
+            \frac{200}{3} \frac{c^3}{m(c)} = \delta_c,
+
+        with :math:`m(c)` of `mcr_util.cored_nfw_mass_integral_from`. The mean density falls with radius
+        from a finite value at the centre, so there is one root, or none if the central density is
+        below 200 times the critical density.
+        """
+        from scipy.optimize import brentq
+
+        f_c = self.core_radius / self.scale_radius
+
+        def func(log_concentration):
+            concentration = np.exp(log_concentration)
+            mass_integral = mcr_util.cored_nfw_mass_integral_from(
+                concentration=concentration, f_c=f_c
+            )
+            return np.log(
+                200.0 * concentration**3 / (3.0 * mass_integral * delta_concentration)
+            )
+
+        # Below the lower bound the mass integral is lost to rounding.
+        lower, upper = np.log(1.0e-3), np.log(1.0e6)
+
+        if not func(lower) < 0.0 < func(upper):
+            raise exc.ProfileException(
+                f"The concentration of this cored NFW (core_radius={self.core_radius}, "
+                f"kappa_s={self.kappa_s}, scale_radius={self.scale_radius}) is outside 1e-3 to 1e6, "
+                "so it has no usable radius at 200 times the critical density."
+            )
+
+        return np.exp(brentq(func, lower, upper, xtol=1.0e-13))
 
     def density_3d_func(self, r, xp=np):
 
