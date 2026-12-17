@@ -45,14 +45,6 @@ class Chameleon(LightProfile):
         self.core_radius_0 = core_radius_0
         self.core_radius_1 = core_radius_1
 
-    def axis_ratio(self, xp=np) -> float:
-        """
-        The elliptical isothermal mass profile deflection angles break down for perfectly spherical systems where
-        `axis_ratio=1.0`, thus we remove these solutions.
-        """
-        axis_ratio = super().axis_ratio(xp=xp)
-        return xp.where(axis_ratio < 0.99999, axis_ratio, 0.99999)
-
     def image_2d_via_radii_from(self, grid_radii: np.ndarray, xp=np) -> np.ndarray:
         """
         Returns the 2D image of the Sersic light profile from a grid of coordinates which are the radial distances of
