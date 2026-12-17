@@ -764,18 +764,39 @@ class MGEDecomposer:
         three_D: bool,
         ellipticity_convention: str,
         func_terms: int = 28,
-        n_quad: int = 20,
+        n_quad: int = 30,
         **kwargs,
     ):
-        """Calculate the lensing potential via MGE decomposition.
+        r"""
+        Calculate the lensing potential via MGE decomposition.
 
-        Integrates the MGE deflection field along radial lines from the
-        origin to each grid point using Gauss-Legendre quadrature:
+        Integrates the MGE deflection field along the radial line from the origin to each
+        grid point:
 
-            psi(x, y) = integral_0^1 alpha(t*x, t*y) . (x, y) dt
+        .. math::
 
-        This correctly handles both spherical and elliptical profiles by
-        reusing the existing (verified correct) MGE deflection machinery.
+            \psi(x, y) = \int_0^1 \alpha(t x, t y) \cdot (x, y) \, dt
+
+        For a steep cusp the integrand is sharply peaked at small :math:`t`, down to the
+        width of the narrowest Gaussian, :math:`\sigma_{\rm min}`. The integral is therefore
+        evaluated by Gauss-Legendre quadrature in :math:`u`, where
+
+        .. math::
+
+            t = \frac{s}{r} \sinh\left(u \, {\rm arcsinh}(r / s)\right), \qquad
+            s = 10 \, \sigma_{\rm min},
+
+        which spaces the nodes evenly in :math:`t` inside :math:`s` and evenly in
+        :math:`\ln t` outside it. Nodes spaced evenly in :math:`t` throughout leave the
+        gradient of the potential of a gNFW 0.6% from its deflections at an inner slope of
+        2.4 (PyAutoGalaxy#869).
+
+        Parameters
+        ----------
+        grid
+            The grid of (y,x) arc-second coordinates the potential is computed on.
+        n_quad
+            The number of quadrature nodes.
         """
         sigma_log_array = xp.asarray(sigma_log_list, dtype=xp.float64)
 
@@ -795,10 +816,11 @@ class MGEDecomposer:
         )
         sigmas_scaled = sigmas_factor * sigma_log_array
 
-        # The gradient above the axis-ratio clamp needs the circular form as well (see
-        # `_near_circular_from`). A profile with literal `ell_comps = (0.0, 0.0)` has no
-        # such gradient.
-        is_near_circular_corrected = xp is not np and not _is_circular(self.ell_comps)
+        # A spherical profile integrates its exact circular deflections, as
+        # `deflections_2d_via_mge_from` returns them. The gradient above the axis-ratio
+        # clamp needs the circular form as well (see `_near_circular_from`).
+        is_circular = _is_circular(self.ell_comps)
+        is_near_circular_corrected = xp is not np and not is_circular
 
         if is_near_circular_corrected:
             axis_ratio = self.mass_profile.axis_ratio(xp)
@@ -812,20 +834,34 @@ class MGEDecomposer:
         x = xp.asarray(grid.array[:, 1], dtype=xp.float64)
         n_pts = x.shape[0]
 
-        gl_nodes = xp.asarray(self._GL_NODES_20[:n_quad], dtype=xp.float64)
-        gl_weights = xp.asarray(self._GL_WEIGHTS_20[:n_quad], dtype=xp.float64)
+        gl_nodes, gl_weights = np.polynomial.legendre.leggauss(n_quad)
 
-        t_vals = 0.5 * (1.0 + gl_nodes)
+        # The radius is made safe before the divide so that r = 0 (where the potential is
+        # zero) carries no NaN into a reverse-mode gradient.
+        radii_squared = x * x + y * y
+        radii = xp.sqrt(xp.where(radii_squared > 0.0, radii_squared, 1.0))
+        scale = 10.0 * sigma_log_array[0]
+        u_max = xp.arcsinh(radii / scale)
 
         factors = amps * sigmas_scaled * xp.sqrt(2.0 * xp.pi / (1.0 - q * q))
 
         potential = xp.zeros(n_pts, dtype=xp.float64)
 
         for k in range(n_quad):
-            t = t_vals[k]
+            u = 0.5 * (1.0 + gl_nodes[k]) * u_max
+            t = scale / radii * xp.sinh(u)
+            weight = 0.5 * gl_weights[k] * scale / radii * u_max * xp.cosh(u)
+
             scaled_grid = aa.Grid2DIrregular(
                 values=xp.stack([t * y, t * x], axis=-1)
             )
+
+            if is_circular:
+                defl = _spherical_mge_deflections_from(
+                    grid=scaled_grid, amps=amps, sigmas=sigmas_scaled, xp=xp
+                )
+                potential += weight * (defl[:, 0] * y + defl[:, 1] * x)
+                continue
 
             zeta = self.zeta_from(
                 grid=scaled_grid,
@@ -836,7 +872,7 @@ class MGEDecomposer:
             defl_y = xp.sum(-factors[:, None] * xp.imag(zeta), axis=0)
             defl_x = xp.sum(factors[:, None] * xp.real(zeta), axis=0)
 
-            potential += 0.5 * gl_weights[k] * (defl_y * y + defl_x * x)
+            potential += weight * (defl_y * y + defl_x * x)
 
             if is_near_circular_corrected:
                 # The same quadrature as the elliptical term, so that its error cancels
@@ -844,9 +880,7 @@ class MGEDecomposer:
                 defl = _spherical_mge_deflections_from(
                     grid=scaled_grid, amps=amps, sigmas=sigmas_circular, xp=xp
                 )
-                potential_circular += (
-                    0.5 * gl_weights[k] * (defl[:, 0] * y + defl[:, 1] * x)
-                )
+                potential_circular += weight * (defl[:, 0] * y + defl[:, 1] * x)
 
         if is_near_circular_corrected:
             return _near_circular_from(

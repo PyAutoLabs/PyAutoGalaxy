@@ -264,9 +264,9 @@ class gNFW(AbstractgNFW):
         Returns the 2D lensing potential via the same MGE decomposition used for the
         deflection angles, plus the same inner-mass term, so that ``grad(psi)`` matches
         ``deflections_yx_2d_from``. The inner-mass term is exactly consistent; the MGE
-        part integrates the deflections along radial lines with a fixed quadrature,
-        which for ``inner_slope`` above ~2 leaves ``grad(psi)`` and the deflections
-        apart at the 0.1-1% level.
+        part integrates the deflections along radial lines (see
+        ``MGEDecomposer.potential_2d_via_mge_from``), to about 1e-4 relative or
+        better for ``inner_slope`` up to 2.5.
 
         This implementation is inherited by every elliptical and spherical gNFW/NFW variant
         (``NFW``, ``gNFWSph``, and the MCR / Virial-mass subclasses), none of which have a
