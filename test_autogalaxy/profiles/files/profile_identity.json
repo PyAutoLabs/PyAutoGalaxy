@@ -1066,6 +1066,73 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, effective_radius: float = 0.6, sersic_index: float = 0.6, mass_to_light_ratio: float = 1.0)"
  },
+ "lmp.SersicStellarMass": {
+  "class_path": "autogalaxy.profiles.light_and_mass_profiles.SersicStellarMass",
+  "identifier": "c9002a65ce952c9d2b0e505f43930b2c",
+  "mro": [
+   "autogalaxy.profiles.light_and_mass_profiles.SersicStellarMass",
+   "autogalaxy.profiles.light.standard.sersic.Sersic",
+   "autogalaxy.profiles.light.standard.sersic.AbstractSersic",
+   "autogalaxy.profiles.light.abstract.LightProfile",
+   "autogalaxy.profiles.mass.stellar.sersic_stellar_mass.SersicStellarMass",
+   "autogalaxy.profiles.mass.stellar.sersic.Sersic",
+   "autogalaxy.profiles.mass.stellar.sersic.AbstractSersic",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.operate.image.OperateImage",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "autogalaxy.profiles.mass.stellar.abstract.StellarProfile",
+   "autogalaxy.profiles.light_and_mass_profiles.LightMassProfile",
+   "builtins.object"
+  ],
+  "prior_count": 8,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "Gaussian"
+   },
+   "effective_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   },
+   "ell_comps.ell_comps_0": {
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "Gaussian"
+   },
+   "ell_comps.ell_comps_1": {
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "Gaussian"
+   },
+   "intensity": {
+    "lower_limit": 1e-06,
+    "type": "LogUniform",
+    "upper_limit": 1000000.0
+   },
+   "sersic_index": {
+    "lower_limit": 0.8,
+    "type": "Uniform",
+    "upper_limit": 5.0
+   },
+   "stellar_mass": {
+    "lower_limit": 1000000000.0,
+    "type": "LogUniform",
+    "upper_limit": 10000000000000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), intensity: float = 1.0, effective_radius: float = 0.6, sersic_index: float = 4.0, stellar_mass: float = 100000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
+ },
  "lmp_linear.DevVaucouleurs": {
   "class_path": "autogalaxy.profiles.light_linear_and_mass_profiles.DevVaucouleurs",
   "identifier": "90e1aee2dc6f47403761c2acbf6376b2",
@@ -5304,6 +5371,18 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, core_radius_0: float = 0.01, core_radius_1: float = 0.02, mass_to_light_ratio: float = 1.0)"
  },
+ "mp.ConcentrationRelation": {
+  "class_path": "autogalaxy.profiles.mass.dark.concentration.ConcentrationRelation",
+  "identifier": "502d42df1e48533a3cf039aa24efae0e",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.concentration.ConcentrationRelation",
+   "abc.ABC",
+   "builtins.object"
+  ],
+  "prior_count": 0,
+  "priors": {},
+  "signature": "()"
+ },
  "mp.DevVaucouleurs": {
   "class_path": "autogalaxy.profiles.mass.stellar.dev_vaucouleurs.DevVaucouleurs",
   "identifier": "2950cd694d225376f05a3558525b4b88",
@@ -5410,6 +5489,19 @@
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, effective_radius: float = 0.6, mass_to_light_ratio: float = 1.0)"
+ },
+ "mp.Duffy08": {
+  "class_path": "autogalaxy.profiles.mass.dark.concentration.Duffy08",
+  "identifier": "2c31147e65e5ea60c70238c59ea3d5fd",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.concentration.Duffy08",
+   "autogalaxy.profiles.mass.dark.concentration.ConcentrationRelation",
+   "abc.ABC",
+   "builtins.object"
+  ],
+  "prior_count": 0,
+  "priors": {},
+  "signature": "()"
  },
  "mp.Exponential": {
   "class_path": "autogalaxy.profiles.mass.stellar.exponential.Exponential",
@@ -6033,6 +6125,25 @@
   "priors": {},
   "signature": "(points, values, fill: str = 'nearest')"
  },
+ "mp.Ludlow16": {
+  "class_path": "autogalaxy.profiles.mass.dark.concentration.Ludlow16",
+  "identifier": "c50403e83a7be6ae9e2ca0662edcd8a1",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.concentration.Ludlow16",
+   "autogalaxy.profiles.mass.dark.concentration.ConcentrationRelation",
+   "abc.ABC",
+   "builtins.object"
+  ],
+  "prior_count": 1,
+  "priors": {
+   "scatter_sigma": {
+    "mean": 0.0,
+    "sigma": 1.0,
+    "type": "Gaussian"
+   }
+  },
+  "signature": "(scatter_sigma: float = 0.0)"
+ },
  "mp.MGEDecomposer": {
   "class_path": "autogalaxy.profiles.mass.abstract.mge.MGEDecomposer",
   "model_error": "ConfigException: No prior config found for class: \n\nMassProfile \n\nFor parameter name and path: \n\n centre_0 \n\n In any of the following dir",
@@ -6264,6 +6375,95 @@
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_ap: float = 1.0, scale_radius: float = 1.0, theta_ap: float = 1.0)"
+ },
+ "mp.NFWM200": {
+  "class_path": "autogalaxy.profiles.mass.dark.m200.NFWM200",
+  "identifier": "75b6a774267e1722cb00dedfd882aae6",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.m200.NFWM200",
+   "autogalaxy.profiles.mass.dark.nfw.NFW",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "builtins.object"
+  ],
+  "prior_count": 5,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "mass_at_200": {
+    "lower_limit": 100000000.0,
+    "type": "LogUniform",
+    "upper_limit": 1000000000000000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 10000000000000.0, c200: float | autogalaxy.profiles.mass.dark.concentration.ConcentrationRelation | None = None, redshift_object: float = 0.5, redshift_source: float = 1.0)"
+ },
+ "mp.NFWM200Sph": {
+  "class_path": "autogalaxy.profiles.mass.dark.m200.NFWM200Sph",
+  "identifier": "4e58a95368e76736a7999e85e272fa6a",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.m200.NFWM200Sph",
+   "autogalaxy.profiles.mass.dark.nfw.NFWSph",
+   "autogalaxy.profiles.mass.dark.nfw.NFW",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "builtins.object"
+  ],
+  "prior_count": 3,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "mass_at_200": {
+    "lower_limit": 100000000.0,
+    "type": "LogUniform",
+    "upper_limit": 1000000000000000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 10000000000000.0, c200: float | autogalaxy.profiles.mass.dark.concentration.ConcentrationRelation | None = None, redshift_object: float = 0.5, redshift_source: float = 1.0)"
  },
  "mp.NFWMCRDuffySph": {
   "class_path": "autogalaxy.profiles.mass.dark.nfw_mcr.NFWMCRDuffySph",
@@ -7655,6 +7855,66 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, effective_radius: float = 0.6, sersic_index: float = 0.6, mass_to_light_ratio: float = 1.0)"
  },
+ "mp.SersicStellarMass": {
+  "class_path": "autogalaxy.profiles.mass.stellar.sersic_stellar_mass.SersicStellarMass",
+  "identifier": "b4096be03792cea84a026c3f0b1fff69",
+  "mro": [
+   "autogalaxy.profiles.mass.stellar.sersic_stellar_mass.SersicStellarMass",
+   "autogalaxy.profiles.mass.stellar.sersic.Sersic",
+   "autogalaxy.profiles.mass.stellar.sersic.AbstractSersic",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.abstract.cse.MassProfileCSE",
+   "abc.ABC",
+   "autogalaxy.profiles.mass.stellar.abstract.StellarProfile",
+   "builtins.object"
+  ],
+  "prior_count": 7,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "effective_radius": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 30.0
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "sersic_index": {
+    "lower_limit": 0.8,
+    "type": "Uniform",
+    "upper_limit": 5.0
+   },
+   "stellar_mass": {
+    "lower_limit": 1000000000.0,
+    "type": "LogUniform",
+    "upper_limit": 10000000000000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), intensity: float = 1.0, effective_radius: float = 0.6, sersic_index: float = 4.0, stellar_mass: float = 100000000000.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
+ },
  "mp.YangSIDMMCRLudlowSph": {
   "class_path": "autogalaxy.profiles.mass.dark.yang24_mcr.YangSIDMMCRLudlowSph",
   "identifier": "890d1c903c448b5f704fb1216cd134e2",
@@ -8497,6 +8757,99 @@
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_ap: float = 1.0, inner_slope: float = 1.0, scale_radius: float = 1.0, theta_ap: float = 1.0)"
+ },
+ "mp.gNFWM200": {
+  "class_path": "autogalaxy.profiles.mass.dark.m200.gNFWM200",
+  "identifier": "57681cbab9c342669b96ba2463f19d15",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.m200.gNFWM200",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "builtins.object"
+  ],
+  "prior_count": 6,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "ell_comps.ell_comps_0": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "ell_comps.ell_comps_1": {
+    "lower_limit": -1.0,
+    "mean": 0.0,
+    "sigma": 0.3,
+    "type": "TruncatedGaussian",
+    "upper_limit": 1.0
+   },
+   "inner_slope": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 2.5
+   },
+   "mass_at_200": {
+    "lower_limit": 100000000.0,
+    "type": "LogUniform",
+    "upper_limit": 1000000000000000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 10000000000000.0, c200: float | autogalaxy.profiles.mass.dark.concentration.ConcentrationRelation | None = None, inner_slope: float = 1.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
+ },
+ "mp.gNFWM200Sph": {
+  "class_path": "autogalaxy.profiles.mass.dark.m200.gNFWM200Sph",
+  "identifier": "de7fa3e621345b8b1798dd24e857f552",
+  "mro": [
+   "autogalaxy.profiles.mass.dark.m200.gNFWM200Sph",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFWSph",
+   "autogalaxy.profiles.mass.dark.gnfw.gNFW",
+   "autogalaxy.profiles.mass.dark.abstract.AbstractgNFW",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "autogalaxy.profiles.mass.dark.abstract.DarkProfile",
+   "builtins.object"
+  ],
+  "prior_count": 4,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "inner_slope": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 2.5
+   },
+   "mass_at_200": {
+    "lower_limit": 100000000.0,
+    "type": "LogUniform",
+    "upper_limit": 1000000000000000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), mass_at_200: float = 10000000000000.0, c200: float | autogalaxy.profiles.mass.dark.concentration.ConcentrationRelation | None = None, inner_slope: float = 1.0, redshift_object: float = 0.5, redshift_source: float = 1.0)"
  },
  "mp.gNFWMCRLudlow": {
   "class_path": "autogalaxy.profiles.mass.dark.gnfw_mcr.gNFWMCRLudlow",

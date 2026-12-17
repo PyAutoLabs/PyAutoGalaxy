@@ -1,0 +1,11 @@
+Ludlow16:
+  scatter_sigma:
+    type: Gaussian
+    mean: 0.0
+    sigma: 1.0
+    width_modifier:
+      type: Absolute
+      value: 1.0
+    limits:
+      lower: -inf
+      upper: inf

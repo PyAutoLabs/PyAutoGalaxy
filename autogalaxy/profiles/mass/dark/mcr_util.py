@@ -1,5 +1,7 @@
 import numpy as np
 
+from autogalaxy.profiles.mass.dark.concentration import Duffy08, Ludlow16
+
 
 def lensing_units_from(redshift_object, redshift_source, cosmology=None, xp=np):
     """
@@ -42,6 +44,34 @@ def lensing_units_from(redshift_object, redshift_source, cosmology=None, xp=np):
     kpc_per_arcsec = cosmology.kpc_per_arcsec_from(redshift=redshift_object, xp=xp)
 
     return critical_density, critical_surface_density, kpc_per_arcsec
+
+
+def critical_surface_density_arcsec2_from(
+    redshift_object, redshift_source, cosmology=None, xp=np
+):
+    """
+    The critical surface density for lensing in solar masses per arcsec^2, which converts a mass in
+    angular units (arcsec^2) to solar masses.
+
+    Parameters
+    ----------
+    redshift_object
+        The redshift of the lens.
+    redshift_source
+        The redshift of the source.
+    cosmology
+        The cosmology; `Planck15` if not given.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+    """
+    _, critical_surface_density, kpc_per_arcsec = lensing_units_from(
+        redshift_object=redshift_object,
+        redshift_source=redshift_source,
+        cosmology=cosmology,
+        xp=xp,
+    )
+
+    return critical_surface_density * kpc_per_arcsec**2
 
 
 def radius_at_200_arcsec_from(radius_at_200, redshift_object):
@@ -100,6 +130,73 @@ def hyp2f1_enclosed_mass_from(a, concentration, xp=np):
     )
 
 
+def kappa_s_and_scale_radius_for_concentration(
+    mass_at_200, concentration, lensing_units, inner_slope=None, xp=np
+):
+    r"""
+    The `kappa_s` and `scale_radius` of an NFW or gNFW halo of mass `mass_at_200` and concentration
+    `concentration`, which encloses that mass inside r200.
+
+    With :math:`\rho_{\rm s}` the characteristic density and :math:`c = r_{200} / r_{\rm s}`,
+
+    .. math::
+
+        \rho_{\rm s} = \frac{200}{3} \, \rho_{\rm crit} \, \frac{c^3}{m(c)},
+
+    where :math:`m(c)` is :math:`\ln(1 + c) - c / (1 + c)` for an NFW and
+    :math:`c^{3 - \gamma} \, {}_2F_1(3 - \gamma, 3 - \gamma; 4 - \gamma; -c) / (3 - \gamma)` for a
+    gNFW of inner slope :math:`\gamma` (see `hyp2f1_enclosed_mass_from`).
+
+    Parameters
+    ----------
+    mass_at_200
+        The mass inside r200, the radius within which the mean density is 200 times the critical
+        density of the Universe, in solar masses.
+    concentration
+        The concentration r200 / scale radius.
+    lensing_units
+        The three quantities of `lensing_units_from`, for the redshifts of the halo and the source.
+    inner_slope
+        The inner slope of a gNFW (less than 3), or None for an NFW.
+    xp
+        The array module (`numpy` or `jax.numpy`).
+
+    Returns
+    -------
+    kappa_s
+        The characteristic convergence of the halo.
+    scale_radius
+        The scale radius, in arcseconds.
+    radius_at_200
+        The radius r200, in kpc.
+    """
+    critical_density, critical_surface_density, kpc_per_arcsec = lensing_units
+
+    radius_at_200 = (
+        mass_at_200 / (200.0 * critical_density * (4.0 * xp.pi / 3.0))
+    ) ** (1.0 / 3.0)
+
+    if inner_slope is None:
+        de_c = (
+            200.0
+            / 3.0
+            * (
+                concentration**3
+                / (xp.log(1.0 + concentration) - concentration / (1.0 + concentration))
+            )
+        )
+    else:
+        a = 3.0 - inner_slope
+        hyp = hyp2f1_enclosed_mass_from(a=a, concentration=concentration, xp=xp)
+        de_c = (200.0 / 3.0) * a * concentration**inner_slope / hyp
+
+    scale_radius_kpc = radius_at_200 / concentration
+    rho_s = critical_density * de_c
+    kappa_s = rho_s * scale_radius_kpc / critical_surface_density
+
+    return kappa_s, scale_radius_kpc / kpc_per_arcsec, radius_at_200
+
+
 def kappa_s_and_scale_radius_for_duffy(mass_at_200, redshift_object, redshift_source):
     """
     Computes the AutoGalaxy NFW parameters (kappa_s, scale_radius) for an NFW halo of the given
@@ -110,37 +207,15 @@ def kappa_s_and_scale_radius_for_duffy(mass_at_200, redshift_object, redshift_so
     Returns ``(kappa_s, scale_radius, radius_at_200)`` with ``scale_radius`` in arcseconds and
     ``radius_at_200`` in kpc.
     """
-    # Msun / kpc^3, Msun / kpc^2, kpc / arcsec
-    cosmic_average_density, critical_surface_density, kpc_per_arcsec = (
-        lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=np
-        )
+    return kappa_s_and_scale_radius_for_concentration(
+        mass_at_200=mass_at_200,
+        concentration=Duffy08().concentration_from(
+            mass_at_200=mass_at_200, redshift_object=redshift_object
+        ),
+        lensing_units=lensing_units_from(
+            redshift_object=redshift_object, redshift_source=redshift_source
+        ),
     )
-
-    # r200 in kpc
-    radius_at_200 = (
-        mass_at_200 / (200.0 * cosmic_average_density * (4.0 * np.pi / 3.0))
-    ) ** (1.0 / 3.0)
-
-    # Duffy+2008 mass–concentration (as in your code)
-    coefficient = 5.71 * (1.0 + redshift_object) ** (-0.47)
-    concentration = coefficient * (mass_at_200 / 2.952465309e12) ** (-0.084)
-
-    de_c = (
-        200.0
-        / 3.0
-        * (
-            concentration**3
-            / (np.log(1.0 + concentration) - concentration / (1.0 + concentration))
-        )
-    )
-
-    scale_radius_kpc = radius_at_200 / concentration
-    rho_s = cosmic_average_density * de_c  # Msun / kpc^3
-    kappa_s = rho_s * scale_radius_kpc / critical_surface_density  # dimensionless
-    scale_radius = scale_radius_kpc / kpc_per_arcsec  # arcsec
-
-    return kappa_s, scale_radius, radius_at_200
 
 
 def ludlow16_cosmology(mass_at_200, redshift_object, redshift_source, xp=np):
@@ -215,41 +290,16 @@ def kappa_s_and_scale_radius_for_ludlow(
 
         xp = jnp
 
-    (
-        concentration,
-        cosmic_average_density,
-        critical_surface_density,
-        kpc_per_arcsec,
-    ) = ludlow16_cosmology(
-        mass_at_200,
-        redshift_object,
-        redshift_source,
+    return kappa_s_and_scale_radius_for_concentration(
+        mass_at_200=mass_at_200,
+        concentration=Ludlow16(scatter_sigma=scatter_sigma).concentration_from(
+            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
+        ),
+        lensing_units=lensing_units_from(
+            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+        ),
         xp=xp,
     )
-
-    # Apply scatter (JAX-safe)
-    concentration = 10.0 ** (xp.log10(concentration) + scatter_sigma * 0.15)
-
-    radius_at_200 = (
-        mass_at_200 / (200.0 * cosmic_average_density * (4.0 * xp.pi / 3.0))
-    ) ** (1.0 / 3.0)
-
-    de_c = (
-        200.0
-        / 3.0
-        * (
-            concentration**3
-            / (xp.log(1.0 + concentration) - concentration / (1.0 + concentration))
-        )
-    )
-
-    scale_radius_kpc = radius_at_200 / concentration
-    rho_s = cosmic_average_density * de_c
-    kappa_s = rho_s * scale_radius_kpc / critical_surface_density
-    scale_radius = scale_radius_kpc / kpc_per_arcsec
-
-    # scale_radius is in arcsec; radius_at_200 is in kpc.
-    return kappa_s, scale_radius, radius_at_200
 
 
 def kappa_s_and_scale_radius_for_ludlow_gnfw(
@@ -288,37 +338,17 @@ def kappa_s_and_scale_radius_for_ludlow_gnfw(
 
         xp = jnp
 
-    (
-        concentration,
-        cosmic_average_density,
-        critical_surface_density,
-        kpc_per_arcsec,
-    ) = ludlow16_cosmology(
-        mass_at_200,
-        redshift_object,
-        redshift_source,
+    return kappa_s_and_scale_radius_for_concentration(
+        mass_at_200=mass_at_200,
+        concentration=Ludlow16(scatter_sigma=scatter_sigma).concentration_from(
+            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
+        ),
+        lensing_units=lensing_units_from(
+            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+        ),
+        inner_slope=inner_slope,
         xp=xp,
     )
-
-    # Apply scatter (JAX-safe)
-    concentration = 10.0 ** (xp.log10(concentration) + scatter_sigma * 0.15)
-
-    radius_at_200 = (
-        mass_at_200 / (200.0 * cosmic_average_density * (4.0 * xp.pi / 3.0))
-    ) ** (1.0 / 3.0)
-
-    gamma = inner_slope
-    a = 3.0 - gamma
-    hyp = hyp2f1_enclosed_mass_from(a=a, concentration=concentration, xp=xp)
-
-    de_c = (200.0 / 3.0) * a * concentration**gamma / hyp
-
-    scale_radius_kpc = radius_at_200 / concentration
-    rho_s = cosmic_average_density * de_c
-    kappa_s = rho_s * scale_radius_kpc / critical_surface_density
-    scale_radius = scale_radius_kpc / kpc_per_arcsec
-
-    return kappa_s, scale_radius, radius_at_200
 
 
 def kappa_s_scale_radius_and_core_radius_for_ludlow(

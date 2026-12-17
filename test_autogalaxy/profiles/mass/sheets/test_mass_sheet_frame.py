@@ -528,3 +528,78 @@ def test__jax__model_instance_through_jit_and_reverse_mode_gradient(model_from, 
 
     assert np.isfinite(gradient).all()
     assert gradient == pytest.approx(finite_difference, abs=1.0e-4)
+
+
+def test__physical_profile_list():
+    """
+    The profiles in physical units sum to the physical lens, and give back the stellar mass, M200 and
+    concentration of the halo and stars the frame was built from.
+    """
+    redshifts = {"redshift_object": 0.5, "redshift_source": 1.0}
+
+    stars = ag.lmp.SersicStellarMass(stellar_mass=3.0e11, effective_radius=0.8)
+    halo = ag.mp.gNFWM200Sph(mass_at_200=1.0e13, c200=6.0, inner_slope=1.3)
+
+    theta_ap = 1.2
+    mass_ap = [
+        np.pi
+        * theta_ap
+        * profile.deflections_yx_2d_from(ag.Grid2DIrregular([(0.0, theta_ap)])).array[
+            0, 1
+        ]
+        for profile in (stars, halo)
+    ]
+    total = sum(mass_ap)
+
+    frame = ag.mp.MassSheetFrame(
+        profile_list=[
+            ag.mp.SersicApertureMass(
+                effective_radius=0.8,
+                sersic_index=4.0,
+                mass_ap=mass_ap[0] / total,
+                theta_ap=theta_ap,
+            ),
+            ag.mp.gNFWApertureMassSph(
+                mass_ap=mass_ap[1] / total,
+                inner_slope=1.3,
+                scale_radius=halo.scale_radius,
+                theta_ap=theta_ap,
+            ),
+        ],
+        theta_ap=theta_ap,
+    )
+    # The mass offset which gives the frame the mass of the stars and halo.
+    frame.mass_offset = (total / (np.pi * theta_ap**2) - 1.0) / frame.lambda0
+
+    physical_stars, physical_halo = frame.physical_profile_list
+
+    assert type(physical_stars) is ag.mp.Sersic
+    assert type(physical_halo) is ag.mp.gNFWSph
+
+    grid = ag.Grid2DIrregular([(0.3, 0.5), (1.0, 0.4), (2.0, -1.1)])
+    summed = (
+        physical_stars.deflections_yx_2d_from(grid).array
+        + physical_halo.deflections_yx_2d_from(grid).array
+    )
+
+    assert summed == pytest.approx(
+        frame.physical.deflections_yx_2d_from(grid).array, abs=1e-6
+    )
+    # The aperture mass of the stars comes from their light profile and not from the deflections
+    # used here, which differ from it by the error of the deflections.
+    assert physical_stars.stellar_mass_solar_masses(**redshifts) == pytest.approx(
+        3.0e11, rel=1e-2
+    )
+    assert physical_halo.mass_at_200_solar_masses(**redshifts) == pytest.approx(
+        1.0e13, rel=1e-4
+    )
+    assert physical_halo.concentration(
+        redshift_profile=0.5, redshift_source=1.0
+    ) == pytest.approx(6.0, rel=1e-4)
+
+
+def test__physical_profile_list__profile_without_an_amplitude():
+    frame = ag.mp.MassSheetFrame(profile_list=[ag.mp.PowerLawSph(slope=2.1)])
+
+    with pytest.raises(ag.exc.ProfileException, match="PowerLawSph"):
+        frame.physical_profile_list

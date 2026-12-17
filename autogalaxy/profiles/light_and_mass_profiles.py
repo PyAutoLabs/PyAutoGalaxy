@@ -75,6 +75,27 @@ class SersicApertureMass(
     """
 
 
+class SersicStellarMass(
+    lp.Sersic,
+    mp.SersicStellarMass,
+    LightMassProfile,
+    init_from=(lp.Sersic, mp.SersicStellarMass),
+    signature_from=mp.SersicStellarMass,
+):
+    """
+    The elliptical Sersic light and mass profile, with its mass set by the total stellar mass
+    `stellar_mass` in solar masses instead of by a mass-to-light ratio.
+
+    The `intensity` normalises the light only; it has no effect on the mass.
+
+    Parameters
+    ----------
+    intensity
+        Overall intensity normalisation of the light at the effective radius (electrons per second),
+        which has no effect on the mass.
+    """
+
+
 class Exponential(Sersic, LightMassProfile, fixed={"sersic_index": 1.0}):
     """
     The elliptical Exponential light and mass profile.
