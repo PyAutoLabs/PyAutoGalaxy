@@ -301,12 +301,12 @@ def test__rotating_ellipse_and_multipole_rotates_mass_distribution(m):
 
 
 @pytest.mark.parametrize("m", [1, 3, 4])
-def test__a_m_and_varphi_m_from(m):
-    a_m, varphi_m = multipole_from(
+def test__k_m_and_varphi_m_from(m):
+    k_m, varphi_m = multipole_from(
         m=m, slope=2.0, amplitude=0.03, varphi_m=np.radians(10.0)
-    ).a_m_and_varphi_m_from()
+    ).k_m_and_varphi_m_from()
 
-    assert a_m == pytest.approx(0.03)
+    assert k_m == pytest.approx(0.03)
     assert varphi_m == pytest.approx(10.0)
 
 
@@ -418,7 +418,7 @@ def test__latent_parameters__amplitude_and_angle():
     latent = model.latent_parameters_from(samples)
     columns = dict(zip(latent.names, latent.parameter_array[0]))
 
-    assert columns["a_m"] == pytest.approx(0.03)
+    assert columns["k_m"] == pytest.approx(0.03)
     assert columns["phi_m"] == pytest.approx(10.0)
     assert columns["axis_ratio"] == pytest.approx(2.0 / 3.0)
 

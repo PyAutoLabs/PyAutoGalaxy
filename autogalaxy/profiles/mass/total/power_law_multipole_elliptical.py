@@ -27,7 +27,7 @@ class PowerLawMultipoleElliptical(MassProfile):
 
         \kappa_m(R, \varphi) = \frac{1}{2}
             \left(\frac{\theta_{\rm E}}{R}\right)^{\gamma - 1}
-            a_m \cos\!\bigl(m(\varphi + \phi - \phi_m)\bigr), \qquad
+            k_m \cos\!\bigl(m(\varphi + \phi - \phi_m)\bigr), \qquad
         R = \sqrt{q x^2 + y^2 / q}, \qquad
         \varphi = \arctan\!\frac{y}{q x}
 
@@ -35,12 +35,12 @@ class PowerLawMultipoleElliptical(MassProfile):
     axis ratio, :math:`\varphi` is its eccentric angle, :math:`\phi` is its position angle
     (``angle()``), :math:`\gamma` is the power-law slope and :math:`\theta_{\rm E}` is the Einstein
     radius in the intermediate-axis convention (``einstein_radius_intermediate_from``). The amplitude
-    :math:`a_m` and angle :math:`\phi_m` are parameterised via:
+    :math:`k_m` and angle :math:`\phi_m` are parameterised via:
 
     .. math::
 
         \mathrm{multipole\_comps} =
-            \bigl(a_m \sin(m \phi_m),\, a_m \cos(m \phi_m)\bigr)
+            \bigl(k_m \sin(m \phi_m),\, k_m \cos(m \phi_m)\bigr)
 
     **The angle is referenced to the sky**, counter-clockwise from the positive x-axis, like the angle
     of :class:`PowerLawMultipole`. For a circular profile the components of the two have the same meaning,
@@ -48,7 +48,7 @@ class PowerLawMultipoleElliptical(MassProfile):
     :math:`\phi_m` is the position angle of the major axis plus the eccentric angle of the multipole
     from that axis, :math:`\varphi_m = \phi_m - \phi`, so it is the direction on the sky only along the
     axes of the ellipse. The shape of the contours depends on :math:`\varphi_m`, which
-    ``a_m_and_varphi_m_from`` returns: for ``m=4``, 0 degrees is disky and 45 degrees is boxy.
+    ``k_m_and_varphi_m_from`` returns: for ``m=4``, 0 degrees is disky and 45 degrees is boxy.
 
     The components are not defined relative to the major axis because its direction is ambiguous by 180
     degrees, which reverses an ``m=1`` or ``m=3`` multipole, and is undefined for a circle. With the
@@ -61,12 +61,12 @@ class PowerLawMultipoleElliptical(MassProfile):
     .. math::
 
         \frac{\kappa_m}{\kappa_{\rm PL}} =
-            \frac{a_m \cos\!\bigl(m(\varphi + \phi - \phi_m)\bigr)}{3 - \gamma}
+            \frac{k_m \cos\!\bigl(m(\varphi + \phi - \phi_m)\bigr)}{3 - \gamma}
 
     so a small amplitude changes the radius of an isodensity contour by at most the fraction
-    :math:`a_m / [(3 - \gamma)(\gamma - 1)]`. The total convergence is positive everywhere if the
+    :math:`k_m / [(3 - \gamma)(\gamma - 1)]`. The total convergence is positive everywhere if the
     amplitudes of all multipoles added to the :class:`PowerLaw` satisfy
-    :math:`\sum_m |a_m| < 3 - \gamma`. This is sufficient, and is not checked by the profile.
+    :math:`\sum_m |k_m| < 3 - \gamma`. This is sufficient, and is not checked by the profile.
 
     The convergence of an ``m=4`` multipole can have a non-zero mean in a circle if the ellipse is not
     circular, so this multipole can change the mass enclosed by a circle.
@@ -87,8 +87,8 @@ class PowerLawMultipoleElliptical(MassProfile):
         Logarithmic density slope :math:`\gamma` (shared with the base :class:`PowerLaw`), which must
         satisfy 1 < slope < 3.
     multipole_comps : (float, float)
-        The components :math:`(a_m \sin(m \phi_m),\, a_m \cos(m \phi_m))` that encode the multipole
-        amplitude and angle. ``convert.multipole_comps_from(k_m=a_m, phi_m=phi_m, m=m)`` returns them
+        The components :math:`(k_m \sin(m \phi_m),\, k_m \cos(m \phi_m))` that encode the multipole
+        amplitude and angle. ``convert.multipole_comps_from(k_m=k_m, phi_m=phi_m, m=m)`` returns them
         from an amplitude and an angle in degrees.
     m : int
         Multipole order, which must be 1, 3 or 4.
@@ -98,7 +98,7 @@ class PowerLawMultipoleElliptical(MassProfile):
         The number of angles used to compute the Fourier coefficients, at least 4 * (truncation + 1).
     method : str
         The solver of the deflections and potential, ``"ordinary"`` (a Fourier series) or
-        ``"weighted"`` (a Galerkin solution). They solve the same equations; the convergence does not
+        ``"weighted"`` (a weighted Fourier series). They solve the same equations; the convergence does not
         depend on the choice.
 
     Notes
@@ -147,7 +147,7 @@ class PowerLawMultipoleElliptical(MassProfile):
         (
             "multipole_comps_0",
             "multipole_comps_1",
-        ): convert.elliptical_multipole_a_m_phi_m_dict_from
+        ): convert.multipole_k_m_phi_m_dict_from
     }
 
     def __init__(
@@ -229,7 +229,7 @@ class PowerLawMultipoleElliptical(MassProfile):
 
         return comp_sin * cos - comp_cos * sin, comp_cos * cos + comp_sin * sin
 
-    def a_m_and_varphi_m_from(self, xp=np) -> Tuple[float, float]:
+    def k_m_and_varphi_m_from(self, xp=np) -> Tuple[float, float]:
         """
         The amplitude of the multipole and its eccentric angle from the major axis, in degrees.
 

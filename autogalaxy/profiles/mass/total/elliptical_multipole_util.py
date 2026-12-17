@@ -10,7 +10,7 @@ part in the polar angle:
 - ``OrdinaryFourierMultipole`` projects the angular source on a fixed grid and inverts the Laplacian
   one harmonic at a time;
 - ``WeightedFourierMultipole`` factors a power of the ellipse's angular function out of the angular
-  solution and solves a dense Galerkin system for what remains.
+  solution and solves a dense linear system for the Fourier series of what remains.
 
 For the odd orders, the n = 1 harmonic is resonant at slope 2, where its radial solution becomes
 logarithmic. Both solvers evaluate it with a kernel which is continuous through slope 2.
@@ -120,8 +120,8 @@ class OrdinaryFourierMultipole:
     """
     Ordinary Fourier solver for an elliptical multipole of order m = 1, 3 or 4.
 
-    The amplitudes ``a_cos = a_m * cos(m * varphi_m)`` and ``a_sin = a_m * sin(m * varphi_m)`` refer to
-    the eccentric angle of the ellipse. The truncation and projection grid are static, whereas every
+    The amplitudes ``a_cos = k_m * cos(m * varphi_m)`` and ``a_sin = k_m * sin(m * varphi_m)`` refer to
+    the eccentric angle of the ellipse, where ``k_m`` is called ``a_m`` in ``eplmp``. The truncation and projection grid are static, whereas every
     physical parameter may be traced by JAX. Slopes must satisfy 1 < gamma < 3.
 
     Parameters
@@ -265,8 +265,8 @@ class OrdinaryFourierMultipole:
         )
 
 
-def _galerkin_matrix(n, *, beta, lam, eps, sine, xp):
-    """Pentadiagonal weighted Galerkin matrix in closed form.
+def _weighted_fourier_matrix(n, *, beta, lam, eps, sine, xp):
+    """Pentadiagonal matrix of the weighted Fourier series in closed form.
 
     With s = 1 - eps*cos(2t) the residual operator applied to a basis function
     cos(nt) or sin(nt) is a trigonometric polynomial of degree n+4, so its
@@ -300,14 +300,14 @@ def _galerkin_matrix(n, *, beta, lam, eps, sine, xp):
 
 class WeightedFourierMultipole(OrdinaryFourierMultipole):
     """
-    Weighted Galerkin solver for an elliptical multipole of order m = 1, 3 or 4.
+    Weighted Fourier series solver for an elliptical multipole of order m = 1, 3 or 4.
 
     The odd orders use a bordered solve which imposes a zero circular n = 1 coefficient on the angular
     solution. The removed harmonic is restored with the analytic radial kernel of the ordinary solver,
     which removes the singularity at gamma = 2 without switching algorithms. For m = 4 the scale-free
     convention of the ordinary solver is used (no added shear).
 
-    The truncation counts weighted residual harmonics, not ordinary harmonics. The Galerkin matrix is
+    The truncation counts weighted residual harmonics, not ordinary harmonics. The matrix is
     assembled in closed form (exact for any grid satisfying the constructor check), whereas the
     right-hand sides, the bordered constraint and the restored n = 1 amplitude are discretized on
     ``projection_grid``. Increase both to check convergence over a chosen prior domain.
@@ -316,7 +316,7 @@ class WeightedFourierMultipole(OrdinaryFourierMultipole):
     """
 
     def _sector_coefficients(self, *, m, q, gamma, sine, xp):
-        """Galerkin half of one sector: (coefficients, restored n=1 amplitude)."""
+        """Weighted Fourier series of one sector: (coefficients, restored n=1 amplitude)."""
         start = 1 if m in (1, 3) else (2 if sine else 0)
         n = np.arange(start, self.truncation + 1, 2)
         sample = 2 * xp.pi * xp.arange(self.projection_grid) / self.projection_grid
@@ -332,7 +332,7 @@ class WeightedFourierMultipole(OrdinaryFourierMultipole):
             spectrum = xp.fft.rfft(values) / self.projection_grid
             return weight * (-spectrum[n].imag if sine else spectrum[n].real)
 
-        matrix = _galerkin_matrix(n, beta=beta, lam=lam, eps=eps, sine=sine, xp=xp)
+        matrix = _weighted_fourier_matrix(n, beta=beta, lam=lam, eps=eps, sine=sine, xp=xp)
         scale = xp.sqrt(q * xp.cos(sample) ** 2 + xp.sin(sample) ** 2 / q)
         varphi = xp.arctan2(xp.sin(sample), q * xp.cos(sample))
         source = scale ** (1 - gamma) * (
