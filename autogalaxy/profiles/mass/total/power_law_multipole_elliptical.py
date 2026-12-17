@@ -44,7 +44,7 @@ class PowerLawMultipoleElliptical(MassProfile):
 
     **The angle is referenced to the sky**, counter-clockwise from the positive x-axis, like the angle
     of :class:`PowerLawMultipole`. For a circular profile the components of the two have the same meaning,
-    and for ``m=3`` and ``m=4`` the profiles are identical. For an ellipse,
+    and for ``m=3`` and ``m=4`` their convergence and deflections are identical. For an ellipse,
     :math:`\phi_m` is the position angle of the major axis plus the eccentric angle of the multipole
     from that axis, :math:`\varphi_m = \phi_m - \phi`, so it is the direction on the sky only along the
     axes of the ellipse. The shape of the contours depends on :math:`\varphi_m`, which
@@ -70,6 +70,9 @@ class PowerLawMultipoleElliptical(MassProfile):
 
     The convergence of an ``m=4`` multipole can have a non-zero mean in a circle if the ellipse is not
     circular, so this multipole can change the mass enclosed by a circle.
+
+    Most of the deflection of an ``m=1`` multipole can be reproduced by moving the centre of the mass
+    distribution and the source, so in a model-fit its components are degenerate with ``centre``.
 
     Parameters
     ----------
@@ -336,8 +339,8 @@ class PowerLawMultipoleElliptical(MassProfile):
         """
         Calculate the deflection angles on a grid of (y,x) arc-second coordinates.
 
-        At the centre the deflection tends to a direction-dependent limit (``slope = 2``), diverges or goes to
-        0; by convention it is 0 at exactly the centre (PyAutoGalaxy#769).
+        Depending on ``m`` and ``slope``, the deflection goes to 0, tends to a non-zero limit or diverges
+        towards the centre; by convention it is 0 at exactly the centre (PyAutoGalaxy#769).
 
         Parameters
         ----------
