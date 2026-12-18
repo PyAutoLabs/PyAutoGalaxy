@@ -1,5 +1,6 @@
 from __future__ import division, print_function
 import pytest
+import numpy as np
 
 import autogalaxy as ag
 
@@ -73,3 +74,21 @@ def test__image_2d_from__cartesian_radii_match_transformed_reference_frame(
     assert image.array == pytest.approx(
         image_via_transformed_grid.array, rel=2.0e-12, abs=2.0e-12
     )
+
+
+def test__elliptical_effective_radius():
+    sersic = ag.lp.Sersic(ell_comps=(0.2, 0.1), effective_radius=1.0)
+
+    axis_ratio = sersic.axis_ratio()
+
+    assert sersic.elliptical_effective_radius == pytest.approx(
+        1.0 / np.sqrt(axis_ratio), 1.0e-6
+    )
+    assert sersic.elliptical_effective_radius == pytest.approx(
+        ag.mp.Sersic(ell_comps=(0.2, 0.1), effective_radius=1.0).elliptical_effective_radius,
+        1.0e-6,
+    )
+
+    sersic = ag.lp.SersicSph(effective_radius=2.0)
+
+    assert sersic.elliptical_effective_radius == pytest.approx(2.0, 1.0e-6)
