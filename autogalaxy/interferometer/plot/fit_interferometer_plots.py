@@ -54,6 +54,8 @@ def _subplot_natural(
             use_log10=use_log10 if i < 2 else False,
             cb_unit=cb_unit_interferometer_dirty(),
             ax=axes_flat[i],
+            north_arrow=i == 0,
+            sky_frame=fit.dataset.sky_frame,
         )
 
     tight_layout()
@@ -195,6 +197,8 @@ def subplot_fit_dirty_images(
             use_log10=use_log10,
             cb_unit=cb_unit,
             ax=axes_flat[i],
+            north_arrow=i == 0,
+            sky_frame=fit.dataset.sky_frame,
         )
 
     tight_layout()
@@ -263,6 +267,8 @@ def subplot_fit_real_space(
                 use_log10=use_log10,
                 cb_unit=cb_unit_interferometer_dirty(),
                 ax=axes_flat[i],
+                north_arrow=i == 0,
+                sky_frame=fit.dataset.sky_frame,
             )
         tight_layout()
         _save_subplot(fig, output_path, "fit_real_space", output_format)

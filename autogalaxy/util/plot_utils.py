@@ -200,6 +200,8 @@ def plot_array(
     ax=None,
     arcsec_after_decimal=None,
     stretch=None,
+    north_arrow=False,
+    sky_frame=None,
 ):
     """Plot an autoarray ``Array2D`` to file or onto an existing ``Axes``.
 
@@ -255,6 +257,13 @@ def plot_array(
         the decimal point (``3.″8``) instead of suffixing it (``3.8"``); when
         ``False`` the suffix form is forced.  ``None`` (the default) reads the
         config.
+    north_arrow : bool
+        Ask for a north (N) and east (E) arrow. Set it only on a panel of the data itself (never a model,
+        residual or source-plane panel). It is drawn only when the data's sky frame is ``"north_up"`` and the
+        ``general.north_arrow`` config switch is on (see ``autoarray.plot.plot_array``).
+    sky_frame : str or None
+        The sky frame of *array*. ``None`` reads it from the array (its header, else its mask). Pass it when the
+        frame is held elsewhere, e.g. an interferometer dataset's ``sky_frame`` for its dirty image.
     """
     from autoarray.plot import plot_array as _aa_plot_array
 
@@ -294,6 +303,8 @@ def plot_array(
         stretch=stretch,
         cb_unit=cb_unit,
         arcsec_after_decimal=arcsec_after_decimal,
+        north_arrow=north_arrow,
+        sky_frame=sky_frame,
         output_path=_output_path,
         output_filename=output_filename,
         output_format=output_format,
