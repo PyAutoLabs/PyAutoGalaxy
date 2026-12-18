@@ -28,6 +28,8 @@ depend on the value of any parameter under `jax.jit`).
 
 from typing import Dict, Hashable, List, Optional, Sequence, Tuple
 
+import numpy as np
+
 import autofit as af
 import autoarray as aa
 
@@ -133,6 +135,42 @@ def _galaxy_path_prior_dict_from(dataset_model) -> Dict[Tuple, af.Prior]:
     return path_prior_dict
 
 
+def _check_reference_transform_is_identity(reference_dataset_model, reference_index: int):
+    """
+    Raise an `AnalysisException` if the reference dataset's fixed `dataset_model` grid transform is not the identity
+    (rule R5.1).
+
+    The reference dataset defines the frame every other dataset is registered to, so its grid is used as it is: a
+    zero offset, a zero rotation and no linear map. Its free transform priors are rejected before this is called, so
+    the values read here are the fixed ones.
+    """
+    if reference_dataset_model is None:
+        return
+
+    grid_offset = getattr(reference_dataset_model, "grid_offset", (0.0, 0.0))
+    grid_rotation_angle = getattr(reference_dataset_model, "grid_rotation_angle", 0.0)
+    grid_linear_map = getattr(reference_dataset_model, "grid_linear_map", None)
+
+    try:
+        offset = np.asarray(tuple(grid_offset), dtype=float)
+        angle = float(grid_rotation_angle)
+    except (TypeError, ValueError):
+        return
+
+    linear_map_is_identity = grid_linear_map is None or np.allclose(
+        np.asarray(grid_linear_map, dtype=float), np.eye(2)
+    )
+
+    if not np.allclose(offset, 0.0) or angle != 0.0 or not linear_map_is_identity:
+        raise exc.AnalysisException(
+            f"The reference dataset (reference_index={reference_index}) has a fixed dataset_model grid transform "
+            f"which is not the identity (grid_offset={tuple(offset)}, grid_rotation_angle={angle}, "
+            f"grid_linear_map={grid_linear_map}). The reference dataset defines the frame every other dataset is "
+            f"registered to, so its transform must be fixed at the identity: zero offset, zero rotation and no "
+            f"linear map (rule R5.1)."
+        )
+
+
 def joint_model_check(
     model, band_list: Optional[Sequence[Hashable]] = None, reference_index: int = 0
 ):
@@ -174,6 +212,11 @@ def joint_model_check(
                 f"grid_linear_map) must be fixed. Fix it (e.g. at its default) and give the other datasets free "
                 f"offsets instead (rule R5.1)."
             )
+
+    _check_reference_transform_is_identity(
+        reference_dataset_model=reference_dataset_model,
+        reference_index=reference_index,
+    )
 
     path_prior_dict_list = [
         _galaxy_path_prior_dict_from(dataset_model)

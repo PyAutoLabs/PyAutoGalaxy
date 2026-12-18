@@ -523,6 +523,17 @@ def test__r5_1__free_reference_offset_raises():
     ag.imaging.model.joint.joint_model_check(model=_joint_model(_base_model(), total=2))
 
 
+def test__r5_1__fixed_reference_transform_not_identity_raises():
+    model = _joint_model(_base_model(), total=2, offsets=False)
+    model.datasets[0].dataset_model.grid_offset = (0.05, 0.0)
+
+    with pytest.raises(ag.exc.AnalysisException) as error:
+        ag.imaging.model.joint.joint_model_check(model=model)
+
+    assert "identity" in str(error.value)
+    assert "R5.1" in str(error.value)
+
+
 def test__r5_2__unshared_prior_within_a_band_raises():
     base = _base_model()
     model = _joint_model(base, total=3)
