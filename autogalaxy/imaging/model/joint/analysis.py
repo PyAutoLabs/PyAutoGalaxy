@@ -191,6 +191,7 @@ class AnalysisImagingJoint(AnalysisDataset):
         self.dataset_list = dataset_list
         self.adapt_images_list = adapt_images_list
         self.reference_index = reference_index
+        self._mask_footprint_checked = False
         self.solve_plan = None
 
     @property
@@ -390,7 +391,7 @@ class AnalysisImagingJoint(AnalysisDataset):
             dataset_model_list.append(dataset_model)
             adapt_images_list.append(adapt_images)
 
-        return FitImagingJoint(
+        fit = FitImagingJoint(
             dataset_list=self.dataset_list,
             galaxies_list=galaxies_list,
             dataset_model_list=dataset_model_list,
@@ -400,7 +401,12 @@ class AnalysisImagingJoint(AnalysisDataset):
             settings=self.settings,
             xp=self._xp,
             preloads=preloads,
+            check_mask_footprint=not self._mask_footprint_checked,
         )
+
+        self._mask_footprint_checked = True
+
+        return fit
 
     @staticmethod
     def _register_fit_imaging_joint_pytrees() -> None:

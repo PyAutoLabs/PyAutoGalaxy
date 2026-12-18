@@ -46,6 +46,7 @@ class FitImagingJoint:
         settings: aa.Settings = None,
         xp=np,
         preloads: Optional[aa.PreloadsImaging] = None,
+        check_mask_footprint: bool = True,
     ):
         """
         Fits several imaging datasets with galaxies, solving the linear parameters (linear light profile intensities,
@@ -105,6 +106,9 @@ class FitImagingJoint:
         preloads
             A mesh computed elsewhere (`source_plane_mesh_grid` and `image_plane_mesh_grid`, lists with one grid per
             pixelization, relocated), used in place of the reference dataset's.
+        check_mask_footprint
+            Whether to warn when a dataset's mask extends beyond the reference dataset's. It is a dense distance
+            computation, so `AnalysisImagingJoint` runs it on its first fit only, not on every likelihood call.
         """
         total_datasets = len(dataset_list)
 
@@ -159,7 +163,7 @@ class FitImagingJoint:
 
         check_mesh_family(self.galaxies_list)
 
-        if not self.use_jax and total_datasets > 1:
+        if check_mask_footprint and not self.use_jax and total_datasets > 1:
             self._warn_if_mask_extends_beyond_reference()
 
     @property

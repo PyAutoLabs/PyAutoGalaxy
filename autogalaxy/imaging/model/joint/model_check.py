@@ -135,7 +135,9 @@ def _galaxy_path_prior_dict_from(dataset_model) -> Dict[Tuple, af.Prior]:
     return path_prior_dict
 
 
-def _check_reference_transform_is_identity(reference_dataset_model, reference_index: int):
+def _check_reference_transform_is_identity(
+    reference_dataset_model, reference_index: int
+):
     """
     Raise an `AnalysisException` if the reference dataset's fixed `dataset_model` grid transform is not the identity
     (rule R5.1).
