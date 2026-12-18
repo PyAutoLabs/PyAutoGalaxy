@@ -87,27 +87,6 @@ class SersicGradient(AbstractSersic):
             * self.image_2d_via_radii_from(grid_radius, xp=xp)
         )
 
-    def decompose_convergence_via_mge(self, **kwargs):
-        radii_min = self.effective_radius / 100.0
-        radii_max = self.effective_radius * 20.0
-
-        def sersic_gradient_2D(r):
-            return (
-                self.convergence_amplitude()
-                * ((r / self.effective_radius) ** -self.mass_to_light_gradient)
-                * radial.sersic(
-                    radii=r,
-                    effective_radius=self.effective_radius,
-                    sersic_index=self.sersic_index,
-                    sersic_constant=self.sersic_constant,
-                    xp=np,
-                )
-            )
-
-        return self._decompose_convergence_via_mge(
-            func=sersic_gradient_2D, radii_min=radii_min, radii_max=radii_max
-        )
-
     def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:
         """
         The convergence is decomposed into CSEs fitted to the Sersic function times the
