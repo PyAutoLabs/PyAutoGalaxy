@@ -388,3 +388,15 @@ def test__jax_jit__free_gradient_likelihood_matches_numpy(mass_to_light_gradient
 
     assert np.isfinite(float(log_likelihood_jax))
     assert float(log_likelihood_jax) == pytest.approx(log_likelihood_np, rel=1.0e-3)
+
+
+def test__no_broken_decompose_convergence_via_mge():
+    """
+    `SersicGradient` once defined `decompose_convergence_via_mge`, which called a
+    method no class defines and always raised `AttributeError` (PyAutoGalaxy#890).
+    It had no caller and was removed; the profile decomposes via `cse_spec`.
+    """
+    profile = ag.mp.SersicGradient()
+
+    assert not hasattr(profile, "decompose_convergence_via_mge")
+    assert not hasattr(profile, "_decompose_convergence_via_mge")
