@@ -82,6 +82,10 @@ from .operate.mass_budget import kappa_s_for_mass_from
 from .operate.mass_budget import mass_to_light_ratio_for_mass_from
 from .imaging.fit_imaging import FitImaging
 from .imaging.model.analysis import AnalysisImaging
+from .imaging.model.joint.analysis import AnalysisImagingJoint
+from .imaging.model.joint.fit import FitImagingJoint
+from .imaging.model.joint.result import ResultImagingJoint
+from .imaging.model.joint.visualizer import VisualizerImagingJoint
 from autofit import Latent
 from .imaging.model.latent import LatentGalaxy
 from .imaging.simulator import SimulatorImaging

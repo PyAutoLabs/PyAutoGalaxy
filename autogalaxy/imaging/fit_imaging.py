@@ -43,6 +43,8 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         adapt_images: Optional[AdaptImages] = None,
         settings: aa.Settings = None,
         xp=np,
+        preloads: Optional[aa.PreloadsImaging] = None,
+        inversion: Optional[aa.AbstractInversion] = None,
     ):
         """
         Fits an imaging dataset using a list of galaxies.
@@ -81,6 +83,15 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
             reconstructed galaxy's morphology.
         settings
             Settings controlling how an inversion is fitted for example which linear algebra formalism is used.
+        preloads
+            Quantities computed once and shared with other fits, passed to `GalaxiesToInversion` (e.g. the
+            pixelization mesh of a reference dataset, which `FitImagingJoint` shares between datasets). `None` (the
+            default) changes nothing.
+        inversion
+            An inversion used in place of the one this fit would compute. `FitImagingJoint` passes the view of the
+            joint inversion for this dataset (`aa.InversionJointView`), so the model data, residuals and galaxy
+            images use the joint solution. The `log_evidence` of such a fit raises, because its regularization and
+            log determinant terms belong to the joint fit (`FitImagingJoint.log_evidence`).
         """
 
         self.galaxies = Galaxies(galaxies=galaxies)
@@ -99,6 +110,8 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
 
         self.adapt_images = adapt_images
         self.settings = settings or aa.Settings()
+        self.preloads = preloads
+        self._inversion = inversion
 
     @functools.cached_property
     def blurred_image(self) -> aa.Array2D:
@@ -154,6 +167,7 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
             adapt_images=self.adapt_images,
             settings=self.settings,
             xp=self._xp,
+            preloads=self.preloads,
         )
 
     @cached_property
@@ -165,7 +179,11 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
 
         The data passed to this function is the dataset's image with all light profile images of the galaxies subtracted,
         ensuring that the inversion only fits the data with ordinary light profiles subtracted.
+
+        If an `inversion` was passed to the fit (e.g. the view of a joint inversion), it is returned instead.
         """
+        if self._inversion is not None:
+            return self._inversion
 
         if self.perform_inversion:
             return self.galaxies_to_inversion.inversion

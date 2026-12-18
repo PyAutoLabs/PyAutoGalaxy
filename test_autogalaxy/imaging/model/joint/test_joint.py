@@ -1,0 +1,828 @@
+"""
+Joint fits of several imaging datasets (`FitImagingJoint`, `AnalysisImagingJoint`).
+
+The witnesses:
+
+- one dataset: the joint analysis returns the figure of merit of `AnalysisImaging` (numpy and JAX);
+- three exposures: the joint fit equals one inversion of the stacked mapping matrices of the same mappers;
+- two bands: the joint fit equals the sum of separate fits on the shared, once-relocated mesh;
+- R5.1 / R5.2 violations, mismatched meshes, a per-dataset `log_evidence` and a rectangular mesh raise;
+- the solve plan holds no arrays and a jitted likelihood does not retrace;
+- the visualizer writes its figures.
+"""
+
+import warnings
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import autofit as af
+import autoarray as aa
+import autogalaxy as ag
+
+from autoarray.fit import fit_util
+from autoarray.inversion.inversion.imaging.mapping import InversionImagingMapping
+
+PIXEL_SCALE = 0.2
+SHAPE = (13, 13)
+
+# The mapping formalism (no lazily built sparse operator), so children can be compared with a stacked mapping matrix,
+# and border relocation on, so the mesh is relocated once against the reference border.
+SETTINGS = aa.Settings(lazy_sparse_operator="off", use_border_relocator=True)
+
+OFFSETS = [(0.0, 0.0), (0.03, -0.05), (-0.07, 0.02)]
+
+SOURCE_PATH = "galaxies.source"
+
+
+# ===================================================================
+# Datasets and models
+# ===================================================================
+
+
+def _imaging(seed=0, sigma=0.15, radius=1.0, noise=0.1):
+    """
+    A small imaging dataset whose data, noise map, PSF and mask differ from one `seed` / input to the next.
+    """
+    rng = np.random.default_rng(seed)
+
+    grid = aa.Grid2D.uniform(shape_native=SHAPE, pixel_scales=PIXEL_SCALE)
+    y, x = np.asarray(grid.array).T
+
+    image = 3.0 * np.exp(-0.5 * ((y - 0.1) ** 2 + (x + 0.1) ** 2) / 0.4**2)
+    noise_map = noise * rng.uniform(0.8, 1.2, size=image.size)
+
+    dataset = aa.Imaging(
+        data=aa.Array2D.no_mask(
+            values=image + rng.normal(0.0, noise_map),
+            shape_native=SHAPE,
+            pixel_scales=PIXEL_SCALE,
+        ),
+        noise_map=aa.Array2D.no_mask(
+            values=noise_map, shape_native=SHAPE, pixel_scales=PIXEL_SCALE
+        ),
+        psf=aa.Convolver.from_gaussian(
+            shape_native=(3, 3), pixel_scales=PIXEL_SCALE, sigma=sigma, normalize=True
+        ),
+        over_sample_size_lp=1,
+        over_sample_size_pixelization=1,
+    )
+
+    return dataset.apply_mask(
+        mask=aa.Mask2D.circular(
+            shape_native=SHAPE, pixel_scales=PIXEL_SCALE, radius=radius
+        )
+    )
+
+
+def _dataset_list():
+    return [
+        _imaging(seed=0, sigma=0.15, radius=1.0, noise=0.1),
+        _imaging(seed=1, sigma=0.2, radius=1.0, noise=0.15),
+        _imaging(seed=2, sigma=0.25, radius=1.0, noise=0.12),
+    ]
+
+
+def _mesh_grid(dataset):
+    return ag.image_mesh.Overlay(shape=(5, 5)).image_plane_mesh_grid_from(
+        mask=dataset.mask
+    )
+
+
+def _adapt_images(dataset):
+    return ag.AdaptImages(
+        galaxy_name_image_plane_mesh_grid_dict={SOURCE_PATH: _mesh_grid(dataset)}
+    )
+
+
+def _base_model(kind="pixelized", mesh=None, regularization=ag.reg.Constant):
+    """
+    The model of one dataset: a linear light profile and, for `kind="pixelized"`, a Delaunay source.
+    """
+    galaxies = {}
+
+    if kind in ("pixelized", "linear"):
+        galaxies["lens"] = af.Model(
+            ag.Galaxy, redshift=0.5, bulge=af.Model(ag.lp_linear.Sersic)
+        )
+    elif kind == "parametric":
+        galaxies["lens"] = af.Model(
+            ag.Galaxy, redshift=0.5, bulge=af.Model(ag.lp.Sersic)
+        )
+
+    if kind == "pixelized":
+        galaxies["source"] = af.Model(
+            ag.Galaxy,
+            redshift=0.5,
+            pixelization=af.Model(
+                ag.Pixelization,
+                mesh=mesh if mesh is not None else ag.mesh.Delaunay(pixels=21),
+                regularization=regularization,
+            ),
+        )
+
+    return af.Collection(
+        galaxies=af.Collection(**galaxies), dataset_model=af.Model(aa.DatasetModel)
+    )
+
+
+def _joint_model(base, total, offsets=True):
+    per_dataset = [base.copy() for _ in range(total)]
+
+    if offsets:
+        for index in range(1, total):
+            per_dataset[index].dataset_model.grid_offset.grid_offset_0 = (
+                af.UniformPrior(lower_limit=-0.1, upper_limit=0.1)
+            )
+
+    return af.Collection(datasets=af.Collection(*per_dataset))
+
+
+def _galaxies(regularization_coefficient=1.0, with_light=True, mesh=None):
+    pixelization = ag.Pixelization(
+        mesh=mesh if mesh is not None else ag.mesh.Delaunay(pixels=21),
+        regularization=ag.reg.Constant(coefficient=regularization_coefficient),
+    )
+
+    source = ag.Galaxy(redshift=0.5, pixelization=pixelization)
+
+    if not with_light:
+        return [source], source
+
+    lens = ag.Galaxy(
+        redshift=0.5,
+        bulge=ag.lp_linear.Sersic(centre=(0.1, -0.1), effective_radius=0.5),
+    )
+
+    return [lens, source], source
+
+
+def _fit_joint(dataset_list, galaxies, source, solve_plan=None, **kwargs):
+    adapt_images = ag.AdaptImages(
+        galaxy_image_plane_mesh_grid_dict={source: _mesh_grid(dataset_list[0])}
+    )
+
+    return ag.FitImagingJoint(
+        dataset_list=dataset_list,
+        galaxies_list=[galaxies] * len(dataset_list),
+        dataset_model_list=[aa.DatasetModel(grid_offset=offset) for offset in OFFSETS][
+            : len(dataset_list)
+        ],
+        adapt_images_list=[adapt_images] + [None] * (len(dataset_list) - 1),
+        solve_plan=solve_plan,
+        settings=SETTINGS,
+        **kwargs,
+    )
+
+
+def _rel(value, expected):
+    value, expected = np.asarray(value), np.asarray(expected)
+    return float(np.max(np.abs(value - expected)) / np.max(np.abs(expected)))
+
+
+# ===================================================================
+# 1. One dataset equals `AnalysisImaging`
+# ===================================================================
+
+
+@pytest.mark.parametrize("kind", ["pixelized", "linear", "parametric"])
+def test__one_dataset__equals_analysis_imaging(kind):
+    dataset = _imaging()
+    adapt_images = _adapt_images(dataset) if kind == "pixelized" else None
+
+    base = _base_model(kind=kind)
+    model = _joint_model(base, total=1)
+
+    single = ag.AnalysisImaging(
+        dataset=dataset, adapt_images=adapt_images, settings=SETTINGS, use_jax=False
+    )
+    joint = ag.AnalysisImagingJoint(
+        dataset_list=[dataset],
+        adapt_images_list=[adapt_images],
+        settings=SETTINGS,
+        use_jax=False,
+    )
+    joint.modify_before_fit(paths=None, model=model)
+
+    instance = model.instance_from_prior_medians()
+
+    expected = single.log_likelihood_function(instance=instance.datasets[0])
+    value = joint.log_likelihood_function(instance=instance)
+
+    assert _rel(value, expected) <= 1.0e-10
+
+
+def test__one_dataset__jax__equals_analysis_imaging():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    dataset = _imaging()
+    adapt_images = _adapt_images(dataset)
+
+    # `Constant` builds Delaunay neighbours with scipy, which JAX cannot trace; the split scheme can.
+    base = _base_model(regularization=ag.reg.ConstantSplit)
+    model = _joint_model(base, total=1)
+    single_model = model.datasets[0]
+
+    single = ag.AnalysisImaging(
+        dataset=dataset, adapt_images=adapt_images, settings=SETTINGS, use_jax=True
+    )
+    joint = ag.AnalysisImagingJoint(
+        dataset_list=[dataset],
+        adapt_images_list=[adapt_images],
+        settings=SETTINGS,
+        use_jax=True,
+    )
+    joint.modify_before_fit(paths=None, model=model)
+
+    vector = jnp.asarray(model.physical_values_from_prior_medians)
+
+    expected = jax.jit(
+        lambda v: single.log_likelihood_function(
+            single_model.instance_from_vector(vector=v, xp=jnp)
+        )
+    )(vector)
+    value = jax.jit(
+        lambda v: joint.log_likelihood_function(
+            model.instance_from_vector(vector=v, xp=jnp)
+        )
+    )(vector)
+
+    assert _rel(value, expected) <= 1.0e-8
+
+
+# ===================================================================
+# 2. Three exposures equal the stacked mapping matrix
+# ===================================================================
+
+
+class _Stacked(InversionImagingMapping):
+    """
+    One mapping inversion of the data of many: their operated mapping matrices stacked row-wise.
+    """
+
+    def __init__(self, inversion_list, settings):
+        def stacked(name):
+            values = np.concatenate(
+                [np.asarray(getattr(inv, name).array) for inv in inversion_list]
+            )
+            return aa.Array2D.no_mask(
+                values=values, shape_native=(len(values), 1), pixel_scales=1.0
+            )
+
+        super().__init__(
+            dataset=aa.DatasetInterface(
+                data=stacked("data"), noise_map=stacked("noise_map")
+            ),
+            linear_obj_list=inversion_list[0].linear_obj_list,
+            settings=settings,
+        )
+
+        self._operated_mapping_matrix_list = [
+            np.vstack(matrices)
+            for matrices in zip(
+                *[inv.operated_mapping_matrix_list for inv in inversion_list]
+            )
+        ]
+
+    @property
+    def operated_mapping_matrix_list(self):
+        return self._operated_mapping_matrix_list
+
+
+def test__three_exposures__equal_stacked_mapping_matrix():
+    dataset_list = _dataset_list()
+    galaxies, source = _galaxies()
+
+    fit = _fit_joint(dataset_list, galaxies, source)
+
+    assert [route.name for route in fit.solve_plan.route_list] == ["summed"]
+
+    inversion_list = fit.inversion.inversion_list
+
+    for inversion in inversion_list:
+        assert type(inversion) is InversionImagingMapping
+
+    # Every dataset maps onto the one relocated mesh.
+    mesh_list = [
+        inversion.cls_list_from(cls=aa.Mapper)[0].source_plane_mesh_grid
+        for inversion in inversion_list
+    ]
+    assert all(mesh is mesh_list[0] for mesh in mesh_list)
+
+    stacked = _Stacked(inversion_list=inversion_list, settings=SETTINGS)
+
+    model = stacked.operated_mapping_matrix @ stacked.reconstruction
+    chi_squared = np.sum(
+        ((np.asarray(stacked.data.array) - model) / np.asarray(stacked.noise_map.array))
+        ** 2
+    )
+    noise_normalization = np.sum(
+        np.log(2.0 * np.pi * np.asarray(stacked.noise_map.array) ** 2)
+    )
+
+    expected = fit_util.log_evidence_from(
+        chi_squared=chi_squared,
+        regularization_term=stacked.regularization_term,
+        log_curvature_regularization_term=stacked.log_det_curvature_reg_matrix_term,
+        log_regularization_term=stacked.log_det_regularization_matrix_term,
+        noise_normalization=noise_normalization,
+    )
+
+    assert _rel(fit.inversion.reconstruction, stacked.reconstruction) <= 1.0e-10
+    assert _rel(fit.log_evidence, expected) <= 1.0e-10
+    assert fit.figure_of_merit == fit.log_evidence
+
+    # Each dataset's fit uses the joint solution.
+    for single_fit, view in zip(fit.fit_list, fit.inversion.inversion_view_list):
+        assert single_fit.inversion is view
+
+    assert fit.chi_squared == pytest.approx(chi_squared, rel=1.0e-10)
+
+    assert set(fit.source_reconstruction_dict) == {0}
+    assert fit.source_reconstruction_dict[0].shape == (21,)
+
+
+def test__three_exposures__keys_follow_each_inversion():
+    """
+    The keys of the plan built from the model follow the order of every dataset's `linear_obj_list`, for galaxies
+    with linear light profiles, a `Basis` and a pixelization.
+    """
+    dataset_list = _dataset_list()
+
+    lens = af.Model(
+        ag.Galaxy,
+        redshift=0.5,
+        bulge=af.Model(ag.lp_linear.Sersic),
+        disk=af.Model(ag.lp_linear.Exponential),
+    )
+    satellite = af.Model(
+        ag.Galaxy,
+        redshift=0.5,
+        bulge=af.Model(
+            ag.lp_basis.Basis,
+            profile_list=[
+                ag.lp_linear.Gaussian(sigma=0.3),
+                ag.lp_linear.Gaussian(sigma=0.6),
+            ],
+        ),
+    )
+    source = af.Model(
+        ag.Galaxy,
+        redshift=0.5,
+        pixelization=af.Model(
+            ag.Pixelization,
+            mesh=ag.mesh.Delaunay(pixels=21),
+            regularization=ag.reg.Constant,
+        ),
+    )
+
+    base = af.Collection(
+        galaxies=af.Collection(lens=lens, source=source, satellite=satellite),
+        dataset_model=af.Model(aa.DatasetModel),
+    )
+    model = _joint_model(base, total=3)
+
+    adapt_images = _adapt_images(dataset_list[0])
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=dataset_list,
+        adapt_images_list=[adapt_images, None, None],
+        settings=SETTINGS,
+        use_jax=False,
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+
+    instance = model.instance_from_prior_medians()
+    fit = analysis.fit_from(instance=instance)
+
+    for key_list, single_fit, dataset_instance in zip(
+        analysis.solve_plan.key_list_list, fit.fit_list, instance.datasets
+    ):
+        path_by_id = {
+            id(galaxy): tuple(path)
+            for path, galaxy in dataset_instance.path_instance_tuples_for_class(
+                ag.Galaxy
+            )
+        }
+
+        view = single_fit.inversion
+
+        assert len(key_list) == len(view.linear_obj_list) == 4
+
+        for key, linear_obj in zip(key_list, view.linear_obj_list):
+            galaxy = view.linear_obj_galaxy_dict[linear_obj]
+
+            assert key[1] == path_by_id[id(galaxy)]
+            assert isinstance(linear_obj, aa.Mapper) == (
+                key[1] == ("galaxies", "source")
+            )
+
+        assert [key[1:] for key in key_list] == [
+            (("galaxies", "lens"), 0),
+            (("galaxies", "lens"), 1),
+            (("galaxies", "satellite"), 0),
+            (("galaxies", "source"), 0),
+        ]
+
+    assert np.isfinite(fit.figure_of_merit)
+
+
+# ===================================================================
+# 3. Two bands equal separate fits on the shared mesh
+# ===================================================================
+
+
+def test__two_bands__equal_sum_of_separate_fits_on_shared_mesh():
+    dataset_list = _dataset_list()
+
+    galaxies_a, source_a = _galaxies(regularization_coefficient=1.0)
+    galaxies_b, source_b = _galaxies(regularization_coefficient=3.0)
+
+    galaxies_list = [galaxies_a, galaxies_a, galaxies_b]
+    dataset_model_list = [aa.DatasetModel(grid_offset=offset) for offset in OFFSETS]
+    adapt_images_list = [
+        ag.AdaptImages(
+            galaxy_image_plane_mesh_grid_dict={source_a: _mesh_grid(dataset_list[0])}
+        ),
+        None,
+        None,
+    ]
+
+    solve_plan = (
+        ag.imaging.model.joint.model_check.joint_solve_plan_via_key_list_list_from(
+            key_list_list=[
+                [("a", 0, 0), ("a", 1, 0)],
+                [("a", 0, 0), ("a", 1, 0)],
+                [("b", 0, 0), ("b", 1, 0)],
+            ],
+            band_list=["a", "a", "b"],
+        )
+    )
+
+    fit = ag.FitImagingJoint(
+        dataset_list=dataset_list,
+        galaxies_list=galaxies_list,
+        dataset_model_list=dataset_model_list,
+        adapt_images_list=adapt_images_list,
+        solve_plan=solve_plan,
+        settings=SETTINGS,
+    )
+
+    assert [route.name for route in solve_plan.route_list] == [
+        "independent",
+        "independent",
+    ]
+
+    preloads = fit.reference_preloads
+
+    band_a = ag.FitImagingJoint(
+        dataset_list=dataset_list[:2],
+        galaxies_list=galaxies_list[:2],
+        dataset_model_list=dataset_model_list[:2],
+        adapt_images_list=adapt_images_list[:2],
+        settings=SETTINGS,
+        preloads=preloads,
+    )
+    band_b = ag.FitImaging(
+        dataset=dataset_list[2],
+        galaxies=galaxies_b,
+        dataset_model=dataset_model_list[2],
+        settings=SETTINGS,
+        preloads=preloads,
+    )
+
+    assert band_a.reference_preloads is preloads
+
+    expected = band_a.log_evidence + band_b.log_evidence
+
+    assert _rel(fit.log_evidence, expected) <= 1.0e-10
+    assert set(fit.source_reconstruction_dict) == {"a", "b"}
+
+
+# ===================================================================
+# 4. Errors
+# ===================================================================
+
+
+def test__r5_1__free_reference_offset_raises():
+    base = _base_model()
+    model = _joint_model(base, total=2, offsets=False)
+    model.datasets[0].dataset_model.grid_offset.grid_offset_1 = af.UniformPrior(
+        lower_limit=-0.1, upper_limit=0.1
+    )
+
+    with pytest.raises(ag.exc.AnalysisException) as error:
+        ag.imaging.model.joint.joint_model_check(model=model)
+
+    assert "datasets.0.dataset_model.grid_offset.grid_offset_1" in str(error.value)
+    assert "R5.1" in str(error.value)
+
+    # A free offset of another dataset is allowed.
+    ag.imaging.model.joint.joint_model_check(model=_joint_model(_base_model(), total=2))
+
+
+def test__r5_2__unshared_prior_within_a_band_raises():
+    base = _base_model()
+    model = _joint_model(base, total=3)
+    model.datasets[2].galaxies.source.pixelization.regularization.coefficient = (
+        af.LogUniformPrior(lower_limit=1.0e-3, upper_limit=1.0e3)
+    )
+
+    with pytest.raises(ag.exc.AnalysisException) as error:
+        ag.imaging.model.joint.joint_model_check(model=model)
+
+    message = str(error.value)
+
+    assert "galaxies.source.pixelization.regularization.coefficient" in message
+    assert "datasets 0 (band 0) and 2" in message
+    assert "R5.2" in message
+
+    # Different bands may have different regularization and light priors.
+    ag.imaging.model.joint.joint_model_check(model=model, band_list=[0, 0, 1])
+
+
+def test__r5_2__unshared_light_prior_raises_naming_the_path():
+    base = _base_model()
+    model = _joint_model(base, total=2)
+    model.datasets[1].galaxies.lens.bulge.sersic_index = af.UniformPrior(
+        lower_limit=1.0, upper_limit=4.0
+    )
+
+    with pytest.raises(ag.exc.AnalysisException) as error:
+        analysis = ag.AnalysisImagingJoint(
+            dataset_list=_dataset_list()[:2], settings=SETTINGS, use_jax=False
+        )
+        analysis.modify_before_fit(paths=None, model=model)
+
+    assert "galaxies.lens.bulge.sersic_index" in str(error.value)
+
+
+def test__mismatched_meshes_raise():
+    """
+    Two datasets which build their own (separately relocated) mesh cannot be combined.
+    """
+    dataset_list = _dataset_list()[:2]
+    galaxies, source = _galaxies()
+
+    # Each dataset builds and relocates its own mesh, as separate `FitImaging` objects do.
+    inversion_list = [
+        ag.FitImaging(
+            dataset=dataset,
+            galaxies=galaxies,
+            adapt_images=ag.AdaptImages(
+                galaxy_image_plane_mesh_grid_dict={source: _mesh_grid(dataset)}
+            ),
+            dataset_model=aa.DatasetModel(grid_offset=offset),
+            settings=SETTINGS,
+        ).inversion
+        for dataset, offset in zip(dataset_list, OFFSETS)
+    ]
+
+    fit = _fit_joint(dataset_list, galaxies, source)
+
+    with pytest.raises(aa.exc.InversionException) as error:
+        aa.JointInversion(inversion_list=inversion_list, plan=fit.solve_plan)
+
+    assert "same source-plane mesh" in str(error.value)
+
+
+def test__per_dataset_log_evidence_raises_pointing_to_the_joint_fit():
+    dataset_list = _dataset_list()
+    galaxies, source = _galaxies()
+
+    fit = _fit_joint(dataset_list, galaxies, source)
+
+    with pytest.raises(aa.exc.InversionException) as error:
+        fit.fit_list[1].log_evidence
+
+    assert "FitImagingJoint.log_evidence" in str(error.value)
+
+    # The quantities a single dataset does have use the joint solution.
+    assert np.isfinite(fit.fit_list[1].chi_squared)
+
+
+def test__rectangular_mesh_raises():
+    dataset_list = _dataset_list()[:2]
+    galaxies, source = _galaxies(mesh=ag.mesh.RectangularUniform(shape=(3, 3)))
+
+    with pytest.raises(aa.exc.MeshException) as error:
+        ag.FitImagingJoint(
+            dataset_list=dataset_list,
+            galaxies_list=[galaxies, galaxies],
+            settings=SETTINGS,
+        )
+
+    assert "Delaunay family" in str(error.value)
+
+    model = _joint_model(
+        _base_model(mesh=ag.mesh.RectangularUniform(shape=(3, 3))), total=2
+    )
+
+    with pytest.raises(aa.exc.MeshException):
+        ag.AnalysisImagingJoint(
+            dataset_list=dataset_list, settings=SETTINGS, use_jax=False
+        ).modify_before_fit(paths=None, model=model)
+
+
+def test__mask_beyond_reference_warns():
+    dataset_list = [_imaging(radius=0.6), _imaging(seed=1, radius=1.2)]
+    galaxies, source = _galaxies()
+
+    with pytest.warns(UserWarning, match="beyond the mask of the reference"):
+        _fit_joint(dataset_list, galaxies, source)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        _fit_joint(
+            [_imaging(radius=1.0), _imaging(seed=1, radius=1.0)], galaxies, source
+        )
+
+
+# ===================================================================
+# 5. Static plan and JAX tracing
+# ===================================================================
+
+
+def _assert_no_arrays(value, seen=None):
+    seen = seen if seen is not None else set()
+
+    if id(value) in seen:
+        return
+    seen.add(id(value))
+
+    from autoarray.abstract_ndarray import AbstractNDArray
+
+    assert not isinstance(value, (np.ndarray, AbstractNDArray))
+    assert "jax" not in type(value).__module__
+
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _assert_no_arrays(key, seen)
+            _assert_no_arrays(item, seen)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            _assert_no_arrays(item, seen)
+    elif hasattr(value, "__dict__"):
+        for item in vars(value).values():
+            _assert_no_arrays(item, seen)
+
+
+def test__modify_before_fit__sets_a_plan_with_no_arrays():
+    model = _joint_model(_base_model(), total=3)
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=_dataset_list(),
+        band_list=["r", "r", "r"],
+        adapt_images_list=[_adapt_images(_imaging()), None, None],
+        settings=SETTINGS,
+        use_jax=False,
+    )
+
+    assert analysis.solve_plan is None
+
+    analysis.modify_before_fit(paths=None, model=model)
+
+    plan = analysis.solve_plan
+
+    assert isinstance(plan, aa.JointSolvePlan)
+    assert (
+        plan.key_list_list
+        == ((("r", ("galaxies", "lens"), 0), ("r", ("galaxies", "source"), 0)),) * 3
+    )
+    _assert_no_arrays(plan)
+
+
+def test__jax__likelihood_does_not_retrace_as_parameters_vary():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    model = _joint_model(_base_model(regularization=ag.reg.ConstantSplit), total=3)
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=_dataset_list(),
+        adapt_images_list=[_adapt_images(_imaging()), None, None],
+        settings=SETTINGS,
+        use_jax=True,
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+
+    traces = []
+
+    def log_likelihood(vector):
+        traces.append(1)
+        return analysis.log_likelihood_function(
+            model.instance_from_vector(vector=vector, xp=jnp)
+        )
+
+    jitted = jax.jit(log_likelihood)
+
+    vector = np.asarray(model.physical_values_from_prior_medians)
+
+    value_0 = jitted(jnp.asarray(vector))
+    value_1 = jitted(jnp.asarray(vector * 1.01))
+
+    assert len(traces) == 1
+    assert np.isfinite(value_0) and np.isfinite(value_1)
+    assert value_0 != value_1
+
+
+# ===================================================================
+# 6. Visualization and output
+# ===================================================================
+
+
+def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
+    import autoarray.plot.utils
+
+    monkeypatch.setattr(autoarray.plot.utils, "_FAST_PLOTS", False)
+    monkeypatch.delenv("PYAUTO_OUTPUT_MODE", raising=False)
+
+    model = _joint_model(_base_model(), total=2)
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=_dataset_list()[:2],
+        adapt_images_list=[_adapt_images(_imaging()), None],
+        settings=SETTINGS,
+        use_jax=False,
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+
+    paths = SimpleNamespace(image_path=tmp_path)
+
+    ag.VisualizerImagingJoint.visualize(
+        analysis=analysis,
+        paths=paths,
+        instance=model.instance_from_prior_medians(),
+        during_analysis=False,
+    )
+
+    written = {
+        str(path.relative_to(tmp_path).with_suffix(""))
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+
+    assert {
+        "dataset_0/fit",
+        "dataset_1/fit",
+        "joint_source",
+        "footprints",
+        "inversion_joint",
+    } <= written
+
+
+def test__save_attributes__writes_every_dataset_and_the_band_list(tmp_path):
+    import json
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=_dataset_list()[:2],
+        band_list=["g", "r"],
+        settings=SETTINGS,
+        use_jax=False,
+    )
+
+    paths = af.DirectoryPaths(name="joint_save_attributes", path_prefix=str(tmp_path))
+
+    analysis.save_attributes(paths=paths)
+
+    for index in range(2):
+        assert (paths.image_path / f"dataset_{index}.fits").exists()
+
+    with open(paths._files_path / "band_list.json") as f:
+        assert json.load(f) == {"band_list": ["g", "r"], "reference_index": 0}
+
+
+def test__result__lists_and_reconstruction_by_band():
+    model = _joint_model(_base_model(), total=2)
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=_dataset_list()[:2],
+        adapt_images_list=[_adapt_images(_imaging()), None],
+        settings=SETTINGS,
+        use_jax=False,
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+
+    instance = model.instance_from_prior_medians()
+
+    result = ag.ResultImagingJoint(
+        samples_summary=SimpleNamespace(instance=instance),
+        paths=None,
+        analysis=analysis,
+    )
+
+    fit = analysis.fit_from(instance=instance)
+
+    assert len(result.fit_list) == 2
+    assert len(result.max_log_likelihood_galaxies_list) == 2
+    assert set(result.source_reconstruction_dict) == {0}
+    assert result.source_reconstruction_dict[0] == pytest.approx(
+        np.asarray(fit.source_reconstruction_dict[0]), 1.0e-10
+    )
+
+    adapt_images_list = result.adapt_images_list
+
+    assert len(adapt_images_list) == 2
+    assert "('galaxies', 'source')" in adapt_images_list[1].galaxy_name_image_dict

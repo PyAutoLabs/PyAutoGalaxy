@@ -214,6 +214,7 @@ class GalaxiesToInversion(AbstractToInversion):
         settings: aa.Settings = None,
         xp=np,
         path_galaxies: Optional[List[Galaxy]] = None,
+        preloads: Optional[aa.AbstractPreloads] = None,
     ):
         """
         Interfaces a dataset and input list of galaxies with the inversion module. to setup a
@@ -252,8 +253,17 @@ class GalaxiesToInversion(AbstractToInversion):
             The full ordered list of galaxies that ``adapt_images.galaxy_path_list`` was aligned with (typically
             ``tracer.galaxies`` in autolens, where ``galaxies`` is a per-plane subset). When ``None`` defaults to
             ``galaxies`` — correct for the single-plane autogalaxy case.
+        preloads
+            Quantities computed once and shared by several fits, here the mesh of every pixelization. When
+            ``preloads.image_plane_mesh_grid`` / ``preloads.source_plane_mesh_grid`` are given (lists with one grid
+            per galaxy with a pixelization, in galaxy order) they are used instead of the grids from
+            ``adapt_images``, so several datasets map onto one mesh (e.g. ``FitImagingJoint``). In PyAutoGalaxy
+            the source plane is the image plane, so the two lists normally hold the same vertices. If
+            ``preloads.source_plane_mesh_grid_relocated`` is ``True`` the mesh is used exactly as given, without
+            relocating it against this dataset's border. ``None`` (the default) changes nothing.
         """
         self.galaxies = Galaxies(galaxies)
+        self._preloads = preloads
         self.path_galaxies = path_galaxies if path_galaxies is not None else self.galaxies
 
         super().__init__(
@@ -421,6 +431,12 @@ class GalaxiesToInversion(AbstractToInversion):
         if not self.galaxies.galaxy_has_cls(cls=aa.Pixelization):
             return None
 
+        if (
+            self._preloads is not None
+            and self._preloads.image_plane_mesh_grid is not None
+        ):
+            return self._preloads.image_plane_mesh_grid
+
         image_plane_mesh_grid_list = []
 
         for galaxy in self.galaxies.galaxies_with_cls_list_from(cls=aa.Pixelization):
@@ -435,6 +451,38 @@ class GalaxiesToInversion(AbstractToInversion):
 
         return image_plane_mesh_grid_list
 
+    @cached_property
+    def source_plane_mesh_grid_list(
+        self,
+    ) -> Optional[List[aa.Grid2DIrregular]]:
+        """
+        Returns the list of source-plane mesh-grids, the vertices each pixelization's mesh is built on.
+
+        In PyAutoGalaxy there is no lensing, so these are the image-plane mesh-grids (`image_plane_mesh_grid_list`),
+        unless `preloads.source_plane_mesh_grid` gives a mesh computed once for several datasets (e.g. relocated
+        against the border of a reference dataset by `FitImagingJoint`).
+        """
+        if (
+            self._preloads is not None
+            and self._preloads.source_plane_mesh_grid is not None
+        ):
+            return self._preloads.source_plane_mesh_grid
+
+        return self.image_plane_mesh_grid_list
+
+    @property
+    def relocate_mesh_grid(self) -> bool:
+        """
+        Whether each mapper relocates its source-plane mesh-grid against this dataset's border.
+
+        `True` unless the preloaded mesh has already been relocated (`preloads.source_plane_mesh_grid_relocated`),
+        in which case every dataset sharing it uses identical vertices.
+        """
+        if self._preloads is None:
+            return True
+
+        return not self._preloads.source_plane_mesh_grid_relocated
+
     def mapper_from(
         self,
         mesh: aa.AbstractMesh,
@@ -443,6 +491,7 @@ class GalaxiesToInversion(AbstractToInversion):
         source_plane_data_grid: aa.Grid2D,
         adapt_galaxy_image: aa.Array2D,
         image_plane_mesh_grid: Optional[aa.Grid2DIrregular] = None,
+        relocate_mesh_grid: Optional[bool] = None,
     ) -> aa.Mapper:
         """
         Returns a `Mapper` object from the attributes required to create one, which are extracted and computed
@@ -481,17 +530,25 @@ class GalaxiesToInversion(AbstractToInversion):
         image_plane_mesh_grid
             The mesh-grid of the image-plane, which are the centres of the pixels of the dataset. This is only required
             if the pixelization has an `image_mesh` attribute.
+        relocate_mesh_grid
+            Whether the `source_plane_mesh_grid` is relocated against this dataset's border. `False` when it was
+            already relocated against a reference dataset's border, so datasets sharing it use identical vertices.
+            `None` (the default) uses `self.relocate_mesh_grid`, which is `True` unless the preloads say otherwise.
 
         Returns
         -------
         A `Mapper` object which maps the dataset's data to the pixelization's mesh.
         """
+        if relocate_mesh_grid is None:
+            relocate_mesh_grid = self.relocate_mesh_grid
+
         interpolator = mesh.interpolator_from(
             border_relocator=self.border_relocator,
             source_plane_data_grid=source_plane_data_grid,
             source_plane_mesh_grid=source_plane_mesh_grid,
             adapt_data=adapt_galaxy_image,
             xp=self._xp,
+            relocate_mesh_grid=relocate_mesh_grid,
         )
 
         return aa.Mapper(
@@ -526,6 +583,7 @@ class GalaxiesToInversion(AbstractToInversion):
             return {}
 
         mesh_grid_list = self.image_plane_mesh_grid_list
+        source_plane_mesh_grid_list = self.source_plane_mesh_grid_list
 
         mapper_galaxy_dict = {}
 
@@ -552,7 +610,7 @@ class GalaxiesToInversion(AbstractToInversion):
                 mesh=pixelization_list[mapper_index].mesh,
                 regularization=pixelization_list[mapper_index].regularization,
                 source_plane_data_grid=self.dataset.grids.pixelization,
-                source_plane_mesh_grid=mesh_grid_list[mapper_index],
+                source_plane_mesh_grid=source_plane_mesh_grid_list[mapper_index],
                 adapt_galaxy_image=adapt_galaxy_image,
                 image_plane_mesh_grid=mesh_grid_list[mapper_index],
             )
