@@ -63,6 +63,7 @@ def subplot_fit(
             positions=positions,
             cb_unit=cb_unit,
             ax=axes_flat[i],
+            north_arrow=i == 0,
         )
 
     tight_layout()
@@ -129,6 +130,7 @@ def subplot_of_galaxy(
             colormap=colormap,
             use_log10=use_log10,
             ax=axes_flat[i],
+            north_arrow=i == 0,
         )
 
     tight_layout()
@@ -165,7 +167,7 @@ def subplot_fit_imaging_list(
     if n == 1:
         axes = [axes]
     for i, fit in enumerate(fit_list):
-        plot_array(array=fit.data, title=_pf("Data"), ax=axes[i][0])
+        plot_array(array=fit.data, title=_pf("Data"), ax=axes[i][0], north_arrow=True)
         plot_array(array=fit.signal_to_noise_map, title=_pf("Signal-To-Noise Map"), ax=axes[i][1])
         plot_array(array=fit.model_data, title=_pf("Model Image"), ax=axes[i][2])
         plot_array(array=fit.normalized_residual_map, title=_pf("Normalized Residual Map"), cb_unit=r"$\sigma$", ax=axes[i][3])
