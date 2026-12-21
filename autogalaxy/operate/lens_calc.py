@@ -2708,9 +2708,15 @@ def _mass_profile_list_from(mass_obj) -> List:
     ``mass_obj`` may be a single ``MassProfile`` or any object with ``cls_list_from`` (a ``Galaxy``,
     ``Galaxies`` or ``Tracer``). A ``Basis`` is replaced by its mass members, recursively, because
     a ``Basis`` has no radial ``convergence_func`` of its own.
+
+    An ``ExternalShear`` or ``ExternalPotential`` is left out: it is a ``MassProfile`` with zero
+    convergence and a nominal centre, so it adds no enclosed mass and must not set the default
+    centre or fail the concentric check.
     """
     from autogalaxy.profiles.basis import Basis
     from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+    from autogalaxy.profiles.mass.sheets.external_potential import ExternalPotential
+    from autogalaxy.profiles.mass.sheets.external_shear import ExternalShear
 
     if isinstance(mass_obj, MassProfile):
         profile_list = [mass_obj]
@@ -2724,7 +2730,7 @@ def _mass_profile_list_from(mass_obj) -> List:
             for member in profile.profile_list:
                 if isinstance(member, MassProfile):
                     flat_list += _mass_profile_list_from(member)
-        else:
+        elif not isinstance(profile, (ExternalShear, ExternalPotential)):
             flat_list.append(profile)
 
     return flat_list
@@ -2769,7 +2775,13 @@ def einstein_radius_via_mean_convergence_from(
     - **Grid** (``grid`` passed): the summed 2D convergence is integrated inside the circle with
       ``mass_angular_within_circle_via_grid_from`` (``grid_kwargs`` are passed to it). This works
       for elliptical profiles, a ``Basis``, a ``MassSheet`` and components with different centres.
-      Its accuracy is set by the grid's pixel scale and the sub-grid sizes.
+      Its accuracy is set by the grid's pixel scale and the sub-grid sizes, and it cannot resolve an
+      Einstein radius smaller than one pixel.
+
+    On both routes a ``PointMass`` (whose convergence is a delta function) adds its exact enclosed
+    mass, ``pi * einstein_radius**2``, when it lies inside the circle. An ``ExternalShear`` or
+    ``ExternalPotential`` has zero convergence and is ignored, including when choosing the default
+    centre.
 
     Ellipticity convention: the result is always the radius of a *circle* whose mean enclosed
     convergence is one. Unlike ``MassProfile.average_convergence_of_1_radius``, no per-profile
@@ -2786,7 +2798,7 @@ def einstein_radius_via_mean_convergence_from(
         ``convergence_2d_from`` (a ``Galaxy``, ``Galaxies`` or a **PyAutoLens** ``Tracer``).
     centre
         The (y,x) centre of the circle, in arc-seconds. Defaults to the centre of the first mass
-        profile.
+        profile that has convergence (an ``ExternalShear`` or ``ExternalPotential`` is skipped).
     grid
         If passed, a uniform ``Grid2D`` on which the convergence is integrated (the grid route);
         the circle must fit inside its extent. If ``None``, the quadrature route is used.
@@ -2809,10 +2821,11 @@ def einstein_radius_via_mean_convergence_from(
     ValueError
         If ``mass_obj`` has no mass profiles, the quadrature route is used with an elliptical,
         off-centre or ``MassSheet`` profile, or the mean enclosed convergence is not above one at
-        the smallest radius or not below one at the largest.
+        the smallest radius (on the grid route, one pixel scale) or not below one at the largest.
     """
     from scipy.optimize import brentq
 
+    from autogalaxy.profiles.mass.point.point import PointMass
     from autogalaxy.profiles.mass.sheets.mass_sheet import MassSheet
 
     profile_list = _mass_profile_list_from(mass_obj)
@@ -2826,6 +2839,20 @@ def einstein_radius_via_mean_convergence_from(
         centre = tuple(float(value) for value in profile_list[0].centre)
 
     centre = (float(centre[0]), float(centre[1]))
+
+    point_mass_list = [
+        profile for profile in profile_list if isinstance(profile, PointMass)
+    ]
+
+    def point_mass_within(radius):
+        # A point mass's convergence is a delta function, which neither radial quadrature nor a
+        # grid can integrate, so its exact enclosed mass pi * einstein_radius^2 is added directly.
+        return sum(
+            np.pi * float(profile.einstein_radius) ** 2
+            for profile in point_mass_list
+            if np.hypot(profile.centre[0] - centre[0], profile.centre[1] - centre[1])
+            < radius
+        )
 
     if grid is None:
         for profile in profile_list:
@@ -2855,9 +2882,10 @@ def einstein_radius_via_mean_convergence_from(
                 )
 
         def mass_within(radius):
-            return sum(
+            return point_mass_within(radius) + sum(
                 profile.mass_angular_within_circle_from(radius=radius)
                 for profile in profile_list
+                if not isinstance(profile, PointMass)
             )
 
         radii = np.geomspace(radius_min, radius_max, 64)
@@ -2887,7 +2915,7 @@ def einstein_radius_via_mean_convergence_from(
             )
 
         def mass_within(radius):
-            return mass_angular_within_circle_via_grid_from(
+            return point_mass_within(radius) + mass_angular_within_circle_via_grid_from(
                 mass_obj=mass_obj,
                 radius=radius,
                 centre=centre,
@@ -2903,10 +2931,16 @@ def einstein_radius_via_mean_convergence_from(
     value_min = func(radii[0])
 
     if not value_min > 0.0:
+        if grid is None:
+            raise ValueError(
+                "einstein_radius_via_mean_convergence_from: the mean enclosed convergence is not "
+                f"above one at the smallest radius ({radii[0]}), so there is no Einstein radius "
+                "(the mass is sub-critical)."
+            )
         raise ValueError(
             "einstein_radius_via_mean_convergence_from: the mean enclosed convergence is not "
-            f"above one at the smallest radius ({radii[0]}), so there is no Einstein radius "
-            "(the mass is sub-critical)."
+            f"above one at one pixel scale ({radii[0]}): either the mass is sub-critical or its "
+            "Einstein radius is smaller than one pixel; use a finer grid or the quadrature route."
         )
 
     for radius_lower, radius_upper in zip(radii[:-1], radii[1:]):

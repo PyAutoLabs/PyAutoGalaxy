@@ -374,3 +374,67 @@ def test__einstein_radius_via_mean_convergence_from__sub_critical_or_no_mass__ra
         ag.Galaxies(
             galaxies=[ag.Galaxy(redshift=0.5)]
         ).einstein_radius_via_mean_convergence_from()
+
+
+def test__einstein_radius_via_mean_convergence_from__external_shear_is_ignored():
+    mass = ag.mp.IsothermalSph(centre=(0.1, 0.0), einstein_radius=1.0)
+    shear = ag.mp.ExternalShear(gamma_1=0.05, gamma_2=0.02)
+
+    # The shear's nominal (0, 0) centre must neither fail the concentric check nor become the
+    # default centre, whichever order the profiles are given in.
+    for galaxy in [
+        ag.Galaxy(redshift=0.5, mass=mass, shear=shear),
+        ag.Galaxy(redshift=0.5, shear=shear, mass=mass),
+    ]:
+        assert galaxy.einstein_radius_via_mean_convergence_from() == pytest.approx(
+            1.0, abs=1.0e-6
+        )
+
+    grid = ag.Grid2D.uniform(shape_native=(120, 120), pixel_scales=0.05)
+
+    assert ag.Galaxy(
+        redshift=0.5, shear=shear, mass=mass
+    ).einstein_radius_via_mean_convergence_from(grid=grid) == pytest.approx(
+        1.0, rel=1.0e-3
+    )
+
+
+def test__einstein_radius_via_mean_convergence_from__point_mass_adds_exact_enclosed_mass():
+    # A point mass alone: M = pi theta_E^2 at every radius, so theta_E is its Einstein radius.
+    point = ag.Galaxy(
+        redshift=0.5, smbh=ag.mp.PointMass(centre=(0.0, 0.0), einstein_radius=0.4)
+    )
+
+    assert point.einstein_radius_via_mean_convergence_from() == pytest.approx(
+        0.4, abs=1.0e-6
+    )
+
+    # Point mass plus isothermal sphere: pi r theta_iso + pi theta_pm^2 = pi r^2.
+    galaxy = ag.Galaxy(
+        redshift=0.5,
+        mass=ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+        smbh=ag.mp.PointMass(centre=(0.0, 0.0), einstein_radius=0.4),
+    )
+
+    expected = 0.5 * (1.0 + np.sqrt(1.0 + 4.0 * 0.4**2))
+
+    assert galaxy.einstein_radius_via_mean_convergence_from() == pytest.approx(
+        expected, abs=1.0e-6
+    )
+
+    grid = ag.Grid2D.uniform(shape_native=(120, 120), pixel_scales=0.05)
+
+    assert galaxy.einstein_radius_via_mean_convergence_from(
+        grid=grid
+    ) == pytest.approx(expected, rel=1.0e-3)
+
+
+def test__einstein_radius_via_mean_convergence_from__grid_route__radius_below_one_pixel__raises():
+    grid = ag.Grid2D.uniform(shape_native=(40, 40), pixel_scales=0.05)
+
+    galaxy = ag.Galaxy(
+        redshift=0.5, mass=ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=0.02)
+    )
+
+    with pytest.raises(ValueError, match="smaller than one pixel"):
+        galaxy.einstein_radius_via_mean_convergence_from(grid=grid)
