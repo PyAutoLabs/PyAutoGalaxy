@@ -202,6 +202,10 @@ def plot_array(
     stretch=None,
     north_arrow=False,
     sky_frame=None,
+    regions=None,
+    region_colors=None,
+    region_alpha=0.25,
+    region_labels=None,
 ):
     """Plot an autoarray ``Array2D`` to file or onto an existing ``Axes``.
 
@@ -264,6 +268,18 @@ def plot_array(
     sky_frame : str or None
         The sky frame of *array*. ``None`` reads it from the array (its header, else its mask). Pass it when the
         frame is held elsewhere, e.g. an interferometer dataset's ``sky_frame`` for its dirty image.
+    regions : list or None
+        Regions to overlay as filled polygons, each a list of ``(N, 2)`` arrays of ``(y, x)``
+        coordinates, e.g. ``[mapping.image_contours for mapping in mappings]`` to show the image
+        pixels each source-plane region maps to. Each region is drawn in its own colour.
+    region_colors : list or None
+        The colour of each region, cycled if there are more regions than colours. ``None`` uses
+        the autoarray default cycle.
+    region_alpha : float
+        The alpha of each region's fill; the outline is always drawn opaque.
+    region_labels : list or None
+        A text label for each region, e.g. ``["1", "2"]``, drawn once on every separate piece of
+        the region (every multiple image of a lensed source is labelled).
     """
     from autoarray.plot import plot_array as _aa_plot_array
 
@@ -305,6 +321,10 @@ def plot_array(
         arcsec_after_decimal=arcsec_after_decimal,
         north_arrow=north_arrow,
         sky_frame=sky_frame,
+        regions=regions,
+        region_colors=region_colors,
+        region_alpha=region_alpha,
+        region_labels=region_labels,
         output_path=_output_path,
         output_filename=output_filename,
         output_format=output_format,
@@ -389,6 +409,7 @@ def plot_grid(
     output_format=None,
     lines=None,
     ax=None,
+    indexes=None,
 ):
     """Plot an autoarray ``Grid2D`` as a scatter plot.
 
@@ -412,6 +433,9 @@ def plot_grid(
         Line coordinates to overlay on the grid plot.
     ax : matplotlib.axes.Axes or None
         Existing ``Axes`` to draw into.
+    indexes : list or None
+        Groups of grid indexes to highlight, each group drawn in its own colour (see
+        ``autoarray.plot.plot_grid``).
     """
     from autoarray.plot import plot_grid as _aa_plot_grid
 
@@ -425,6 +449,7 @@ def plot_grid(
     _aa_plot_grid(
         grid=np.array(grid.array if hasattr(grid, "array") else grid),
         ax=ax,
+        indexes=indexes,
         title=title or "",
         output_path=_output_path,
         output_filename=output_filename,
