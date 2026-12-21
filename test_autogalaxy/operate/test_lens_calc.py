@@ -438,3 +438,59 @@ def test__einstein_radius_via_mean_convergence_from__grid_route__radius_below_on
 
     with pytest.raises(ValueError, match="smaller than one pixel"):
         galaxy.einstein_radius_via_mean_convergence_from(grid=grid)
+
+
+def test__einstein_radius_via_mean_convergence_from__external_potential_routes_agree():
+    grid = ag.Grid2D.uniform(shape_native=(120, 120), pixel_scales=0.05)
+
+    for potential_centre in [(0.0, 0.0), (0.0, 0.5), (0.3, -0.2)]:
+        galaxy = ag.Galaxy(
+            redshift=0.5,
+            potential=ag.mp.ExternalPotential(
+                centre=potential_centre, tau_1=0.2, tau_2=0.1
+            ),
+            mass=ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0),
+        )
+
+        # The linear convergence tau_1 x + tau_2 y has mean equal to its value at the circle
+        # centre, kappa_0, so theta_E / r + kappa_0 = 1 gives theta_E / (1 - kappa_0).
+        kappa_0 = 0.2 * (0.0 - potential_centre[1]) + 0.1 * (0.0 - potential_centre[0])
+
+        einstein_radius = galaxy.einstein_radius_via_mean_convergence_from()
+
+        assert einstein_radius == pytest.approx(1.0 / (1.0 - kappa_0), abs=1.0e-6)
+        assert galaxy.einstein_radius_via_mean_convergence_from(
+            grid=grid
+        ) == pytest.approx(einstein_radius, rel=1.0e-3)
+
+
+def test__einstein_radius_via_mean_convergence_from__smbh_binary_adds_both_point_masses():
+    binary = ag.mp.SMBHBinary(
+        centre=(0.0, 0.0),
+        separation=0.02,
+        mass=1.0e9,
+        mass_ratio=1.0,
+        redshift_object=0.5,
+        redshift_source=1.0,
+    )
+
+    mass_point = np.pi * (
+        binary.smbh_0.einstein_radius**2 + binary.smbh_1.einstein_radius**2
+    )
+    # Isothermal sphere plus total point mass: pi r + mass_point = pi r^2.
+    expected = 0.5 * (1.0 + np.sqrt(1.0 + 4.0 * mass_point / np.pi))
+
+    mass = ag.mp.IsothermalSph(centre=(0.0, 0.0), einstein_radius=1.0)
+
+    galaxy = ag.Galaxy(redshift=0.5, mass=mass, binary=binary)
+
+    grid = ag.Grid2D.uniform(shape_native=(120, 120), pixel_scales=0.05)
+
+    assert galaxy.einstein_radius_via_mean_convergence_from(
+        grid=grid
+    ) == pytest.approx(expected, rel=1.0e-3)
+    assert expected > 1.0 + 1.0e-3
+
+    # Its black holes sit off the circle centre, so quadrature refuses it with a ValueError.
+    with pytest.raises(ValueError, match="grid route"):
+        galaxy.einstein_radius_via_mean_convergence_from()

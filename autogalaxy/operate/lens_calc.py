@@ -2709,13 +2709,13 @@ def _mass_profile_list_from(mass_obj) -> List:
     ``Galaxies`` or ``Tracer``). A ``Basis`` is replaced by its mass members, recursively, because
     a ``Basis`` has no radial ``convergence_func`` of its own.
 
-    An ``ExternalShear`` or ``ExternalPotential`` is left out: it is a ``MassProfile`` with zero
-    convergence and a nominal centre, so it adds no enclosed mass and must not set the default
-    centre or fail the concentric check.
+    An ``SMBHBinary`` is replaced by its two ``SMBH`` point masses. An ``ExternalShear`` is left
+    out: it is a ``MassProfile`` with zero convergence and a nominal centre, so it adds no enclosed
+    mass and must not set the default centre or fail the concentric check.
     """
     from autogalaxy.profiles.basis import Basis
     from autogalaxy.profiles.mass.abstract.abstract import MassProfile
-    from autogalaxy.profiles.mass.sheets.external_potential import ExternalPotential
+    from autogalaxy.profiles.mass.point.smbh_binary import SMBHBinary
     from autogalaxy.profiles.mass.sheets.external_shear import ExternalShear
 
     if isinstance(mass_obj, MassProfile):
@@ -2730,7 +2730,9 @@ def _mass_profile_list_from(mass_obj) -> List:
             for member in profile.profile_list:
                 if isinstance(member, MassProfile):
                     flat_list += _mass_profile_list_from(member)
-        elif not isinstance(profile, (ExternalShear, ExternalPotential)):
+        elif isinstance(profile, SMBHBinary):
+            flat_list += [profile.smbh_0, profile.smbh_1]
+        elif not isinstance(profile, ExternalShear):
             flat_list.append(profile)
 
     return flat_list
@@ -2778,10 +2780,13 @@ def einstein_radius_via_mean_convergence_from(
       Its accuracy is set by the grid's pixel scale and the sub-grid sizes, and it cannot resolve an
       Einstein radius smaller than one pixel.
 
-    On both routes a ``PointMass`` (whose convergence is a delta function) adds its exact enclosed
-    mass, ``pi * einstein_radius**2``, when it lies inside the circle. An ``ExternalShear`` or
-    ``ExternalPotential`` has zero convergence and is ignored, including when choosing the default
-    centre.
+    On both routes a ``PointMass`` (whose convergence is a delta function), including each black
+    hole of an ``SMBHBinary``, adds its exact enclosed mass, ``pi * einstein_radius**2``, when it
+    lies inside the circle. An ``ExternalShear`` has zero convergence and is ignored. An
+    ``ExternalPotential`` has the linear convergence ``tau_1 x + tau_2 y`` about its own centre, so
+    on the quadrature route it adds its exact enclosed mass ``pi r^2 (tau_1 dx + tau_2 dy)``, where
+    ``(dy, dx)`` is the circle centre relative to its centre (zero when they coincide). Neither an
+    ``ExternalShear`` nor an ``ExternalPotential`` sets the default centre.
 
     Ellipticity convention: the result is always the radius of a *circle* whose mean enclosed
     convergence is one. Unlike ``MassProfile.average_convergence_of_1_radius``, no per-profile
@@ -2798,7 +2803,7 @@ def einstein_radius_via_mean_convergence_from(
         ``convergence_2d_from`` (a ``Galaxy``, ``Galaxies`` or a **PyAutoLens** ``Tracer``).
     centre
         The (y,x) centre of the circle, in arc-seconds. Defaults to the centre of the first mass
-        profile that has convergence (an ``ExternalShear`` or ``ExternalPotential`` is skipped).
+        profile, skipping an ``ExternalShear`` or ``ExternalPotential``.
     grid
         If passed, a uniform ``Grid2D`` on which the convergence is integrated (the grid route);
         the circle must fit inside its extent. If ``None``, the quadrature route is used.
@@ -2826,6 +2831,7 @@ def einstein_radius_via_mean_convergence_from(
     from scipy.optimize import brentq
 
     from autogalaxy.profiles.mass.point.point import PointMass
+    from autogalaxy.profiles.mass.sheets.external_potential import ExternalPotential
     from autogalaxy.profiles.mass.sheets.mass_sheet import MassSheet
 
     profile_list = _mass_profile_list_from(mass_obj)
@@ -2836,7 +2842,12 @@ def einstein_radius_via_mean_convergence_from(
         )
 
     if centre is None:
-        centre = tuple(float(value) for value in profile_list[0].centre)
+        centre_profile_list = [
+            profile
+            for profile in profile_list
+            if not isinstance(profile, ExternalPotential)
+        ] or profile_list
+        centre = tuple(float(value) for value in centre_profile_list[0].centre)
 
     centre = (float(centre[0]), float(centre[1]))
 
@@ -2855,6 +2866,24 @@ def einstein_radius_via_mean_convergence_from(
         )
 
     if grid is None:
+        potential_list = [
+            profile for profile in profile_list if isinstance(profile, ExternalPotential)
+        ]
+
+        # Mean of the linear convergence tau_1 x + tau_2 y over a circle about `centre`, where
+        # (x, y) are relative to the potential's own centre: the value at the circle's centre.
+        potential_mean_convergence = sum(
+            float(profile.tau_1) * (centre[1] - profile.centre[1])
+            + float(profile.tau_2) * (centre[0] - profile.centre[0])
+            for profile in potential_list
+        )
+
+        profile_list = [
+            profile
+            for profile in profile_list
+            if not isinstance(profile, ExternalPotential)
+        ]
+
         for profile in profile_list:
             if isinstance(profile, MassSheet):
                 raise ValueError(
@@ -2882,10 +2911,14 @@ def einstein_radius_via_mean_convergence_from(
                 )
 
         def mass_within(radius):
-            return point_mass_within(radius) + sum(
-                profile.mass_angular_within_circle_from(radius=radius)
-                for profile in profile_list
-                if not isinstance(profile, PointMass)
+            return (
+                point_mass_within(radius)
+                + potential_mean_convergence * np.pi * radius**2
+                + sum(
+                    profile.mass_angular_within_circle_from(radius=radius)
+                    for profile in profile_list
+                    if not isinstance(profile, PointMass)
+                )
             )
 
         radii = np.geomspace(radius_min, radius_max, 64)
