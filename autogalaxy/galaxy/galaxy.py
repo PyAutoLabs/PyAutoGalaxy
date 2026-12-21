@@ -15,7 +15,7 @@ The `Galaxies` class (in `galaxies.py`) wraps a list of `Galaxy` objects and pro
 interface over the whole ensemble.
 """
 
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 
@@ -374,6 +374,47 @@ class Galaxy(af.ModelObject, OperateImageList, MassProfileAggregate):
             raise exc.GalaxyException(
                 "You cannot perform a mass-based calculation on a galaxy which does not have a mass-profile"
             )
+
+    def einstein_radius_via_mean_convergence_from(
+        self,
+        centre: Optional[Tuple[float, float]] = None,
+        grid: Optional[aa.type.Grid2DLike] = None,
+        **kwargs,
+    ) -> float:
+        """
+        Returns the effective Einstein radius of all mass profiles of the galaxy combined: the radius
+        of the circle about ``centre`` inside which their summed mean convergence is one, so
+        that M_enc(<theta_E) = pi theta_E^2 in angular units.
+
+        This is the "effective Einstein radius" quoted for stellar plus dark matter
+        decompositions (e.g. NFW + Sersic, NFW + MGE). It differs from
+        ``LensCalc.einstein_radius_from``, which uses the area of the tangential critical curve.
+
+        With ``grid=None`` the enclosed mass is a sum of radial integrals (quadrature), which needs
+        every mass profile to be circularly symmetric and centred on ``centre``. Pass a uniform
+        ``grid`` to integrate the 2D convergence instead, which also supports elliptical profiles,
+        a ``Basis`` of elliptical Gaussians and off-centre components. The result is always the
+        radius of a circle; see ``ag.einstein_radius_via_mean_convergence_from`` for the
+        ellipticity convention and the remaining options.
+
+        Parameters
+        ----------
+        centre
+            The (y,x) centre of the circle, in arc-seconds. Defaults to the centre of the first
+            mass profile.
+        grid
+            If passed, the uniform grid on which the convergence is integrated.
+        kwargs
+            Passed to ``ag.einstein_radius_via_mean_convergence_from`` (e.g. ``radius_max`` or
+            ``sub_size_centre``).
+        """
+        from autogalaxy.operate.lens_calc import (
+            einstein_radius_via_mean_convergence_from,
+        )
+
+        return einstein_radius_via_mean_convergence_from(
+            mass_obj=self, centre=centre, grid=grid, **kwargs
+        )
 
     def set_snr_of_snr_light_profiles(
         self,

@@ -76,6 +76,7 @@ from .operate.image import OperateImageList
 from .operate.image import OperateImageGalaxies
 from .operate.lens_calc import LensCalc
 from .operate.lens_calc import mass_angular_within_circle_via_grid_from
+from .operate.lens_calc import einstein_radius_via_mean_convergence_from
 from .operate.mass_budget import CircularAperture
 from .operate.mass_budget import MassBudget
 from .operate.mass_budget import kappa_s_for_mass_from

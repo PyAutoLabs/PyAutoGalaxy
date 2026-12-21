@@ -2698,3 +2698,227 @@ def mass_angular_within_circle_via_grid_from(
     )
 
     return float(np.sum(convergence * weights))
+
+
+def _mass_profile_list_from(mass_obj) -> List:
+    """
+    Returns the flat list of mass profiles of ``mass_obj`` that the quadrature route of
+    ``einstein_radius_via_mean_convergence_from`` integrates.
+
+    ``mass_obj`` may be a single ``MassProfile`` or any object with ``cls_list_from`` (a ``Galaxy``,
+    ``Galaxies`` or ``Tracer``). A ``Basis`` is replaced by its mass members, recursively, because
+    a ``Basis`` has no radial ``convergence_func`` of its own.
+    """
+    from autogalaxy.profiles.basis import Basis
+    from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+
+    if isinstance(mass_obj, MassProfile):
+        profile_list = [mass_obj]
+    else:
+        profile_list = mass_obj.cls_list_from(cls=MassProfile)
+
+    flat_list = []
+
+    for profile in profile_list:
+        if isinstance(profile, Basis):
+            for member in profile.profile_list:
+                if isinstance(member, MassProfile):
+                    flat_list += _mass_profile_list_from(member)
+        else:
+            flat_list.append(profile)
+
+    return flat_list
+
+
+def einstein_radius_via_mean_convergence_from(
+    mass_obj,
+    centre: Optional[Tuple[float, float]] = None,
+    grid: Optional[aa.type.Grid2DLike] = None,
+    radius_min: float = 1.0e-4,
+    radius_max: float = 1.0e4,
+    **grid_kwargs,
+) -> float:
+    """
+    Returns the effective Einstein radius of ``mass_obj``: the radius of the circle about
+    ``centre`` inside which the mean convergence of all its mass components is one.
+
+    The radius :math:`\\theta_{\\rm E}` solves
+
+    .. math::
+
+        M_{\\rm enc}(<\\theta_{\\rm E}) = \\pi \\theta_{\\rm E}^2,
+
+    where :math:`M_{\\rm enc}` is the projected mass inside the circle in convergence (angular)
+    units, summed over every mass profile (e.g. an NFW dark matter halo plus a Sersic or MGE
+    stellar component). This is the definition used in papers that quote an "effective Einstein
+    radius" for a stellar plus dark matter decomposition.
+
+    It is not the same as ``LensCalc.einstein_radius_from``, which uses the area enclosed by the
+    tangential critical curve. The two agree for a single circularly symmetric profile, but not in
+    general (e.g. an elliptical lens, external shear, or a mass sheet).
+
+    The enclosed mass is computed in one of two ways:
+
+    - **Quadrature** (``grid=None``, the default): the sum of each mass profile's
+      ``mass_angular_within_circle_from``, the radial integral of its ``convergence_func``.
+      A ``Basis`` is expanded into its members. This is accurate to quadrature precision, and for
+      a single spherical profile it gives the same radius as
+      ``MassProfile.average_convergence_of_1_radius``. It requires every mass profile to be
+      circularly symmetric (``ell_comps`` of (0.0, 0.0)) and centred on ``centre``, and does not
+      support a ``MassSheet``: a ``ValueError`` is raised otherwise.
+    - **Grid** (``grid`` passed): the summed 2D convergence is integrated inside the circle with
+      ``mass_angular_within_circle_via_grid_from`` (``grid_kwargs`` are passed to it). This works
+      for elliptical profiles, a ``Basis``, a ``MassSheet`` and components with different centres.
+      Its accuracy is set by the grid's pixel scale and the sub-grid sizes.
+
+    Ellipticity convention: the result is always the radius of a *circle* whose mean enclosed
+    convergence is one. Unlike ``MassProfile.average_convergence_of_1_radius``, no per-profile
+    ``ellipticity_rescale`` is applied, because a sum of profiles with different ellipticities has
+    no single rescaling. For an elliptical profile, use the grid route.
+
+    The root is bracketed by scanning outwards on log-spaced radii for the first radius where the
+    mean enclosed convergence drops below one, then refined with ``scipy.optimize.brentq``.
+
+    Parameters
+    ----------
+    mass_obj
+        A ``MassProfile``, or an object holding mass profiles with ``cls_list_from`` and
+        ``convergence_2d_from`` (a ``Galaxy``, ``Galaxies`` or a **PyAutoLens** ``Tracer``).
+    centre
+        The (y,x) centre of the circle, in arc-seconds. Defaults to the centre of the first mass
+        profile.
+    grid
+        If passed, a uniform ``Grid2D`` on which the convergence is integrated (the grid route);
+        the circle must fit inside its extent. If ``None``, the quadrature route is used.
+    radius_min
+        The smallest radius of the quadrature scan, in arc-seconds. On the grid route the scan
+        starts at one pixel scale.
+    radius_max
+        The largest radius of the quadrature scan, in arc-seconds. On the grid route the scan
+        ends at the largest circle about ``centre`` that fits in the grid.
+    grid_kwargs
+        Passed to ``mass_angular_within_circle_via_grid_from`` on the grid route (e.g.
+        ``sub_size_centre``).
+
+    Returns
+    -------
+    The effective Einstein radius, in arc-seconds.
+
+    Raises
+    ------
+    ValueError
+        If ``mass_obj`` has no mass profiles, the quadrature route is used with an elliptical,
+        off-centre or ``MassSheet`` profile, or the mean enclosed convergence is not above one at
+        the smallest radius or not below one at the largest.
+    """
+    from scipy.optimize import brentq
+
+    from autogalaxy.profiles.mass.sheets.mass_sheet import MassSheet
+
+    profile_list = _mass_profile_list_from(mass_obj)
+
+    if len(profile_list) == 0:
+        raise ValueError(
+            "einstein_radius_via_mean_convergence_from: the input has no mass profiles."
+        )
+
+    if centre is None:
+        centre = tuple(float(value) for value in profile_list[0].centre)
+
+    centre = (float(centre[0]), float(centre[1]))
+
+    if grid is None:
+        for profile in profile_list:
+            if isinstance(profile, MassSheet):
+                raise ValueError(
+                    "einstein_radius_via_mean_convergence_from: the quadrature route does not "
+                    "support a MassSheet (it has no radial convergence profile); pass a grid "
+                    "to use the grid route."
+                )
+
+            ell_comps = getattr(profile, "ell_comps", (0.0, 0.0))
+            profile_centre = getattr(profile, "centre", centre)
+
+            if (
+                max(abs(ell_comps[0]), abs(ell_comps[1])) > 1.0e-12
+                or max(
+                    abs(profile_centre[0] - centre[0]),
+                    abs(profile_centre[1] - centre[1]),
+                )
+                > 1.0e-8
+            ):
+                raise ValueError(
+                    "einstein_radius_via_mean_convergence_from: the quadrature route needs "
+                    "every mass profile to be circularly symmetric and centred on "
+                    f"{centre}, but {type(profile).__name__} has centre {profile_centre} and "
+                    f"ell_comps {ell_comps}; pass a grid to use the grid route."
+                )
+
+        def mass_within(radius):
+            return sum(
+                profile.mass_angular_within_circle_from(radius=radius)
+                for profile in profile_list
+            )
+
+        radii = np.geomspace(radius_min, radius_max, 64)
+
+    else:
+        pixel_scales = grid.mask.pixel_scales
+        shape_native = grid.mask.shape_native
+        origin = grid.mask.origin
+
+        extent_y = shape_native[0] * pixel_scales[0] / 2.0
+        extent_x = shape_native[1] * pixel_scales[1] / 2.0
+
+        radius_fit = min(
+            origin[0] + extent_y - centre[0],
+            centre[0] - (origin[0] - extent_y),
+            origin[1] + extent_x - centre[1],
+            centre[1] - (origin[1] - extent_x),
+        )
+
+        # Stay just inside the grid so the outermost circle passes the integrator's extent check.
+        radius_fit *= 1.0 - 1.0e-9
+
+        if radius_fit <= max(pixel_scales):
+            raise ValueError(
+                "einstein_radius_via_mean_convergence_from: the centre "
+                f"{centre} is within one pixel of the edge of the grid (or outside it)."
+            )
+
+        def mass_within(radius):
+            return mass_angular_within_circle_via_grid_from(
+                mass_obj=mass_obj,
+                radius=radius,
+                centre=centre,
+                grid=grid,
+                **grid_kwargs,
+            )
+
+        radii = np.geomspace(max(pixel_scales), radius_fit, 32)
+
+    def func(radius):
+        return mass_within(radius) - np.pi * radius**2
+
+    value_min = func(radii[0])
+
+    if not value_min > 0.0:
+        raise ValueError(
+            "einstein_radius_via_mean_convergence_from: the mean enclosed convergence is not "
+            f"above one at the smallest radius ({radii[0]}), so there is no Einstein radius "
+            "(the mass is sub-critical)."
+        )
+
+    for radius_lower, radius_upper in zip(radii[:-1], radii[1:]):
+        value = func(radius_upper)
+
+        if value <= 0.0:
+            return float(
+                brentq(func, radius_lower, radius_upper, xtol=1.0e-12, rtol=1.0e-12)
+            )
+
+    raise ValueError(
+        "einstein_radius_via_mean_convergence_from: the mean enclosed convergence is still above "
+        f"one at the largest radius ({radii[-1]}); increase radius_max (quadrature) or use a "
+        "larger grid."
+    )
