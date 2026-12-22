@@ -778,10 +778,304 @@ def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
     assert {
         "dataset_0/fit",
         "dataset_1/fit",
-        "joint_source",
+        "fit_combined",
+        "fit_stack",
         "footprints",
         "inversion_joint",
     } <= written
+
+    # The source is drawn once, in `fit_combined`.
+    assert "joint_source" not in written
+
+
+def _panels_of(monkeypatch, plot):
+    """
+    The panels of the figures `plot()` saves with the joint visualizer: `{filename: axes}`, without colour bars.
+    """
+    from autogalaxy.imaging.model.joint import visualizer
+
+    axes_dict = {}
+
+    def save(fig, output_path, filename, output_format=None):
+        axes_dict[filename] = [ax for ax in fig.axes if ax.get_label() != "<colorbar>"]
+
+    monkeypatch.setattr(visualizer, "_save_subplot", save)
+    plot()
+
+    return axes_dict
+
+
+def _assert_combined(axes, columns, source_title):
+    """
+    One row per dataset, named in its legend; one colour scale for every residual map; one source, at the top right.
+    """
+    rows = len(axes) // len(columns)
+    titles = np.array([ax.get_title() for ax in axes]).reshape(rows, len(columns))
+    axes = np.array(axes, dtype=object).reshape(titles.shape)
+
+    assert titles[0].tolist() == columns
+    for row in range(1, rows):
+        assert titles[row].tolist() == columns[:-1] + [""]
+        assert not axes[row, -1].axison
+
+    assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
+        "dataset 0 (reference)",
+        *[f"dataset {row}" for row in range(1, rows)],
+    ]
+
+    def limits(title):
+        return [ax.images[0].get_clim() for ax in axes[:, columns.index(title)]]
+
+    vmin, vmax = limits("Normalized Residual Map")[0]
+
+    assert vmin == -vmax < 0.0
+    assert set(limits("Normalized Residual Map")) == {(vmin, vmax)}
+    assert set(limits("Chi-Squared Map")) == {(0.0, vmax**2)}
+
+    if source_title:
+        assert axes[0, -1].get_legend().get_texts()[0].get_text() == (
+            f"joint, {rows} datasets"
+        )
+        assert axes[0, -1].collections or axes[0, -1].images
+
+
+def _assert_stack(axes, columns, source_title):
+    """
+    One row, named as the stack in its legend, with the panels and the source of `fit_combined`.
+    """
+    assert [ax.get_title() for ax in axes] == columns + [source_title]
+    assert axes[0].get_legend().get_texts()[0].get_text() == "stack of 3 datasets"
+
+    vmin, vmax = axes[-3].images[0].get_clim()
+
+    assert vmin == -vmax < 0.0
+    assert axes[-2].images[0].get_clim() == (0.0, vmax**2)
+
+    # Without a pixelization there is no source to draw.
+    if source_title:
+        assert axes[-1].get_legend().get_texts()[0].get_text() == "joint, 3 datasets"
+        assert axes[-1].collections or axes[-1].images
+    else:
+        assert not axes[-1].axison
+
+
+@pytest.mark.parametrize("kind", ["pixelized", "parametric"])
+def test__fit_combined_and_stack__rows_and_one_source(kind, monkeypatch):
+    from autogalaxy.imaging.model.joint import visualizer
+
+    model = _joint_model(_base_model(kind=kind), total=3)
+    pixelized = kind == "pixelized"
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=_dataset_list(),
+        adapt_images_list=(
+            [_adapt_images(_imaging()), None, None] if pixelized else None
+        ),
+        settings=SETTINGS,
+        use_jax=False,
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+    fit = analysis.fit_for_visualization(instance=model.instance_from_prior_medians())
+
+    axes_dict = _panels_of(
+        monkeypatch,
+        lambda: [
+            visualizer.subplot_fit_combined_joint(fit=fit, output_path=None),
+            visualizer.subplot_fit_stack_joint(fit=fit, output_path=None),
+        ],
+    )
+
+    # Without a pixelization there is no source to draw.
+    source_title = "Source Reconstruction" if pixelized else ""
+
+    columns = [
+        "Data",
+        "Signal-To-Noise Map",
+        "Model Image",
+        "Normalized Residual Map",
+        "Chi-Squared Map",
+    ]
+
+    _assert_combined(
+        axes_dict["fit_combined"],
+        columns=columns + [source_title],
+        source_title=source_title,
+    )
+    _assert_stack(axes_dict["fit_stack"], columns=columns, source_title=source_title)
+
+
+def _stub_fit(data_list, noise_list, offset_list, flux_scale_list=None, masked=None):
+    """
+    A joint fit reduced to what the stack reads, with a model image of zeros. Its values are native 2D arrays.
+    """
+    masked = np.full(data_list[0].shape, False) if masked is None else masked
+    mask = aa.Mask2D(mask=masked, pixel_scales=0.5)
+
+    def array(values):
+        return aa.Array2D(values=np.asarray(values)[~masked], mask=mask)
+
+    return SimpleNamespace(
+        total_datasets=len(data_list),
+        reference_index=0,
+        dataset_list=[SimpleNamespace(mask=mask) for _ in data_list],
+        dataset_model_list=[aa.DatasetModel(grid_offset=o) for o in offset_list],
+        flux_scale_list=flux_scale_list,
+        fit_list=[
+            SimpleNamespace(
+                data=array(data),
+                noise_map=array(np.full(masked.shape, noise)),
+                model_data=array(np.zeros(masked.shape)),
+            )
+            for data, noise in zip(data_list, noise_list)
+        ],
+    )
+
+
+def test__stack__offsets_are_undone_and_pixels_weighted_by_inverse_variance():
+    from autogalaxy.imaging.model.joint.visualizer import _Stack
+
+    # One source of flux 6, in the second dataset one pixel up (0.5") and two pixels right (1.0").
+    data_0, data_1 = np.zeros((7, 7)), np.zeros((7, 7))
+    data_0[3, 3] = 6.0
+    data_1[2, 5] = 6.0
+
+    fit = _stub_fit([data_0, data_1], [1.0, 0.5], [(0.0, 0.0), (0.5, 1.0)])
+    stack = _Stack(fit=fit, dataset_index_list=[0, 1])
+
+    data = stack.stacked_from([single_fit.data for single_fit in fit.fit_list])
+
+    assert np.asarray(data.native.array) == pytest.approx(data_0)
+    assert stack.noise_map.native[3, 3] == pytest.approx(1.0 / np.sqrt(1.0 + 4.0))
+    assert stack.normalized_residual_map.native[3, 3] == pytest.approx(6.0 * 5.0**0.5)
+    assert stack.chi_squared_map.native[3, 3] == pytest.approx(36.0 * 5.0)
+
+    # The second dataset moves one row down and two columns left, so only the reference covers row 0 and columns 5-6.
+    assert stack.noise_map.native[6, 0] == pytest.approx(1.0 / np.sqrt(5.0))
+    assert stack.noise_map.native[0, 0] == pytest.approx(1.0)
+    assert stack.noise_map.native[6, 5] == pytest.approx(1.0)
+
+    # A flux scale is divided out of the data and noise.
+    fit = _stub_fit([data_0, 2.0 * data_0], [1.0, 2.0], [(0.0, 0.0)] * 2, [1.0, 2.0])
+    stack = _Stack(fit=fit, dataset_index_list=[0, 1])
+    data = stack.stacked_from([single_fit.data for single_fit in fit.fit_list])
+
+    assert data.native[3, 3] == pytest.approx(6.0)
+    assert stack.noise_map.native[3, 3] == pytest.approx(1.0 / np.sqrt(2.0))
+
+
+def test__stack__pure_noise_has_unit_normalized_residuals_and_bands_are_separate():
+    from autogalaxy.imaging.model.joint.visualizer import _stack_dict_from
+
+    rng = np.random.default_rng(1)
+    noise_list = [1.0, 2.0, 0.7]
+    grid = aa.Mask2D.circular(shape_native=(61, 61), pixel_scales=0.5, radius=14.0)
+
+    # Sub-pixel dithers and rolls, for which interpolation would correlate and smooth the noise.
+    fit = _stub_fit(
+        [rng.normal(0.0, noise, (61, 61)) for noise in noise_list],
+        noise_list,
+        [(0.0, 0.0), (0.21, -0.13), (-0.17, 0.24)],
+        masked=np.asarray(grid.array, dtype=bool),
+    )
+    fit.dataset_model_list[1].grid_rotation_angle = 3.0
+    fit.dataset_model_list[2].grid_rotation_angle = -5.0
+
+    ((label, stack),) = _stack_dict_from(fit).items()
+
+    assert label == "stack of 3 datasets"
+    assert np.mean(stack.chi_squared_map.array) == pytest.approx(1.0, abs=0.08)
+
+    assert list(_stack_dict_from(fit, band_list=["g", "r", "g"])) == [
+        "g: stack of 2 datasets"
+    ]
+    assert _stack_dict_from(fit, band_list=["g", "r", "i"]) == {}
+
+
+def test__fit_stack__source_is_on_the_row_of_the_reference_band(monkeypatch):
+    from autogalaxy.imaging.model.joint import visualizer
+
+    fit = _stub_fit([np.ones((7, 7))] * 4, [1.0] * 4, [(0.0, 0.0)] * 4)
+    fit.reference_index = 1
+
+    def plot():
+        visualizer.subplot_fit_stack_joint(
+            fit,
+            output_path=None,
+            panels_from=lambda single_fit: [("Data", single_fit.data)],
+            plot_source=lambda fit, ax, title_func: True,
+            band_list=["g", "r", "g", "r"],
+        )
+
+    axes = np.array(_panels_of(monkeypatch, plot)["fit_stack"]).reshape(2, 4)
+
+    assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
+        "g: stack of 2 datasets",
+        "r: stack of 2 datasets",
+    ]
+    assert [ax.axison for ax in axes[:, -1]] == [False, True]
+
+
+def test__fit_stack__is_not_written_when_no_band_has_two_datasets(monkeypatch):
+    from autogalaxy.imaging.model.joint import visualizer
+
+    fit = _stub_fit([np.ones((7, 7))] * 2, [1.0, 1.0], [(0.0, 0.0)] * 2)
+
+    def plot():
+        visualizer.subplot_fit_stack_joint(fit, output_path=None, band_list=["g", "r"])
+
+    assert _panels_of(monkeypatch, plot) == {}
+
+
+def test__mask_outlines__follow_the_edges_of_the_unmasked_pixels():
+    from autogalaxy.imaging.model.joint.visualizer import _mask_outline_list_from
+
+    # A block of 2 x 3 unmasked pixels, off-centre so that a swap or flip of the axes shows.
+    masked = np.full((6, 8), True)
+    masked[1:3, 4:7] = False
+
+    mask = aa.Mask2D(mask=masked, pixel_scales=0.5)
+    (outline,) = _mask_outline_list_from(mask)
+
+    grid = np.asarray(mask.derive_grid.unmasked.array)
+
+    # The edges of the block, half a pixel beyond the centres of its outermost pixels.
+    assert outline.min(axis=0) == pytest.approx(grid.min(axis=0) - 0.25)
+    assert outline.max(axis=0) == pytest.approx(grid.max(axis=0) + 0.25)
+
+    # An unmasked region with a hole has two outlines, and one which fills the array is closed.
+    masked = np.full((5, 5), False)
+    masked[2, 2] = True
+
+    outline_list = _mask_outline_list_from(aa.Mask2D(mask=masked, pixel_scales=0.5))
+
+    assert len(outline_list) == 2
+    for outline in outline_list:
+        assert outline[0] == pytest.approx(outline[-1])
+
+
+def test__footprints__outlines_are_mapped_into_the_reference_frame(monkeypatch):
+    from autogalaxy.imaging.model.joint import visualizer
+
+    # Three datasets with the same mask: every outline is the first, moved by its dataset's offset.
+    model = _joint_model(_base_model(kind="parametric"), total=3)
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=_dataset_list(), settings=SETTINGS, use_jax=False
+    )
+    instance = model.instance_from_prior_medians()
+    for index, offset in enumerate(OFFSETS):
+        instance.datasets[index].dataset_model.grid_offset = offset
+    fit = analysis.fit_for_visualization(instance=instance)
+
+    (ax,) = _panels_of(
+        monkeypatch,
+        lambda: visualizer.subplot_footprints(fit=fit, output_path=None),
+    )["footprints"]
+
+    line_list = [line.get_xydata()[:, ::-1] for line in ax.lines]
+
+    assert len(line_list) == 3
+    for line, offset in zip(line_list, OFFSETS):
+        assert line == pytest.approx(line_list[0] - np.array(offset))
 
 
 def test__save_attributes__writes_every_dataset_and_the_band_list(tmp_path):
