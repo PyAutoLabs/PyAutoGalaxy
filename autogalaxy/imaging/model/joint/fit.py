@@ -47,6 +47,7 @@ class FitImagingJoint:
         xp=np,
         preloads: Optional[aa.PreloadsImaging] = None,
         check_mask_footprint: bool = True,
+        cross_regularization_list: Optional[List] = None,
     ):
         """
         Fits several imaging datasets with galaxies, solving the linear parameters (linear light profile intensities,
@@ -64,7 +65,7 @@ class FitImagingJoint:
 
         3) Combine every dataset's inversion into one `aa.JointInversion`, following `solve_plan`: datasets of one
            band share their linear parameters and are solved as one system; different bands are solved
-           independently.
+           independently, or together if a cross regularization couples their sources.
 
         4) Give each dataset's `FitImaging` the view of the joint solution for it (`aa.InversionJointView`), so its
            model image, residuals and chi-squared use the joint solution (`fit_list`).
@@ -109,6 +110,9 @@ class FitImagingJoint:
         check_mask_footprint
             Whether to warn when a dataset's mask extends beyond the reference dataset's. It is a dense distance
             computation, so `AnalysisImagingJoint` runs it on its first fit only, not on every likelihood call.
+        cross_regularization_list
+            The cross regularization (e.g. `aa.reg.ColourDifference`) of every coupling of the `solve_plan`, which
+            draws the sources of different bands towards the same colour.
         """
         total_datasets = len(dataset_list)
 
@@ -128,6 +132,7 @@ class FitImagingJoint:
         self.settings = settings or aa.Settings()
         self.use_jax = xp is not np
         self._preloads = preloads
+        self.cross_regularization_list = list(cross_regularization_list or [])
 
         for name, values in (
             ("galaxies_list", self.galaxies_list),
@@ -354,6 +359,7 @@ class FitImagingJoint:
             inversion_list=inversion_list,
             plan=self.solve_plan,
             flux_scale_list=self.flux_scale_list,
+            cross_regularization_list=self.cross_regularization_list,
             xp=self._xp,
         )
 

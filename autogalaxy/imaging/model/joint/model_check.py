@@ -21,9 +21,16 @@ The rules which make such a model a valid joint model are checked here, before t
 
 `joint_solve_plan_from` builds the `aa.JointSolvePlan` of the joint inversion from the model: one key per linear
 object of every dataset, `(band, galaxy_path, local_index)`, in the order of each dataset's inversion. Keys of one
-band coincide, so those datasets are solved as one system; different bands are solved independently. The plan holds
-keys and integers only, so the route of the solve is fixed before any likelihood is evaluated (and does not
-depend on the value of any parameter under `jax.jit`).
+band coincide, so those datasets are solved as one system; different bands are solved independently, unless the model
+has a cross regularization, which draws the sources of the bands towards the same colour:
+
+    model.cross_regularization = af.Collection(
+        source=af.Model(aa.reg.ColourDifference, flux_scale_list=[1.0, prior_of_band_1, prior_of_band_2])
+    )
+
+It couples the pixelization of the galaxy it is named after in every band. The plan holds keys and integers only, so
+the route of the solve is fixed before any likelihood is evaluated (and does not depend on the value of any parameter
+under `jax.jit`).
 """
 
 from typing import Dict, Hashable, List, Optional, Sequence, Tuple
@@ -357,10 +364,123 @@ def linear_obj_key_list_from(
     return key_list
 
 
+def cross_regularization_dict_from(instance) -> Dict[str, object]:
+    """
+    The cross regularizations of a joint instance, `instance.cross_regularization`, by name. Empty if it has none.
+
+    One which is not in a collection has an empty name.
+    """
+    cross_regularization = getattr(instance, "cross_regularization", None)
+
+    if cross_regularization is None:
+        return {}
+
+    if isinstance(cross_regularization, aa.reg.ColourDifference):
+        return {"": cross_regularization}
+
+    try:
+        cross_regularization_dict = dict(cross_regularization.items())
+    except (AttributeError, TypeError, ValueError):
+        cross_regularization_dict = {"cross_regularization": cross_regularization}
+
+    for name, value in cross_regularization_dict.items():
+        if not isinstance(value, aa.reg.ColourDifference):
+            raise exc.AnalysisException(
+                f"The cross_regularization of a joint model holds {name!r}, which is a {type(value).__name__}. It must "
+                f"be a collection of cross regularizations (e.g. aa.reg.ColourDifference)."
+            )
+
+    return cross_regularization_dict
+
+
+def coupling_list_from(
+    instance, band_list: Sequence[Hashable], key_list_list: List[List[Hashable]]
+) -> List[aa.JointCoupling]:
+    """
+    Which keys each cross regularization of a joint instance couples, in the order of
+    `cross_regularization_dict_from`: the key of one galaxy's pixelization in every band, in the order the bands first
+    appear in `band_list`.
+
+    The galaxy is the one the cross regularization is named after. If only one galaxy has a pixelization it is that
+    one, whatever the name.
+
+    Raises an `AnalysisException` if there is one band only, if the galaxy cannot be identified or has no pixelization
+    in a band, or if the number of flux scales is not the number of bands.
+    """
+    cross_regularization_dict = cross_regularization_dict_from(instance)
+
+    if not cross_regularization_dict:
+        return []
+
+    bands = list(dict.fromkeys(band_list))
+
+    if len(bands) < 2:
+        raise exc.AnalysisException(
+            f"The joint model has a cross_regularization, which couples the sources of different bands, but its "
+            f"datasets are all in one band ({bands[0]!r}). Give every dataset its band with the band_list."
+        )
+
+    # The pixelization of a galaxy is the last of its linear objects.
+    key_dict = {}
+
+    for dataset_instance, key_list in zip(instance.datasets, key_list_list):
+        galaxies, galaxy_path_list = galaxies_and_path_list_from(dataset_instance)
+        pixelized = {
+            path
+            for galaxy, path in zip(galaxies, galaxy_path_list)
+            if galaxy.has(cls=aa.Pixelization)
+        }
+
+        for band, path, local_index in key_list:
+            if path in pixelized:
+                key = key_dict.setdefault(path, {}).get(band)
+                if key is None or key[2] < local_index:
+                    key_dict[path][band] = (band, path, local_index)
+
+    coupling_list = []
+
+    for name, cross_regularization in cross_regularization_dict.items():
+        path_list = [path for path in key_dict if str(path[-1]) == name]
+
+        if not path_list and len(key_dict) == 1:
+            path_list = list(key_dict)
+
+        if len(path_list) != 1:
+            raise exc.AnalysisException(
+                f"The cross regularization {name!r} of a joint model must have the name of the galaxy whose "
+                f"pixelization it couples between bands. The galaxies with a pixelization are "
+                f"{[_path_text_from(path) for path in key_dict]}."
+            )
+
+        band_key_dict = key_dict[path_list[0]]
+        missing = [band for band in bands if band not in band_key_dict]
+
+        if missing:
+            raise exc.AnalysisException(
+                f"The cross regularization {name!r} of a joint model couples the pixelization of "
+                f"{_path_text_from(path_list[0])}, which it does not have in the bands {missing}."
+            )
+
+        flux_scale_list = cross_regularization.flux_scale_list
+
+        if flux_scale_list is not None and len(flux_scale_list) != len(bands):
+            raise exc.AnalysisException(
+                f"The cross regularization {name!r} of a joint model has {len(flux_scale_list)} flux scales, but there "
+                f"are {len(bands)} bands. Give one for each, in the order {bands}."
+            )
+
+        coupling_list.append(
+            aa.JointCoupling(key_list=[band_key_dict[band] for band in bands])
+        )
+
+    return coupling_list
+
+
 def joint_solve_plan_via_key_list_list_from(
     key_list_list: List[List[Hashable]],
     band_list: Sequence[Hashable],
     reference_index: int = 0,
+    coupling_list: Optional[List[aa.JointCoupling]] = None,
 ) -> Optional[aa.JointSolvePlan]:
     """
     The `aa.JointSolvePlan` of the given keys, each key represented (its regularization supplied) by its band's
@@ -403,6 +523,7 @@ def joint_solve_plan_via_key_list_list_from(
     return aa.JointSolvePlan(
         key_list_list=key_list_list,
         representative_index_dict=representative_index_dict,
+        coupling_list=coupling_list,
     )
 
 
@@ -429,6 +550,9 @@ def joint_solve_plan_via_instance_from(
         key_list_list=key_list_list,
         band_list=band_list,
         reference_index=reference_index,
+        coupling_list=coupling_list_from(
+            instance=instance, band_list=band_list, key_list_list=key_list_list
+        ),
     )
 
 
@@ -440,7 +564,8 @@ def joint_solve_plan_from(
     of each linear object of its inversion, in the order of the inversion's `linear_obj_list`.
 
     Datasets of one band have the same keys, so they share one set of linear parameters and are solved as one
-    system (route `summed`); different bands share nothing and are solved independently (route `independent`).
+    system (route `summed`); different bands share nothing and are solved independently (route `independent`), or as
+    one system if a cross regularization couples them (route `coupled_dense`).
     Each key's regularization comes from its band's reference dataset.
 
     The plan depends only on the model's structure (which galaxies have which linear objects), read from the

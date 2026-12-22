@@ -9,6 +9,7 @@ Every figure goes in the search's `image` folder:
 - `fit_stack.png`: the stack of every dataset in the reference frame, with the same panels, to judge the overall fit.
 - `footprints.png`: the outline of every dataset's mask, mapped into the reference frame, over the reference data; the
   datasets are named in the legend.
+- `source_colour.png`: for a fit of several bands, the source of every band and its ratio to the reference band's.
 - `inversion_joint.png`: the joint reconstruction, its noise map, the reference dataset's regularization weights and
   the mesh.
 
@@ -652,6 +653,129 @@ def subplot_inversion_joint(fit, output_path, output_format=None):
     _save_subplot(fig, output_path, "inversion_joint", output_format)
 
 
+def _colour_ratio_from(values, noise_map, values_reference, noise_map_reference):
+    """
+    The ratio of one band's source to the reference band's, in the pixels where both are detected at three sigma. It is
+    NaN in the others, and everywhere if a noise map could not be computed.
+    """
+    ratio = np.full(len(values), np.nan)
+
+    if noise_map is None or noise_map_reference is None:
+        return ratio
+
+    # A pixel held at zero by the solver has a NaN noise, for which this is `False`.
+    detected = (values > 3.0 * noise_map) & (
+        values_reference > 3.0 * noise_map_reference
+    )
+    ratio[detected] = values[detected] / values_reference[detected]
+
+    return ratio
+
+
+def subplot_source_colour(fit, output_path, output_format=None, title_prefix=None):
+    """
+    The source of every band of a joint fit, written as `source_colour.png`.
+
+    There is one column per band. The top row is its reconstruction. The bottom row is the ratio of this to the
+    reference band's reconstruction, pixel by pixel, where both are detected at three sigma; all bands share one mesh,
+    so no interpolation is needed. If a cross regularization couples the bands, the legend of the ratio gives the flux
+    scale of the band relative to the reference, which is the ratio of a source with one colour.
+
+    A fit of one band, or without a pixelization, has no colour and no figure is written.
+    """
+    band_index_dict = fit.band_reconstruction_index_dict
+
+    if len(band_index_dict) < 2:
+        return
+
+    source_dict = {}
+
+    for band, index in band_index_dict.items():
+        view = fit.fit_list[index].inversion
+        mapper_list = view.cls_list_from(cls=aa.Mapper)
+
+        if not mapper_list:
+            return
+
+        noise_map = _reconstruction_noise_map_from(fit, mapper_list[0])
+
+        source_dict[band] = (
+            mapper_list[0],
+            np.asarray(view.reconstruction_dict[mapper_list[0]]),
+            None if noise_map is None else np.asarray(noise_map),
+        )
+
+    reference_band = next(
+        (
+            band
+            for band, index in band_index_dict.items()
+            if index == fit.reference_index
+        ),
+        next(iter(band_index_dict)),
+    )
+    _, values_reference, noise_map_reference = source_dict[reference_band]
+
+    flux_scale_dict = {}
+
+    if len(fit.cross_regularization_list) == 1:
+        bands = [key[0] for key in fit.solve_plan.coupling_list[0].key_list]
+        flux_scales = fit.cross_regularization_list[0].flux_scales_from(
+            total=len(bands)
+        )
+        flux_scale_dict = dict(zip(bands, np.asarray(flux_scales, dtype=float)))
+
+    title_func = _title_func_from(title_prefix)
+    columns = len(source_dict)
+    fig, axes = subplots(2, columns, figsize=conf_subplot_figsize(2, columns))
+    axes = np.array(axes).reshape(2, columns)
+
+    for column, (band, (mapper, values, noise_map)) in enumerate(source_dict.items()):
+        is_reference = band == reference_band
+
+        plot_mapper(
+            mapper,
+            solution_vector=values,
+            ax=axes[0, column],
+            title=title_func("Source Reconstruction"),
+        )
+        _legend(
+            axes[0, column],
+            [f"band {band}" + (" (reference)" if is_reference else "")],
+            ["w"],
+            fontsize=16,
+        )
+
+        if is_reference:
+            axes[1, column].axis("off")
+            continue
+
+        plot_mapper(
+            mapper,
+            solution_vector=_colour_ratio_from(
+                values, noise_map, values_reference, noise_map_reference
+            ),
+            ax=axes[1, column],
+            title=title_func("Ratio to Reference Band"),
+            zoom_to_brightest=False,
+            cb_unit="",
+        )
+
+        if band in flux_scale_dict:
+            ratio = flux_scale_dict[band] / flux_scale_dict[reference_band]
+            _legend(axes[1, column], [f"flux scale {ratio:.3g}"], ["w"], fontsize=16)
+
+    # Every panel shows the region of the reference band's, so the bands can be compared by eye.
+    reference_column = list(source_dict).index(reference_band)
+
+    for column in range(columns):
+        if column != reference_column:
+            _match_view(axes[0, column], axes[0, reference_column])
+            _match_view(axes[1, column], axes[0, reference_column])
+
+    tight_layout()
+    _save_subplot(fig, output_path, "source_colour", output_format)
+
+
 def _dataset_label_from(fit, index: int) -> str:
     return f"dataset {index}" + (" (reference)" if index == fit.reference_index else "")
 
@@ -748,6 +872,12 @@ class VisualizerImagingJoint(af.Visualizer):
                 output_format=output_format,
                 title_prefix=analysis.title_prefix,
                 band_list=analysis.band_list,
+            )
+            subplot_source_colour(
+                fit=fit,
+                output_path=image_path,
+                output_format=output_format,
+                title_prefix=analysis.title_prefix,
             )
             subplot_inversion_joint(
                 fit=fit, output_path=image_path, output_format=output_format
