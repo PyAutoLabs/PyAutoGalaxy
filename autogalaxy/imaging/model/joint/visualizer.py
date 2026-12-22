@@ -350,6 +350,18 @@ def _plot_rows(axes, row_list, title_func):
         )
 
 
+def _plot_joint_source(fit, axes, row, plot_source, title_func):
+    """
+    Plot the one source every dataset shares in the last column of row `row`, leaving the rest of the column empty.
+    With `row=None`, or a fit without a source to plot, the whole column is empty.
+    """
+    for index, ax in enumerate(axes[:, -1]):
+        if index == row and plot_source(fit, ax, title_func):
+            _legend(ax, [f"joint, {fit.total_datasets} datasets"], ["w"], fontsize=16)
+        else:
+            ax.axis("off")
+
+
 def subplot_fit_combined_joint(
     fit,
     output_path,
@@ -399,13 +411,7 @@ def subplot_fit_combined_joint(
 
     _plot_rows(axes, row_list, title_func)
 
-    if plot_source(fit, axes[0, -1], title_func):
-        _legend(axes[0, -1], [f"joint, {rows} datasets"], ["w"], fontsize=16)
-    else:
-        axes[0, -1].axis("off")
-
-    for ax in axes[1:, -1]:
-        ax.axis("off")
+    _plot_joint_source(fit, axes, 0, plot_source, title_func)
 
     tight_layout()
     _save_subplot(fig, output_path, "fit_combined", output_format)
@@ -417,18 +423,19 @@ def subplot_fit_stack_joint(
     output_format=None,
     title_prefix=None,
     panels_from=_panels_from,
+    plot_source=_plot_source,
     band_list=None,
 ):
     """
     The stack of the datasets of a joint fit, written as `fit_stack.png`: the panels of a row of `fit_combined.png`,
-    without the source.
+    with the source they share at the right.
 
     The datasets are stacked on the pixels of the reference dataset, with their offsets and rotations undone
     (`_Stack`). The stack's noise is lower than any one dataset's, so it shows how good the overall fit is, including
     residuals too faint to see in one dataset.
 
-    With several bands there is one row per band of two or more datasets. If no band has two datasets there is nothing
-    to stack and no figure is written.
+    With several bands there is one row per band of two or more datasets, and the source, which is the reference
+    dataset's, is on the row of its band. If no band has two datasets there is nothing to stack and no figure is written.
 
     Parameters
     ----------
@@ -442,6 +449,8 @@ def subplot_fit_stack_joint(
         An optional prefix of every panel's title.
     panels_from
         Returns the `(title, array)` of the first panels from a dataset's fit (see `subplot_fit_combined_joint`).
+    plot_source
+        Plots the source on the axes it is given, returning `False` if the fit has no source to plot.
     band_list
         The band of every dataset. `None` puts every dataset in one band.
     """
@@ -457,12 +466,24 @@ def subplot_fit_stack_joint(
         for label, stack in stack_dict.items()
     ]
 
-    rows, columns = len(row_list), len(panels_list[0]) + 2
+    rows, columns = len(row_list), len(panels_list[0]) + 3
 
     fig, axes = subplots(rows, columns, figsize=conf_subplot_figsize(rows, columns))
     axes = np.array(axes).reshape(rows, columns)
 
-    _plot_rows(axes, row_list, _title_func_from(title_prefix))
+    title_func = _title_func_from(title_prefix)
+
+    _plot_rows(axes, row_list, title_func)
+
+    source_row = next(
+        (
+            row
+            for row, stack in enumerate(stack_dict.values())
+            if fit.reference_index in stack.dataset_index_list
+        ),
+        None,
+    )
+    _plot_joint_source(fit, axes, source_row, plot_source, title_func)
 
     tight_layout()
     _save_subplot(fig, output_path, "fit_stack", output_format)

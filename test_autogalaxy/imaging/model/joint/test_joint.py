@@ -839,17 +839,24 @@ def _assert_combined(axes, columns, source_title):
         assert axes[0, -1].collections or axes[0, -1].images
 
 
-def _assert_stack(axes, columns):
+def _assert_stack(axes, columns, source_title):
     """
-    One row, named as the stack in its legend, with the panels of `fit_combined` but not its source.
+    One row, named as the stack in its legend, with the panels and the source of `fit_combined`.
     """
-    assert [ax.get_title() for ax in axes] == columns
+    assert [ax.get_title() for ax in axes] == columns + [source_title]
     assert axes[0].get_legend().get_texts()[0].get_text() == "stack of 3 datasets"
 
-    vmin, vmax = axes[-2].images[0].get_clim()
+    vmin, vmax = axes[-3].images[0].get_clim()
 
     assert vmin == -vmax < 0.0
-    assert axes[-1].images[0].get_clim() == (0.0, vmax**2)
+    assert axes[-2].images[0].get_clim() == (0.0, vmax**2)
+
+    # Without a pixelization there is no source to draw.
+    if source_title:
+        assert axes[-1].get_legend().get_texts()[0].get_text() == "joint, 3 datasets"
+        assert axes[-1].collections or axes[-1].images
+    else:
+        assert not axes[-1].axison
 
 
 @pytest.mark.parametrize("kind", ["pixelized", "parametric"])
@@ -894,7 +901,7 @@ def test__fit_combined_and_stack__rows_and_one_source(kind, monkeypatch):
         columns=columns + [source_title],
         source_title=source_title,
     )
-    _assert_stack(axes_dict["fit_stack"], columns=columns)
+    _assert_stack(axes_dict["fit_stack"], columns=columns, source_title=source_title)
 
 
 def _stub_fit(data_list, noise_list, offset_list, flux_scale_list=None, masked=None):
@@ -982,6 +989,30 @@ def test__stack__pure_noise_has_unit_normalized_residuals_and_bands_are_separate
         "g: stack of 2 datasets"
     ]
     assert _stack_dict_from(fit, band_list=["g", "r", "i"]) == {}
+
+
+def test__fit_stack__source_is_on_the_row_of_the_reference_band(monkeypatch):
+    from autogalaxy.imaging.model.joint import visualizer
+
+    fit = _stub_fit([np.ones((7, 7))] * 4, [1.0] * 4, [(0.0, 0.0)] * 4)
+    fit.reference_index = 1
+
+    def plot():
+        visualizer.subplot_fit_stack_joint(
+            fit,
+            output_path=None,
+            panels_from=lambda single_fit: [("Data", single_fit.data)],
+            plot_source=lambda fit, ax, title_func: True,
+            band_list=["g", "r", "g", "r"],
+        )
+
+    axes = np.array(_panels_of(monkeypatch, plot)["fit_stack"]).reshape(2, 4)
+
+    assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
+        "g: stack of 2 datasets",
+        "r: stack of 2 datasets",
+    ]
+    assert [ax.axison for ax in axes[:, -1]] == [False, True]
 
 
 def test__fit_stack__is_not_written_when_no_band_has_two_datasets(monkeypatch):
