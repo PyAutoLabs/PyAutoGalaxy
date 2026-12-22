@@ -35,6 +35,7 @@ from autogalaxy.imaging.model.joint.model_check import (
     band_reference_index_dict_from,
 )
 from autogalaxy.imaging.model.joint.model_check import check_mesh_family_of_model
+from autogalaxy.imaging.model.joint.model_check import cross_regularization_dict_from
 from autogalaxy.imaging.model.joint.model_check import joint_model_check
 from autogalaxy.imaging.model.joint.model_check import joint_solve_plan_from
 from autogalaxy.imaging.model.joint.model_check import (
@@ -402,6 +403,9 @@ class AnalysisImagingJoint(AnalysisDataset):
             xp=self._xp,
             preloads=preloads,
             check_mask_footprint=not self._mask_footprint_checked,
+            cross_regularization_list=list(
+                cross_regularization_dict_from(instance).values()
+            ),
         )
 
         self._mask_footprint_checked = True
@@ -422,6 +426,7 @@ class AnalysisImagingJoint(AnalysisDataset):
         from autoarray.abstract_ndarray import register_instance_pytree
 
         AnalysisImaging._register_fit_imaging_pytrees()
+        register_instance_pytree(aa.reg.ColourDifference)
 
         register_instance_pytree(
             FitImagingJoint,

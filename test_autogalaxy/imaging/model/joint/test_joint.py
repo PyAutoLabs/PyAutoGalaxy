@@ -740,6 +740,260 @@ def test__jax__likelihood_does_not_retrace_as_parameters_vary():
 
 
 # ===================================================================
+# Colour regularization between bands
+# ===================================================================
+
+BANDS = ["g", "r", "g"]
+
+
+def _colour_model(colour=None, regularization=None):
+    """
+    Three datasets in two bands, whose sources are coupled by `colour`.
+    """
+    model = _joint_model(
+        _base_model(regularization=regularization or ag.reg.ConstantZeroth(1.0, 0.5)),
+        total=3,
+    )
+
+    if colour is not None:
+        model.cross_regularization = af.Collection(source=colour)
+
+    return model
+
+
+def _colour_analysis(model, **kwargs):
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=_dataset_list(),
+        band_list=BANDS,
+        adapt_images_list=[
+            kwargs.pop("adapt_images", None) or _adapt_images(_imaging()),
+            None,
+            None,
+        ],
+        settings=kwargs.pop("settings", SETTINGS),
+        use_jax=kwargs.pop("use_jax", False),
+        **kwargs,
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+
+    return analysis
+
+
+def _colour_fit(colour=None, **kwargs):
+    model = _colour_model(colour, regularization=kwargs.pop("regularization", None))
+
+    return _colour_analysis(model, **kwargs).fit_from(
+        model.instance_from_prior_medians()
+    )
+
+
+def test__colour__zero_coefficient_equals_independent_bands():
+    coupled = _colour_fit(ag.reg.ColourDifference(0.0, [1.0, 1.5]))
+    independent = _colour_fit()
+
+    assert [route.name for route in coupled.solve_plan.route_list] == ["coupled_dense"]
+    assert [route.name for route in independent.solve_plan.route_list] == [
+        "independent",
+        "independent",
+    ]
+    assert _rel(coupled.log_evidence, independent.log_evidence) <= 1.0e-8
+
+    # The coupling changes the fit, so the comparison above can fail.
+    changed = _colour_fit(ag.reg.ColourDifference(10.0, [1.0, 1.5]))
+
+    assert _rel(changed.log_evidence, independent.log_evidence) > 1.0e-4
+
+
+def test__colour__large_coefficient_gives_sources_in_the_ratio_of_the_flux_scales():
+    fit = _colour_fit(ag.reg.ColourDifference(1.0e10, [1.0, 1.5]))
+
+    source_dict = fit.source_reconstruction_dict
+
+    assert list(source_dict) == ["g", "r"]
+    assert np.max(source_dict["g"]) > 1.0
+    assert _rel(source_dict["r"], 1.5 * source_dict["g"]) <= 1.0e-6
+
+
+def _free_colour_model():
+    return af.Model(
+        ag.reg.ColourDifference,
+        flux_scale_list=[1.0, af.UniformPrior(lower_limit=0.5, upper_limit=2.0)],
+    )
+
+
+def test__colour__coefficient_and_flux_scale_are_free_parameters():
+    fixed = _colour_model(ag.reg.ColourDifference())
+    model = _colour_model(_free_colour_model())
+
+    assert model.prior_count == fixed.prior_count + 2
+
+    instance = model.instance_from_prior_medians()
+
+    assert instance.cross_regularization.source.coefficient == pytest.approx(1.0)
+    assert list(instance.cross_regularization.source.flux_scale_list) == [1.0, 1.25]
+
+
+@pytest.mark.parametrize("name", ["source", "colour"])
+def test__colour__one_pixelized_galaxy_needs_no_name(name):
+    model = _colour_model()
+    model.cross_regularization = af.Collection(**{name: ag.reg.ColourDifference()})
+
+    (coupling,) = _colour_analysis(model).solve_plan.coupling_list
+
+    assert [key[0] for key in coupling.key_list] == ["g", "r"]
+    assert [key[1][-1] for key in coupling.key_list] == ["source", "source"]
+
+
+def test__colour__raises():
+    def analysis_from(cross_regularization, **kwargs):
+        model = _joint_model(_base_model(kwargs.pop("kind", "pixelized")), total=3)
+        model.cross_regularization = cross_regularization
+
+        analysis = ag.AnalysisImagingJoint(
+            dataset_list=_dataset_list(),
+            band_list=kwargs.pop("band_list", BANDS),
+            adapt_images_list=[_adapt_images(_imaging()), None, None],
+            settings=SETTINGS,
+            use_jax=False,
+        )
+        analysis.modify_before_fit(paths=None, model=model)
+
+    colour = ag.reg.ColourDifference()
+
+    with pytest.raises(ag.exc.AnalysisException, match="all in one band"):
+        analysis_from(af.Collection(source=colour), band_list=None)
+
+    with pytest.raises(ag.exc.AnalysisException, match="3 flux scales"):
+        analysis_from(af.Collection(source=ag.reg.ColourDifference(1.0, [1.0] * 3)))
+
+    with pytest.raises(ag.exc.AnalysisException, match="ConstantSplit"):
+        analysis_from(af.Collection(source=ag.reg.ConstantSplit()))
+
+    with pytest.raises(ag.exc.AnalysisException, match="must have the name"):
+        analysis_from(af.Collection(source=colour), kind="linear")
+
+
+def test__colour__two_pixelized_galaxies_are_told_apart_by_name():
+    key_list_list = [
+        [(band, ("galaxies", name), 0) for name in ("lens", "source")]
+        for band in ("g", "r")
+    ]
+    galaxies = {name: _galaxies(with_light=False)[1] for name in ("lens", "source")}
+
+    def coupling_list_from(name):
+        model = af.Collection(
+            datasets=af.Collection(
+                *[af.Collection(galaxies=af.Collection(**galaxies)) for _ in range(2)]
+            ),
+            cross_regularization=af.Collection(**{name: ag.reg.ColourDifference()}),
+        )
+        return ag.imaging.model.joint.model_check.coupling_list_from(
+            instance=model.instance_from_prior_medians(),
+            band_list=["g", "r"],
+            key_list_list=key_list_list,
+        )
+
+    (coupling,) = coupling_list_from("source")
+
+    assert coupling.key_list == (
+        ("g", ("galaxies", "source"), 0),
+        ("r", ("galaxies", "source"), 0),
+    )
+
+    with pytest.raises(ag.exc.AnalysisException, match="galaxies.lens"):
+        coupling_list_from("colour")
+
+
+def test__colour__jax__equals_numpy_and_does_not_retrace():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    model = _colour_model(
+        _free_colour_model(), regularization=af.Model(ag.reg.ConstantSplit)
+    )
+
+    # The vertices of an overlaid mesh are a square lattice, on whose triangle edges the image pixels lie. Which triangle
+    # such a pixel is in is arbitrary and differs between the backends, so the vertices are moved off the lattice.
+    mesh_grid = np.asarray(_mesh_grid(_imaging()).array)
+    mesh_grid = mesh_grid + np.random.default_rng(0).normal(0.0, 0.02, mesh_grid.shape)
+
+    adapt_images = ag.AdaptImages(
+        galaxy_name_image_plane_mesh_grid_dict={
+            SOURCE_PATH: aa.Grid2DIrregular(mesh_grid)
+        }
+    )
+
+    analysis = _colour_analysis(model, use_jax=True, adapt_images=adapt_images)
+    analysis_np = _colour_analysis(model, adapt_images=adapt_images)
+
+    traces = []
+
+    @jax.jit
+    def log_likelihood(vector):
+        traces.append(1)
+        return analysis.log_likelihood_function(
+            model.instance_from_vector(vector=vector, xp=jnp)
+        )
+
+    vector = np.asarray(model.physical_values_from_prior_medians)
+
+    for factor in (1.0, 1.05):
+        expected = analysis_np.log_likelihood_function(
+            model.instance_from_vector(vector=vector * factor)
+        )
+        assert _rel(log_likelihood(jnp.asarray(vector * factor)), expected) <= 1.0e-6
+
+    assert len(traces) == 1
+
+
+def test__colour__source_colour_figure(monkeypatch, tmp_path):
+    from autogalaxy.imaging.model.joint import visualizer
+
+    fit = _colour_fit(ag.reg.ColourDifference(1.0, [1.0, 1.5]))
+
+    axes = _panels_of(
+        monkeypatch,
+        lambda: visualizer.subplot_source_colour(fit=fit, output_path=tmp_path),
+    )
+
+    g, r, _, ratio = axes["source_colour"]
+
+    assert [ax.get_title() for ax in (g, r, ratio)] == [
+        "Source Reconstruction",
+        "Source Reconstruction",
+        "Ratio to Reference Band",
+    ]
+    assert g.get_xlim() == r.get_xlim() == ratio.get_xlim()
+    assert [ax.get_legend().get_texts()[0].get_text() for ax in (g, r, ratio)] == [
+        "band g (reference)",
+        "band r",
+        "flux scale 1.5",
+    ]
+
+    # A fit of one band has no colour.
+    single = _fit_joint(_dataset_list()[:2], *_galaxies())
+
+    monkeypatch.setattr(
+        visualizer, "_save_subplot", lambda *args, **kwargs: pytest.fail("written")
+    )
+    visualizer.subplot_source_colour(fit=single, output_path=tmp_path)
+
+
+def test__colour__ratio_is_of_pixels_detected_in_both_bands():
+    from autogalaxy.imaging.model.joint.visualizer import _colour_ratio_from
+
+    values = np.array([3.0, 3.0, 0.2, 0.0])
+    reference = np.array([2.0, 0.1, 2.0, 0.0])
+    noise = np.array([0.1, 0.1, 0.1, np.nan])
+
+    ratio = _colour_ratio_from(values, noise, reference, noise)
+
+    assert ratio[0] == pytest.approx(1.5)
+    assert np.all(np.isnan(ratio[1:]))
+    assert np.all(np.isnan(_colour_ratio_from(values, None, reference, noise)))
+
+
+# ===================================================================
 # 6. Visualization and output
 # ===================================================================
 
