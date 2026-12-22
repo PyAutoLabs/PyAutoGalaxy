@@ -5,7 +5,8 @@ Every figure goes in the search's `image` folder:
 
 - `dataset_<i>/fit.png`: the fit subplot of dataset `i`, with the joint solution.
 - `fit_combined.png`: one row per dataset, so the data, model and residuals of every dataset can be compared, with the
-  one source they share drawn once, at the top right. The last row is the stack of every dataset in the reference frame.
+  one source they share drawn once, at the top right.
+- `fit_stack.png`: the stack of every dataset in the reference frame, with the same panels, to judge the overall fit.
 - `footprints.png`: the outline of every dataset's mask, mapped into the reference frame, over the reference data; the
   datasets are named in the legend.
 - `inversion_joint.png`: the joint reconstruction, its noise map, the reference dataset's regularization weights and
@@ -286,6 +287,69 @@ def _plot_source(fit, ax, title_prefix_func) -> bool:
     return True
 
 
+def _title_func_from(title_prefix):
+    """
+    A function which adds the optional prefix to a panel's title.
+    """
+
+    def title_from(title):
+        return f"{title_prefix.rstrip()} {title}" if title_prefix else title
+
+    return title_from
+
+
+def _plot_rows(axes, row_list, title_func):
+    """
+    Plot the rows of `fit_combined.png` or `fit_stack.png`: the panels of every row, then its normalized residual map
+    and chi-squared map, each with one colour scale for all rows.
+
+    Parameters
+    ----------
+    axes
+        The axes, one row per entry of `row_list`. Columns after the chi-squared map are left to the caller.
+    row_list
+        The label, colour, `(title, array)` panels and fit (or stack) of every row. An array which is `None` leaves
+        its panel empty.
+    title_func
+        Returns the title drawn above a panel from its name.
+    """
+    vmax = _symmetric_vmax_from(
+        [row_fit.normalized_residual_map for _, _, _, row_fit in row_list]
+    )
+
+    for row_axes, (label, color, panels, row_fit) in zip(axes, row_list):
+        for ax, (title, array) in zip(row_axes, panels):
+            if array is None:
+                ax.axis("off")
+                continue
+
+            plot_array(
+                array=array,
+                title=title_func(title),
+                ax=ax,
+                north_arrow=ax is row_axes[0],
+            )
+
+        _legend(row_axes[0], [label], [color], fontsize=16)
+
+        plot_array(
+            array=row_fit.normalized_residual_map,
+            title=title_func("Normalized Residual Map"),
+            vmin=-vmax,
+            vmax=vmax,
+            cb_unit=r"$\sigma$",
+            ax=row_axes[len(panels)],
+        )
+        plot_array(
+            array=row_fit.chi_squared_map,
+            title=title_func("Chi-Squared Map"),
+            vmin=0.0,
+            vmax=vmax**2,
+            cb_unit=r"$\chi^2$",
+            ax=row_axes[len(panels) + 1],
+        )
+
+
 def subplot_fit_combined_joint(
     fit,
     output_path,
@@ -293,7 +357,6 @@ def subplot_fit_combined_joint(
     title_prefix=None,
     panels_from=_panels_from,
     plot_source=_plot_source,
-    band_list=None,
 ):
     """
     Every dataset of a joint fit in one figure, written as `fit_combined.png`.
@@ -303,10 +366,6 @@ def subplot_fit_combined_joint(
     chi-squared map the same scale, so the datasets can be compared by eye.
 
     All datasets share one source, so it is drawn once, at the top right.
-
-    The last row is the stack of the datasets on the pixels of the reference dataset, with their offsets and rotations
-    undone (`_Stack`). Its noise is lower than any one dataset's, so it shows how good the overall fit is, including
-    residuals too faint to see in one dataset. With several bands there is one stack per band of two or more datasets.
 
     Parameters
     ----------
@@ -323,71 +382,25 @@ def subplot_fit_combined_joint(
         which is `None` leaves its panel empty.
     plot_source
         Plots the source on the axes it is given, returning `False` if the fit has no source to plot.
-    band_list
-        The band of every dataset. `None` puts every dataset in one band.
     """
+    title_func = _title_func_from(title_prefix)
 
-    def _pf(title):
-        return f"{title_prefix.rstrip()} {title}" if title_prefix else title
-
-    panels_list = [panels_from(single_fit) for single_fit in fit.fit_list]
-
-    stack_dict = _stack_dict_from(fit=fit, band_list=band_list)
-
-    # The label, colour, panels and fit (or stack) of every row.
     row_list = [
-        (_dataset_label_from(fit, index), color, panels, single_fit)
-        for index, (color, panels, single_fit) in enumerate(
-            zip(_dataset_colors(fit.total_datasets), panels_list, fit.fit_list)
+        (_dataset_label_from(fit, index), color, panels_from(single_fit), single_fit)
+        for index, (color, single_fit) in enumerate(
+            zip(_dataset_colors(fit.total_datasets), fit.fit_list)
         )
-    ] + [
-        (label, "w", stack.panels_from(panels_list), stack)
-        for label, stack in stack_dict.items()
     ]
 
-    total_panels = len(panels_list[0])
-    rows, columns = len(row_list), total_panels + 3
+    rows, columns = len(row_list), len(row_list[0][2]) + 3
 
     fig, axes = subplots(rows, columns, figsize=conf_subplot_figsize(rows, columns))
     axes = np.array(axes).reshape(rows, columns)
 
-    vmax = _symmetric_vmax_from(
-        [row_fit.normalized_residual_map for _, _, _, row_fit in row_list]
-    )
+    _plot_rows(axes, row_list, title_func)
 
-    for row_axes, (label, color, panels, row_fit) in zip(axes, row_list):
-        for ax, (title, array) in zip(row_axes, panels):
-            if array is None:
-                ax.axis("off")
-                continue
-
-            plot_array(
-                array=array, title=_pf(title), ax=ax, north_arrow=ax is row_axes[0]
-            )
-
-        _legend(row_axes[0], [label], [color], fontsize=16)
-
-        plot_array(
-            array=row_fit.normalized_residual_map,
-            title=_pf("Normalized Residual Map"),
-            vmin=-vmax,
-            vmax=vmax,
-            cb_unit=r"$\sigma$",
-            ax=row_axes[total_panels],
-        )
-        plot_array(
-            array=row_fit.chi_squared_map,
-            title=_pf("Chi-Squared Map"),
-            vmin=0.0,
-            vmax=vmax**2,
-            cb_unit=r"$\chi^2$",
-            ax=row_axes[total_panels + 1],
-        )
-
-    if plot_source(fit, axes[0, -1], _pf):
-        _legend(
-            axes[0, -1], [f"joint, {fit.total_datasets} datasets"], ["w"], fontsize=16
-        )
+    if plot_source(fit, axes[0, -1], title_func):
+        _legend(axes[0, -1], [f"joint, {rows} datasets"], ["w"], fontsize=16)
     else:
         axes[0, -1].axis("off")
 
@@ -396,6 +409,63 @@ def subplot_fit_combined_joint(
 
     tight_layout()
     _save_subplot(fig, output_path, "fit_combined", output_format)
+
+
+def subplot_fit_stack_joint(
+    fit,
+    output_path,
+    output_format=None,
+    title_prefix=None,
+    panels_from=_panels_from,
+    band_list=None,
+):
+    """
+    The stack of the datasets of a joint fit, written as `fit_stack.png`: the panels of a row of `fit_combined.png`,
+    without the source.
+
+    The datasets are stacked on the pixels of the reference dataset, with their offsets and rotations undone
+    (`_Stack`). The stack's noise is lower than any one dataset's, so it shows how good the overall fit is, including
+    residuals too faint to see in one dataset.
+
+    With several bands there is one row per band of two or more datasets. If no band has two datasets there is nothing
+    to stack and no figure is written.
+
+    Parameters
+    ----------
+    fit
+        The joint fit, e.g. a `FitImagingJoint`.
+    output_path
+        The folder the figure is written to.
+    output_format
+        The format(s) of the figure, e.g. `"png"`.
+    title_prefix
+        An optional prefix of every panel's title.
+    panels_from
+        Returns the `(title, array)` of the first panels from a dataset's fit (see `subplot_fit_combined_joint`).
+    band_list
+        The band of every dataset. `None` puts every dataset in one band.
+    """
+    stack_dict = _stack_dict_from(fit=fit, band_list=band_list)
+
+    if not stack_dict:
+        return
+
+    panels_list = [panels_from(single_fit) for single_fit in fit.fit_list]
+
+    row_list = [
+        (label, "w", stack.panels_from(panels_list), stack)
+        for label, stack in stack_dict.items()
+    ]
+
+    rows, columns = len(row_list), len(panels_list[0]) + 2
+
+    fig, axes = subplots(rows, columns, figsize=conf_subplot_figsize(rows, columns))
+    axes = np.array(axes).reshape(rows, columns)
+
+    _plot_rows(axes, row_list, _title_func_from(title_prefix))
+
+    tight_layout()
+    _save_subplot(fig, output_path, "fit_stack", output_format)
 
 
 def _mask_outline_list_from(mask) -> list:
@@ -646,6 +716,12 @@ class VisualizerImagingJoint(af.Visualizer):
 
         try:
             subplot_fit_combined_joint(
+                fit=fit,
+                output_path=image_path,
+                output_format=output_format,
+                title_prefix=analysis.title_prefix,
+            )
+            subplot_fit_stack_joint(
                 fit=fit,
                 output_path=image_path,
                 output_format=output_format,

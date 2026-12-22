@@ -779,6 +779,7 @@ def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
         "dataset_0/fit",
         "dataset_1/fit",
         "fit_combined",
+        "fit_stack",
         "footprints",
         "inversion_joint",
     } <= written
@@ -817,11 +818,9 @@ def _assert_combined(axes, columns, source_title):
         assert titles[row].tolist() == columns[:-1] + [""]
         assert not axes[row, -1].axison
 
-    # The last row is the stack of the others.
     assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
         "dataset 0 (reference)",
-        *[f"dataset {row}" for row in range(1, rows - 1)],
-        f"stack of {rows - 1} datasets",
+        *[f"dataset {row}" for row in range(1, rows)],
     ]
 
     def limits(title):
@@ -835,13 +834,26 @@ def _assert_combined(axes, columns, source_title):
 
     if source_title:
         assert axes[0, -1].get_legend().get_texts()[0].get_text() == (
-            f"joint, {rows - 1} datasets"
+            f"joint, {rows} datasets"
         )
         assert axes[0, -1].collections or axes[0, -1].images
 
 
+def _assert_stack(axes, columns):
+    """
+    One row, named as the stack in its legend, with the panels of `fit_combined` but not its source.
+    """
+    assert [ax.get_title() for ax in axes] == columns
+    assert axes[0].get_legend().get_texts()[0].get_text() == "stack of 3 datasets"
+
+    vmin, vmax = axes[-2].images[0].get_clim()
+
+    assert vmin == -vmax < 0.0
+    assert axes[-1].images[0].get_clim() == (0.0, vmax**2)
+
+
 @pytest.mark.parametrize("kind", ["pixelized", "parametric"])
-def test__fit_combined__row_per_dataset_and_one_source(kind, monkeypatch):
+def test__fit_combined_and_stack__rows_and_one_source(kind, monkeypatch):
     from autogalaxy.imaging.model.joint import visualizer
 
     model = _joint_model(_base_model(kind=kind), total=3)
@@ -858,26 +870,31 @@ def test__fit_combined__row_per_dataset_and_one_source(kind, monkeypatch):
     analysis.modify_before_fit(paths=None, model=model)
     fit = analysis.fit_for_visualization(instance=model.instance_from_prior_medians())
 
-    axes = _panels_of(
+    axes_dict = _panels_of(
         monkeypatch,
-        lambda: visualizer.subplot_fit_combined_joint(fit=fit, output_path=None),
-    )["fit_combined"]
+        lambda: [
+            visualizer.subplot_fit_combined_joint(fit=fit, output_path=None),
+            visualizer.subplot_fit_stack_joint(fit=fit, output_path=None),
+        ],
+    )
 
     # Without a pixelization there is no source to draw.
     source_title = "Source Reconstruction" if pixelized else ""
 
+    columns = [
+        "Data",
+        "Signal-To-Noise Map",
+        "Model Image",
+        "Normalized Residual Map",
+        "Chi-Squared Map",
+    ]
+
     _assert_combined(
-        axes,
-        columns=[
-            "Data",
-            "Signal-To-Noise Map",
-            "Model Image",
-            "Normalized Residual Map",
-            "Chi-Squared Map",
-            source_title,
-        ],
+        axes_dict["fit_combined"],
+        columns=columns + [source_title],
         source_title=source_title,
     )
+    _assert_stack(axes_dict["fit_stack"], columns=columns)
 
 
 def _stub_fit(data_list, noise_list, offset_list, flux_scale_list=None, masked=None):
@@ -965,6 +982,17 @@ def test__stack__pure_noise_has_unit_normalized_residuals_and_bands_are_separate
         "g: stack of 2 datasets"
     ]
     assert _stack_dict_from(fit, band_list=["g", "r", "i"]) == {}
+
+
+def test__fit_stack__is_not_written_when_no_band_has_two_datasets(monkeypatch):
+    from autogalaxy.imaging.model.joint import visualizer
+
+    fit = _stub_fit([np.ones((7, 7))] * 2, [1.0, 1.0], [(0.0, 0.0)] * 2)
+
+    def plot():
+        visualizer.subplot_fit_stack_joint(fit, output_path=None, band_list=["g", "r"])
+
+    assert _panels_of(monkeypatch, plot) == {}
 
 
 def test__mask_outlines__follow_the_edges_of_the_unmasked_pixels():
