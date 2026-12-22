@@ -47,7 +47,7 @@ def subplot_fit(
         (fit.signal_to_noise_map, _pf("Signal-To-Noise Map"), None),
         (fit.model_data, _pf("Model Image"), None),
         (fit.residual_map, _pf("Residual Map"), None),
-        (fit.normalized_residual_map, _pf("Normalized Residual Map"), None),
+        (fit.normalized_residual_map, _pf("Normalized Residual Map"), r"$\sigma$"),
         (fit.chi_squared_map, _pf("Chi-Squared Map"), r"$\chi^2$"),
     ]
     n = len(panels)
