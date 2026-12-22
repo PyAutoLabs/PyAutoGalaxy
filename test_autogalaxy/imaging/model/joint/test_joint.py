@@ -1179,6 +1179,8 @@ def _stub_fit(data_list, noise_list, offset_list, flux_scale_list=None, masked=N
                 data=array(data),
                 noise_map=array(np.full(masked.shape, noise)),
                 model_data=array(np.zeros(masked.shape)),
+                normalized_residual_map=array(data / noise),
+                chi_squared_map=array((data / noise) ** 2),
             )
             for data, noise in zip(data_list, noise_list)
         ],
@@ -1245,28 +1247,81 @@ def test__stack__pure_noise_has_unit_normalized_residuals_and_bands_are_separate
     assert _stack_dict_from(fit, band_list=["g", "r", "i"]) == {}
 
 
-def test__fit_stack__source_is_on_the_row_of_the_reference_band(monkeypatch):
+def test__fit_combined_and_stack__one_source_per_band(monkeypatch):
     from autogalaxy.imaging.model.joint import visualizer
 
     fit = _stub_fit([np.ones((7, 7))] * 4, [1.0] * 4, [(0.0, 0.0)] * 4)
     fit.reference_index = 1
 
-    def plot():
-        visualizer.subplot_fit_stack_joint(
-            fit,
-            output_path=None,
-            panels_from=lambda single_fit: [("Data", single_fit.data)],
-            plot_source=lambda fit, ax, title_func: True,
-            band_list=["g", "r", "g", "r"],
-        )
+    source_index_list = []
 
-    axes = np.array(_panels_of(monkeypatch, plot)["fit_stack"]).reshape(2, 4)
+    def plot_source(fit, index, ax, title_func):
+        source_index_list.append(index)
+        ax.set_xlim(-1.0 - index, 1.0 + index)
+        return True
+
+    def plot():
+        for subplot in (
+            visualizer.subplot_fit_stack_joint,
+            visualizer.subplot_fit_combined_joint,
+        ):
+            subplot(
+                fit,
+                output_path=None,
+                panels_from=lambda single_fit: [("Data", single_fit.data)],
+                plot_source=plot_source,
+                band_list=["g", "r", "g", "r"],
+            )
+
+    axes_dict = _panels_of(monkeypatch, plot)
+
+    def legends(axes):
+        return [ax.get_legend().get_texts()[0].get_text() for ax in axes]
+
+    axes = np.array(axes_dict["fit_stack"]).reshape(2, 4)
 
     assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
         "g: stack of 2 datasets",
         "r: stack of 2 datasets",
     ]
-    assert [ax.axison for ax in axes[:, -1]] == [False, True]
+    assert legends(axes[:, -1]) == ["g, 2 datasets", "r, 2 datasets"]
+
+    axes = np.array(axes_dict["fit_combined"]).reshape(4, 4)
+
+    assert legends(axes[:, 0]) == [
+        "dataset 0, g",
+        "dataset 1, r (reference)",
+        "dataset 2, g",
+        "dataset 3, r",
+    ]
+    assert legends(axes[:2, -1]) == ["g, 2 datasets", "r, 2 datasets"]
+    assert [ax.axison for ax in axes[:, -1]] == [True, True, False, False]
+
+    # The sources have one view, so they can be compared.
+    assert axes[1, -1].get_xlim() == axes[0, -1].get_xlim() == (-1.0, 1.0)
+
+    # The source of a band is that of the dataset representing it, in both figures.
+    assert source_index_list == [0, 1, 0, 1]
+
+
+def test__stack__band_with_larger_pixels_than_the_reference_has_no_gaps():
+    from autogalaxy.imaging.model.joint.visualizer import _stack_dict_from
+
+    fine = _stub_fit([np.ones((15, 15))] * 2, [1.0] * 2, [(0.0, 0.0)] * 2)
+    fit = _stub_fit([np.ones((7, 7))] * 4, [1.0] * 4, [(0.0, 0.0)] * 4)
+
+    # The reference band has the smaller pixels.
+    mask = aa.Mask2D.all_false(shape_native=(15, 15), pixel_scales=0.4)
+    for index in range(2):
+        fit.dataset_list[index] = SimpleNamespace(mask=mask)
+        fit.fit_list[index] = fine.fit_list[index]
+
+    stack_g, stack_r = _stack_dict_from(fit, band_list=["g", "g", "r", "r"]).values()
+
+    assert stack_g.mask.shape_native == (15, 15)
+    assert stack_r.mask.shape_native == (7, 7)
+    assert not np.any(stack_r.mask.array)
+    assert stack_r.noise_map.array == pytest.approx(1.0 / np.sqrt(2.0))
 
 
 def test__fit_stack__is_not_written_when_no_band_has_two_datasets(monkeypatch):
