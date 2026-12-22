@@ -152,6 +152,45 @@ def test__deflections_and_potential__match_direct_integral(mp):
     )
 
 
+@pytest.mark.parametrize(
+    "mp",
+    [
+        pytest.param(_sersic(n, effective_radius=r), id=f"sersic_n{n}_re{r}")
+        for n in [1.0, 4.0, 8.0]
+        for r in [1.0, 5.0]
+    ]
+    + [
+        pytest.param(
+            ag.mp.SersicCore(ell_comps=ell_comps, effective_radius=5.0), id="core"
+        ),
+        pytest.param(
+            ag.mp.SersicGradient(
+                ell_comps=ell_comps,
+                effective_radius=5.0,
+                sersic_index=4.0,
+                mass_to_light_gradient=0.2,
+            ),
+            id="gradient",
+        ),
+    ],
+)
+def test__deflections_and_potential__match_direct_integral_at_large_radii(mp):
+    """
+    The CSEs used to be fitted only out to 7 arcsec whatever the effective radius, and the
+    deflections beyond it were wrong by up to 6e-3 (effective radius 1) and 4e-2 (5).
+    """
+    large_radii = np.repeat([3.0, 7.0, 15.0, 40.0], 3)
+    large_points = points * (large_radii / radii)[:, None]
+
+    reference = _deflections_via_integral_from(mp=mp, points=large_points)
+
+    assert _max_relative_error(_deflections_from(mp, large_points), reference) < 1.0e-4
+    assert (
+        _max_relative_error(_potential_gradient_from(mp, large_points), reference)
+        < 1.0e-4
+    )
+
+
 @pytest.mark.parametrize("mp", [_sersic(4.0), _core()], ids=["sersic", "core"])
 def test__potential_2d_from__is_zero_at_the_centre(mp):
     potential = mp.potential_2d_from(grid=ag.Grid2DIrregular([(0.0, 0.0)]))

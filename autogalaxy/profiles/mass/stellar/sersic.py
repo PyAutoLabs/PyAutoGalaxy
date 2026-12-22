@@ -33,22 +33,29 @@ def cse_settings_from(
     are tracers: Python ``if`` statements cannot branch on a tracer value. ``jax.jit``
     also requires static array shapes, so ``total_cses`` / ``sample_points`` are frozen
     to the conservative maximum previously used on either path (50 / 80) rather than
-    tuned per Sersic index. The per-index ``upper_dex`` / ``lower_dex`` *ranges* are
-    preserved exactly, so accuracy is unchanged (only the CSE count can rise).
+    tuned per Sersic index.
+
+    The deflections beyond the fitted range are an extrapolation, so the standard range
+    ends where the convergence is negligible, at a multiple of the effective radius and
+    not at a fixed radius in arcseconds.
     """
-    # Static shapes for jax.jit: frozen to the former per-index maximum.
+    # Static shapes for jax.jit: frozen to the former per-index maximum. More CSEs make the
+    # fit worse conditioned: at 60, NumPy and JAX deflections differ by up to 7e-4.
     total_cses = 50
     sample_points = 80
 
     # Standard ranges (mass_to_light_gradient <= 0.5).
     log_effective_radius = xp.log10(effective_radius)
-    base_upper_dex = xp.minimum(
-        xp.log10((23.0 / sersic_constant) ** sersic_index),
-        0.85 - log_effective_radius,
-    )
 
-    # upper_dex / lower_dex select the same per-index ranges as the original
-    # if/elif ladder, expressed branch-free so a tracer sersic_index traces.
+    # The convergence at the end of the range is exp(-21) of its central value or exp(-15)
+    # of its value at the effective radius, whichever is further out. The second applies
+    # above an index of 3.2, where exp(-21) of the steep centre leaves too much of the
+    # mass outside (10 per cent at an index of 8).
+    upper_exponent = xp.maximum(21.0, sersic_constant + 15.0)
+    base_upper_dex = xp.log10((upper_exponent / sersic_constant) ** sersic_index)
+
+    # upper_dex / lower_dex select the per-index ranges branch-free, so a tracer
+    # sersic_index traces.
     standard_upper_dex = xp.where(
         sersic_index <= 0.8,
         xp.log10((16.0 / sersic_constant) ** sersic_index),
@@ -66,8 +73,8 @@ def cse_settings_from(
             4.3 + log_effective_radius,
             xp.where(
                 sersic_index > 3.8,
-                4.5 + log_effective_radius,
-                3.5 + log_effective_radius,
+                4.7 + log_effective_radius,
+                3.7 + log_effective_radius,
             ),
         ),
     )
