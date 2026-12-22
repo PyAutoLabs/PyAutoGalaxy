@@ -302,35 +302,11 @@ class OperateImage:
         """
         s = psf.convolve_over_sample_size
 
-        kernel_shape_2d = psf.kernel_shape_image_resolution
-
-        padded_shape = (
-            grid.mask.shape_native[0] + kernel_shape_2d[0] - 1,
-            grid.mask.shape_native[1] + kernel_shape_2d[1] - 1,
-        )
-
-        padded_mask = aa.Mask2D.all_false(
-            shape_native=padded_shape,
-            pixel_scales=grid.mask.pixel_scales,
-            origin=grid.origin,
-        )
-
         # The padded grid inherits the input grid's (possibly adaptive, k x s
         # coupled) evaluation sizes, padded with s in the border region.
-        pad_width = (
-            (padded_shape[0] - grid.mask.shape_native[0]) // 2,
-            (padded_shape[1] - grid.mask.shape_native[1]) // 2,
-        )
-        over_sample_size = np.pad(
-            np.array(grid.over_sample_size.native),
-            pad_width,
-            mode="constant",
-            constant_values=s,
-        )
-        over_sample_size[over_sample_size == 0] = s
-
-        padded_grid = aa.Grid2D.from_mask(
-            mask=padded_mask, over_sample_size=over_sample_size
+        padded_grid = grid.padded_grid_from(
+            kernel_shape_native=psf.kernel_shape_image_resolution,
+            over_sample_size_pad=s,
         )
 
         image_over_sampled = self.image_2d_unbinned_from(
@@ -342,7 +318,7 @@ class OperateImage:
                 image_over_sampled, padded_grid, psf, xp=xp
             ),
             blurring_image=None,
-            mask=padded_mask,
+            mask=padded_grid.mask,
             xp=xp,
         )
 

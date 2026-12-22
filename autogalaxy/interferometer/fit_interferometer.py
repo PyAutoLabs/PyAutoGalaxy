@@ -604,6 +604,7 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
 
         return GalaxiesToInversion(
             dataset=dataset,
+            dataset_model=self.dataset_model,
             galaxies=self.galaxies,
             adapt_images=self.adapt_images,
             settings=self.settings,
