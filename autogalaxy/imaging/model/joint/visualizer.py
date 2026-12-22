@@ -5,7 +5,7 @@ Every figure goes in the search's `image` folder:
 
 - `dataset_<i>/fit.png`: the fit subplot of dataset `i`, with the joint solution.
 - `fit_combined.png`: one row per dataset, so the data, model and residuals of every dataset can be compared, with the
-  one source they share drawn once, at the top right.
+  one source they share drawn once, at the top right. The last row is the stack of every dataset in the reference frame.
 - `footprints.png`: the outline of every dataset's mask, mapped into the reference frame, over the reference data; the
   datasets are named in the legend.
 - `inversion_joint.png`: the joint reconstruction, its noise map, the reference dataset's regularization weights and
@@ -83,13 +83,186 @@ def _symmetric_vmax_from(array_list) -> float:
     return float(max(vmax_list)) or 1.0
 
 
+_SIGNAL_TO_NOISE_TITLE = "Signal-To-Noise Map"
+
+
+def _stack_index_list_from(fit) -> list:
+    """
+    For every dataset, the index of the reference dataset's (unmasked) pixel which each of its pixels lands on, or -1
+    for a pixel outside the reference mask.
+
+    A pixel's centre is mapped into the reference frame by its `dataset_model`, the transform the fit uses, and then
+    onto the pixels of the reference dataset by the inverse of the reference dataset's own transform.
+    """
+
+    def frame_from(index, points):
+        dataset_model = fit.dataset_model_list[index] or aa.DatasetModel()
+        return np.asarray(
+            dataset_model.transformed_grid_from(
+                grid=aa.Grid2DIrregular(values=points), xp=np
+            ).array
+        )
+
+    mask = fit.dataset_list[fit.reference_index].mask
+
+    slim_index = np.full(mask.shape_native, -1)
+    slim_index[~np.asarray(mask.array, dtype=bool)] = np.arange(mask.pixels_in_mask)
+
+    grid = np.asarray(mask.derive_grid.all_false.native.array)
+    step = np.array([grid[1, 0, 0] - grid[0, 0, 0], grid[0, 1, 1] - grid[0, 0, 1]])
+
+    # The reference transform is affine, so its values at three points define it.
+    corners = frame_from(fit.reference_index, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)])
+    inverse = np.linalg.inv(corners[1:] - corners[0])
+
+    index_list = []
+
+    for index, dataset in enumerate(fit.dataset_list):
+        points = np.asarray(dataset.mask.derive_grid.unmasked.array)
+        points = (frame_from(index, points) - corners[0]) @ inverse
+        pixels = np.rint((points - grid[0, 0]) / step).astype(int)
+
+        inside = np.all((pixels >= 0) & (pixels < mask.shape_native), axis=1)
+
+        landed = np.full(len(pixels), -1)
+        landed[inside] = slim_index[tuple(pixels[inside].T)]
+        index_list.append(landed)
+
+    return index_list
+
+
+class _Stack:
+    def __init__(self, fit, dataset_index_list):
+        """
+        The stack of several datasets of a joint fit, on the pixels of its reference dataset.
+
+        Every pixel is added whole to the reference pixel its centre lands on, weighted by its inverse variance. It is
+        not interpolated, so the noise of the stacked pixels stays independent and a good fit has normalized residuals
+        of about one sigma. The data and the model images are stacked in the same way, so their residuals compare like
+        with like. A dataset's `flux_scale` is divided out.
+
+        A reference pixel which no pixel lands on is masked.
+        """
+        reference_mask = fit.dataset_list[fit.reference_index].mask
+        index_list = _stack_index_list_from(fit)
+
+        self.pixels = reference_mask.pixels_in_mask
+        self.dataset_index_list = dataset_index_list
+        self.index_list = [index_list[i] for i in dataset_index_list]
+
+        flux_scale_list = fit.flux_scale_list or [1.0] * fit.total_datasets
+        self.flux_scale_list = [float(flux_scale_list[i]) for i in dataset_index_list]
+        self.weight_list = [
+            (flux_scale / np.asarray(fit.fit_list[i].noise_map.array)) ** 2
+            for i, flux_scale in zip(dataset_index_list, self.flux_scale_list)
+        ]
+
+        self.weight = self._sum_of(self.weight_list)
+        self.covered = self.weight > 0.0
+
+        masked = np.full(reference_mask.shape_native, True)
+        masked[~np.asarray(reference_mask.array, dtype=bool)] = ~self.covered
+        self.mask = aa.Mask2D(
+            mask=masked,
+            pixel_scales=reference_mask.pixel_scales,
+            origin=reference_mask.origin,
+        )
+
+        single_fit_list = [fit.fit_list[i] for i in dataset_index_list]
+        data = self.stacked_from([single_fit.data for single_fit in single_fit_list])
+        model_data = self.stacked_from(
+            [single_fit.model_data for single_fit in single_fit_list]
+        )
+
+        self.noise_map = self._array_from(1.0 / np.sqrt(self.weight[self.covered]))
+        self.signal_to_noise_map = self._array_from(
+            np.maximum(data.array / self.noise_map.array, 0.0)
+        )
+        self.normalized_residual_map = self._array_from(
+            (data.array - model_data.array) / self.noise_map.array
+        )
+        self.chi_squared_map = self._array_from(self.normalized_residual_map.array**2)
+
+    def _sum_of(self, values_list):
+        total = np.zeros(self.pixels)
+
+        for index, values in zip(self.index_list, values_list):
+            landed = index >= 0
+            total += np.bincount(
+                index[landed], weights=values[landed], minlength=self.pixels
+            )
+
+        return total
+
+    def _array_from(self, values):
+        return aa.Array2D(values=np.asarray(values), mask=self.mask)
+
+    def stacked_from(self, array_list):
+        """
+        The inverse-variance weighted mean of one array of every dataset, or `None` if a dataset does not have it.
+        """
+        if any(array is None for array in array_list):
+            return None
+
+        total = self._sum_of(
+            [
+                weight * np.asarray(array.array) / flux_scale
+                for weight, array, flux_scale in zip(
+                    self.weight_list, array_list, self.flux_scale_list
+                )
+            ]
+        )
+
+        return self._array_from(total[self.covered] / self.weight[self.covered])
+
+    def panels_from(self, panels_list) -> list:
+        """
+        The `(title, array)` of the stack's row, from those of every dataset's row.
+        """
+        return [
+            (
+                title,
+                (
+                    self.signal_to_noise_map
+                    if title == _SIGNAL_TO_NOISE_TITLE
+                    else self.stacked_from(
+                        [panels_list[i][column][1] for i in self.dataset_index_list]
+                    )
+                ),
+            )
+            for column, (title, _) in enumerate(panels_list[0])
+        ]
+
+
+def _stack_dict_from(fit, band_list=None) -> dict:
+    """
+    The `_Stack` of every band which has more than one dataset, by the label it has in the figure's legend. Different
+    bands are not stacked together, because the lens and source look different in each.
+    """
+    band_list = list(band_list) if band_list is not None else [0] * fit.total_datasets
+    bands = list(dict.fromkeys(band_list))
+
+    stack_dict = {}
+
+    for band in bands:
+        index_list = [i for i, value in enumerate(band_list) if value == band]
+
+        if len(index_list) > 1:
+            label = f"stack of {len(index_list)} datasets"
+            stack_dict[label if len(bands) == 1 else f"{band}: {label}"] = _Stack(
+                fit=fit, dataset_index_list=index_list
+            )
+
+    return stack_dict
+
+
 def _panels_from(fit) -> list:
     """
     The `(title, array)` of the panels of one dataset's row of `fit_combined.png`, before its normalized residuals.
     """
     return [
         ("Data", fit.data),
-        ("Signal-To-Noise Map", fit.signal_to_noise_map),
+        (_SIGNAL_TO_NOISE_TITLE, fit.signal_to_noise_map),
         ("Model Image", fit.model_data),
     ]
 
@@ -120,6 +293,7 @@ def subplot_fit_combined_joint(
     title_prefix=None,
     panels_from=_panels_from,
     plot_source=_plot_source,
+    band_list=None,
 ):
     """
     Every dataset of a joint fit in one figure, written as `fit_combined.png`.
@@ -129,6 +303,10 @@ def subplot_fit_combined_joint(
     chi-squared map the same scale, so the datasets can be compared by eye.
 
     All datasets share one source, so it is drawn once, at the top right.
+
+    The last row is the stack of the datasets on the pixels of the reference dataset, with their offsets and rotations
+    undone (`_Stack`). Its noise is lower than any one dataset's, so it shows how good the overall fit is, including
+    residuals too faint to see in one dataset. With several bands there is one stack per band of two or more datasets.
 
     Parameters
     ----------
@@ -145,6 +323,8 @@ def subplot_fit_combined_joint(
         which is `None` leaves its panel empty.
     plot_source
         Plots the source on the axes it is given, returning `False` if the fit has no source to plot.
+    band_list
+        The band of every dataset. `None` puts every dataset in one band.
     """
 
     def _pf(title):
@@ -152,20 +332,30 @@ def subplot_fit_combined_joint(
 
     panels_list = [panels_from(single_fit) for single_fit in fit.fit_list]
 
+    stack_dict = _stack_dict_from(fit=fit, band_list=band_list)
+
+    # The label, colour, panels and fit (or stack) of every row.
+    row_list = [
+        (_dataset_label_from(fit, index), color, panels, single_fit)
+        for index, (color, panels, single_fit) in enumerate(
+            zip(_dataset_colors(fit.total_datasets), panels_list, fit.fit_list)
+        )
+    ] + [
+        (label, "w", stack.panels_from(panels_list), stack)
+        for label, stack in stack_dict.items()
+    ]
+
     total_panels = len(panels_list[0])
-    rows, columns = fit.total_datasets, total_panels + 3
+    rows, columns = len(row_list), total_panels + 3
 
     fig, axes = subplots(rows, columns, figsize=conf_subplot_figsize(rows, columns))
     axes = np.array(axes).reshape(rows, columns)
 
     vmax = _symmetric_vmax_from(
-        [single_fit.normalized_residual_map for single_fit in fit.fit_list]
+        [row_fit.normalized_residual_map for _, _, _, row_fit in row_list]
     )
-    colors = _dataset_colors(rows)
 
-    for index, (single_fit, panels) in enumerate(zip(fit.fit_list, panels_list)):
-        row_axes = axes[index]
-
+    for row_axes, (label, color, panels, row_fit) in zip(axes, row_list):
         for ax, (title, array) in zip(row_axes, panels):
             if array is None:
                 ax.axis("off")
@@ -175,12 +365,10 @@ def subplot_fit_combined_joint(
                 array=array, title=_pf(title), ax=ax, north_arrow=ax is row_axes[0]
             )
 
-        _legend(
-            row_axes[0], [_dataset_label_from(fit, index)], [colors[index]], fontsize=16
-        )
+        _legend(row_axes[0], [label], [color], fontsize=16)
 
         plot_array(
-            array=single_fit.normalized_residual_map,
+            array=row_fit.normalized_residual_map,
             title=_pf("Normalized Residual Map"),
             vmin=-vmax,
             vmax=vmax,
@@ -188,7 +376,7 @@ def subplot_fit_combined_joint(
             ax=row_axes[total_panels],
         )
         plot_array(
-            array=single_fit.chi_squared_map,
+            array=row_fit.chi_squared_map,
             title=_pf("Chi-Squared Map"),
             vmin=0.0,
             vmax=vmax**2,
@@ -197,7 +385,9 @@ def subplot_fit_combined_joint(
         )
 
     if plot_source(fit, axes[0, -1], _pf):
-        _legend(axes[0, -1], [f"joint, {rows} datasets"], ["w"], fontsize=16)
+        _legend(
+            axes[0, -1], [f"joint, {fit.total_datasets} datasets"], ["w"], fontsize=16
+        )
     else:
         axes[0, -1].axis("off")
 
@@ -460,6 +650,7 @@ class VisualizerImagingJoint(af.Visualizer):
                 output_path=image_path,
                 output_format=output_format,
                 title_prefix=analysis.title_prefix,
+                band_list=analysis.band_list,
             )
             subplot_inversion_joint(
                 fit=fit, output_path=image_path, output_format=output_format

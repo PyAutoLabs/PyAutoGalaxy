@@ -817,9 +817,11 @@ def _assert_combined(axes, columns, source_title):
         assert titles[row].tolist() == columns[:-1] + [""]
         assert not axes[row, -1].axison
 
+    # The last row is the stack of the others.
     assert [ax.get_legend().get_texts()[0].get_text() for ax in axes[:, 0]] == [
         "dataset 0 (reference)",
-        *[f"dataset {row}" for row in range(1, rows)],
+        *[f"dataset {row}" for row in range(1, rows - 1)],
+        f"stack of {rows - 1} datasets",
     ]
 
     def limits(title):
@@ -833,7 +835,7 @@ def _assert_combined(axes, columns, source_title):
 
     if source_title:
         assert axes[0, -1].get_legend().get_texts()[0].get_text() == (
-            f"joint, {rows} datasets"
+            f"joint, {rows - 1} datasets"
         )
         assert axes[0, -1].collections or axes[0, -1].images
 
@@ -876,6 +878,93 @@ def test__fit_combined__row_per_dataset_and_one_source(kind, monkeypatch):
         ],
         source_title=source_title,
     )
+
+
+def _stub_fit(data_list, noise_list, offset_list, flux_scale_list=None, masked=None):
+    """
+    A joint fit reduced to what the stack reads, with a model image of zeros. Its values are native 2D arrays.
+    """
+    masked = np.full(data_list[0].shape, False) if masked is None else masked
+    mask = aa.Mask2D(mask=masked, pixel_scales=0.5)
+
+    def array(values):
+        return aa.Array2D(values=np.asarray(values)[~masked], mask=mask)
+
+    return SimpleNamespace(
+        total_datasets=len(data_list),
+        reference_index=0,
+        dataset_list=[SimpleNamespace(mask=mask) for _ in data_list],
+        dataset_model_list=[aa.DatasetModel(grid_offset=o) for o in offset_list],
+        flux_scale_list=flux_scale_list,
+        fit_list=[
+            SimpleNamespace(
+                data=array(data),
+                noise_map=array(np.full(masked.shape, noise)),
+                model_data=array(np.zeros(masked.shape)),
+            )
+            for data, noise in zip(data_list, noise_list)
+        ],
+    )
+
+
+def test__stack__offsets_are_undone_and_pixels_weighted_by_inverse_variance():
+    from autogalaxy.imaging.model.joint.visualizer import _Stack
+
+    # One source of flux 6, in the second dataset one pixel up (0.5") and two pixels right (1.0").
+    data_0, data_1 = np.zeros((7, 7)), np.zeros((7, 7))
+    data_0[3, 3] = 6.0
+    data_1[2, 5] = 6.0
+
+    fit = _stub_fit([data_0, data_1], [1.0, 0.5], [(0.0, 0.0), (0.5, 1.0)])
+    stack = _Stack(fit=fit, dataset_index_list=[0, 1])
+
+    data = stack.stacked_from([single_fit.data for single_fit in fit.fit_list])
+
+    assert np.asarray(data.native.array) == pytest.approx(data_0)
+    assert stack.noise_map.native[3, 3] == pytest.approx(1.0 / np.sqrt(1.0 + 4.0))
+    assert stack.normalized_residual_map.native[3, 3] == pytest.approx(6.0 * 5.0**0.5)
+    assert stack.chi_squared_map.native[3, 3] == pytest.approx(36.0 * 5.0)
+
+    # The second dataset moves one row down and two columns left, so only the reference covers row 0 and columns 5-6.
+    assert stack.noise_map.native[6, 0] == pytest.approx(1.0 / np.sqrt(5.0))
+    assert stack.noise_map.native[0, 0] == pytest.approx(1.0)
+    assert stack.noise_map.native[6, 5] == pytest.approx(1.0)
+
+    # A flux scale is divided out of the data and noise.
+    fit = _stub_fit([data_0, 2.0 * data_0], [1.0, 2.0], [(0.0, 0.0)] * 2, [1.0, 2.0])
+    stack = _Stack(fit=fit, dataset_index_list=[0, 1])
+    data = stack.stacked_from([single_fit.data for single_fit in fit.fit_list])
+
+    assert data.native[3, 3] == pytest.approx(6.0)
+    assert stack.noise_map.native[3, 3] == pytest.approx(1.0 / np.sqrt(2.0))
+
+
+def test__stack__pure_noise_has_unit_normalized_residuals_and_bands_are_separate():
+    from autogalaxy.imaging.model.joint.visualizer import _stack_dict_from
+
+    rng = np.random.default_rng(1)
+    noise_list = [1.0, 2.0, 0.7]
+    grid = aa.Mask2D.circular(shape_native=(61, 61), pixel_scales=0.5, radius=14.0)
+
+    # Sub-pixel dithers and rolls, for which interpolation would correlate and smooth the noise.
+    fit = _stub_fit(
+        [rng.normal(0.0, noise, (61, 61)) for noise in noise_list],
+        noise_list,
+        [(0.0, 0.0), (0.21, -0.13), (-0.17, 0.24)],
+        masked=np.asarray(grid.array, dtype=bool),
+    )
+    fit.dataset_model_list[1].grid_rotation_angle = 3.0
+    fit.dataset_model_list[2].grid_rotation_angle = -5.0
+
+    ((label, stack),) = _stack_dict_from(fit).items()
+
+    assert label == "stack of 3 datasets"
+    assert np.mean(stack.chi_squared_map.array) == pytest.approx(1.0, abs=0.08)
+
+    assert list(_stack_dict_from(fit, band_list=["g", "r", "g"])) == [
+        "g: stack of 2 datasets"
+    ]
+    assert _stack_dict_from(fit, band_list=["g", "r", "i"]) == {}
 
 
 def test__mask_outlines__follow_the_edges_of_the_unmasked_pixels():
