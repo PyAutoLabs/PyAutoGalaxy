@@ -215,6 +215,7 @@ class GalaxiesToInversion(AbstractToInversion):
         xp=np,
         path_galaxies: Optional[List[Galaxy]] = None,
         preloads: Optional[aa.AbstractPreloads] = None,
+        dataset_model: Optional[aa.DatasetModel] = None,
     ):
         """
         Interfaces a dataset and input list of galaxies with the inversion module. to setup a
@@ -261,9 +262,14 @@ class GalaxiesToInversion(AbstractToInversion):
             the source plane is the image plane, so the two lists normally hold the same vertices. If
             ``preloads.source_plane_mesh_grid_relocated`` is ``True`` the mesh is used exactly as given, without
             relocating it against this dataset's border. ``None`` (the default) changes nothing.
+        dataset_model
+            The dataset model of the fit, whose shift, rotation and linear map move an image-plane mesh grid that
+            ``adapt_images`` only holds in the dataset's own frame (see
+            ``AdaptImages.image_plane_mesh_grid_for_galaxy``).
         """
         self.galaxies = Galaxies(galaxies)
         self._preloads = preloads
+        self.dataset_model = dataset_model
         self.path_galaxies = path_galaxies if path_galaxies is not None else self.galaxies
 
         super().__init__(
@@ -444,7 +450,7 @@ class GalaxiesToInversion(AbstractToInversion):
                 image_plane_mesh_grid = None
             else:
                 image_plane_mesh_grid = self.adapt_images.image_plane_mesh_grid_for_galaxy(
-                    galaxy, self.path_galaxies
+                    galaxy, self.path_galaxies, self.dataset_model, self._xp
                 )
 
             image_plane_mesh_grid_list.append(image_plane_mesh_grid)

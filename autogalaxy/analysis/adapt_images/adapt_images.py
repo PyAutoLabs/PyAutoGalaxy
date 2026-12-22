@@ -811,11 +811,7 @@ class AdaptImages:
                 if galaxy_name in resolved.galaxy_name_image_plane_mesh_grid_dict:
                     cached_mesh = resolved.galaxy_name_image_plane_mesh_grid_dict[galaxy_name]
                     if dataset_model is not None:
-                        cached_mesh = cached_mesh.subtracted_and_rotated_from(
-                            offset=dataset_model.grid_offset,
-                            angle=dataset_model.grid_rotation_angle,
-                            xp=xp,
-                        )
+                        cached_mesh = dataset_model.transformed_grid_from(cached_mesh, xp=xp)
                     galaxy_image_plane_mesh_grid_dict[galaxy] = cached_mesh
 
         if galaxies is not None:
@@ -859,13 +855,21 @@ class AdaptImages:
         return self.galaxy_name_image_dict.get(path)
 
     def image_plane_mesh_grid_for_galaxy(
-        self, galaxy: "Galaxy", galaxies: Optional[List["Galaxy"]] = None
+        self,
+        galaxy: "Galaxy",
+        galaxies: Optional[List["Galaxy"]] = None,
+        dataset_model: Optional["aa.DatasetModel"] = None,
+        xp=np,
     ) -> Optional[aa.Grid2DIrregular]:
         """
         Return the image-plane mesh grid for ``galaxy``, robust to JAX ``jit`` boundaries.
 
         Companion to :meth:`image_for_galaxy` for ``galaxy_image_plane_mesh_grid_dict`` /
         ``galaxy_name_image_plane_mesh_grid_dict``.
+
+        The grids keyed by galaxy were already moved into the frame of the dataset's transformed grid, by
+        :meth:`updated_via_instance_from`. Those keyed by path never are, so when the galaxy is not found (e.g. the
+        fit crossed a ``jit`` boundary or was reloaded by the aggregator) the ``dataset_model`` of the fit moves them.
         """
         try:
             return self.galaxy_image_plane_mesh_grid_dict[galaxy]
@@ -875,7 +879,13 @@ class AdaptImages:
         path = self._path_for_galaxy(galaxy, galaxies)
         if path is None or self.galaxy_name_image_plane_mesh_grid_dict is None:
             return None
-        return self.galaxy_name_image_plane_mesh_grid_dict.get(path)
+
+        mesh_grid = self.galaxy_name_image_plane_mesh_grid_dict.get(path)
+
+        if dataset_model is None:
+            return mesh_grid
+
+        return dataset_model.transformed_grid_from(mesh_grid, xp=xp)
 
     def _path_for_galaxy(
         self, galaxy: "Galaxy", galaxies: Optional[List["Galaxy"]]
