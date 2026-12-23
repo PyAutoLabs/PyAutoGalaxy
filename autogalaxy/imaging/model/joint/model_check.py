@@ -588,35 +588,3 @@ def joint_solve_plan_from(
     return joint_solve_plan_via_instance_from(
         instance=instance, band_list=band_list, reference_index=reference_index
     )
-
-
-def check_mesh_family(galaxies_list: List[Galaxies]):
-    """
-    Raise if a pixelization of a joint fit does not use a mesh of the Delaunay family (`Delaunay`, `DelaunayNN`,
-    `KNearestNeighbor`, `KNNBarycentric`), the only meshes whose vertices can be shared between datasets.
-    """
-    for galaxies in galaxies_list:
-        for pixelization in Galaxies(galaxies=galaxies).cls_list_from(
-            cls=aa.Pixelization
-        ):
-            _check_mesh_cls(type(pixelization.mesh))
-
-
-def check_mesh_family_of_model(model):
-    """
-    Raise if the model holds a pixelization mesh outside the Delaunay family (see `check_mesh_family`).
-    """
-    from autogalaxy.analysis import setup_util
-
-    for mesh_cls in setup_util.mesh_classes_from(model):
-        _check_mesh_cls(mesh_cls)
-
-
-def _check_mesh_cls(mesh_cls):
-    if not issubclass(mesh_cls, aa.mesh.Delaunay):
-        raise aa.exc.MeshException(
-            f"A joint fit of several datasets shares one pixelization mesh, built from the reference dataset, and "
-            f"supports meshes of the Delaunay family only (Delaunay, DelaunayNN, KNearestNeighbor, "
-            f"KNNBarycentric). The mesh {mesh_cls.__name__} builds its pixels from each dataset's own grid, so it "
-            f"cannot be shared yet."
-        )
