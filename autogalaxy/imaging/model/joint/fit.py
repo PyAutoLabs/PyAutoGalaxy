@@ -21,6 +21,7 @@ import numpy as np
 import autoarray as aa
 
 from autoarray.fit import fit_util
+from autoarray.inversion.inversion.joint.view import InversionJointView
 
 from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
 from autogalaxy.galaxy.galaxies import Galaxies
@@ -236,12 +237,21 @@ class FitImagingJoint:
                 )
 
     def _fit_imaging_from(
-        self, index: int, preloads: Optional[aa.PreloadsImaging] = None
+        self,
+        index: int,
+        preloads: Optional[aa.PreloadsImaging] = None,
+        dataset_index: Optional[int] = None,
     ) -> FitImaging:
+        """
+        The fit of the galaxies of dataset `index` to that dataset, or to dataset `dataset_index` if it is given.
+        """
+        if dataset_index is None:
+            dataset_index = index
+
         return FitImaging(
-            dataset=self.dataset_list[index],
+            dataset=self.dataset_list[dataset_index],
             galaxies=self.galaxies_list[index],
-            dataset_model=self.dataset_model_list[index],
+            dataset_model=self.dataset_model_list[dataset_index],
             adapt_images=self.adapt_images_list[index],
             settings=self.settings,
             xp=self._xp,
@@ -335,6 +345,16 @@ class FitImagingJoint:
 
         return flux_scale_list
 
+    @staticmethod
+    def _dataset_inversion_from(fit: FitImaging) -> aa.AbstractInversion:
+        """
+        The dataset's own inversion of a fit.
+
+        It is built through `galaxies_to_inversion`, not `fit.inversion`, so the fit's cached `inversion` is the joint
+        view it is given afterwards, never the dataset's own solution.
+        """
+        return fit.galaxies_to_inversion.inversion
+
     @functools.cached_property
     def _fit_list_and_inversion(self):
         """
@@ -351,9 +371,7 @@ class FitImagingJoint:
         if self.solve_plan is None:
             return fit_list, None
 
-        # The dataset's own inversion is built through `galaxies_to_inversion`, not `fit.inversion`, so the fit's
-        # cached `inversion` is the joint view set below, never the dataset's own solution.
-        inversion_list = [fit.galaxies_to_inversion.inversion for fit in fit_list]
+        inversion_list = [self._dataset_inversion_from(fit=fit) for fit in fit_list]
 
         inversion = aa.JointInversion(
             inversion_list=inversion_list,
@@ -377,6 +395,39 @@ class FitImagingJoint:
         use the `log_evidence` of this joint fit.
         """
         return self._fit_list_and_inversion[0]
+
+    def fit_on_dataset_from(self, index: int, dataset_index: int) -> FitImaging:
+        """
+        The galaxies of dataset `index`, with their joint solution, seen by dataset `dataset_index`.
+
+        The images of this fit (e.g. its `galaxy_model_image_dict`) are on the grid of dataset `dataset_index`, in its
+        frame and convolved with its PSF. They are evaluated from the model: light profiles on the grid, and a
+        reconstruction through the mapper of the grid onto the shared mesh. Nothing is interpolated between images.
+
+        It compares or combines the galaxies of different bands on one grid. A band has its own flux units, so this is
+        not a fit to the data of dataset `dataset_index`: its residuals and chi-squared have no meaning. The units are
+        those of the band's reconstruction, without the `flux_scale` of either dataset.
+
+        Parameters
+        ----------
+        index
+            The index of the dataset whose galaxies are evaluated.
+        dataset_index
+            The index of the dataset whose grid and PSF they are evaluated with.
+        """
+        fit = self._fit_imaging_from(
+            index=index,
+            preloads=self.reference_preloads,
+            dataset_index=dataset_index,
+        )
+
+        if self.inversion is not None:
+            fit._inversion = InversionJointView(
+                inversion=self._dataset_inversion_from(fit=fit),
+                reconstruction=self.fit_list[index].inversion.reconstruction,
+            )
+
+        return fit
 
     @property
     def inversion(self) -> Optional[aa.JointInversion]:
