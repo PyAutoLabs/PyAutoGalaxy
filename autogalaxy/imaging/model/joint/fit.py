@@ -27,7 +27,6 @@ from autogalaxy.galaxy.galaxies import Galaxies
 from autogalaxy.galaxy.galaxy import Galaxy
 from autogalaxy.galaxy.to_inversion import GalaxiesToInversion
 from autogalaxy.imaging.fit_imaging import FitImaging
-from autogalaxy.imaging.model.joint.model_check import check_mesh_family
 from autogalaxy.imaging.model.joint.model_check import (
     joint_solve_plan_via_key_list_list_from,
 )
@@ -78,7 +77,8 @@ class FitImagingJoint:
         The `log_evidence` of a single dataset's fit in `fit_list` raises, because its regularization and log
         determinant terms belong to the joint fit.
 
-        Only pixelizations whose mesh is of the Delaunay family can be shared between datasets; other meshes raise.
+        A rectangular mesh is built from the reference dataset's grid (and its adapt image, if it adapts to one). The
+        coordinates of other datasets outside this mesh are moved to its edge.
 
         Parameters
         ----------
@@ -165,8 +165,6 @@ class FitImagingJoint:
             )
 
         self.solve_plan = solve_plan
-
-        check_mesh_family(self.galaxies_list)
 
         if check_mask_footprint and not self.use_jax and total_datasets > 1:
             self._warn_if_mask_extends_beyond_reference()
@@ -261,6 +259,9 @@ class FitImagingJoint:
         (`source_plane_mesh_grid_relocated=True`) so no dataset relocates it again. In PyAutoGalaxy the source plane
         is the image plane, so the relocated grid is the source-plane mesh grid.
 
+        A rectangular mesh has no image-plane mesh grid. It is overlaid once on the reference dataset's relocated grid
+        and held as an `aa.RectangularSharedMesh`.
+
         If `preloads` with a `source_plane_mesh_grid` were passed to the fit, they are returned instead.
         """
         if (
@@ -294,18 +295,17 @@ class FitImagingJoint:
 
         source_plane_mesh_grid_list = []
 
-        for pixelization, image_plane_mesh_grid in zip(
-            galaxies.cls_list_from(cls=aa.Pixelization), image_plane_mesh_grid_list
+        for pixelization, image_plane_mesh_grid, adapt_galaxy_image in zip(
+            galaxies.cls_list_from(cls=aa.Pixelization),
+            image_plane_mesh_grid_list,
+            to_inversion.adapt_galaxy_image_list,
         ):
-            pixelization.mesh._validate_source_plane_mesh_grid(
-                source_plane_mesh_grid=image_plane_mesh_grid
-            )
-
             source_plane_mesh_grid_list.append(
-                pixelization.mesh.relocated_mesh_grid_from(
+                pixelization.mesh.shared_mesh_grid_from(
                     border_relocator=border_relocator,
                     source_plane_data_grid=reference_fit.grids.pixelization,
                     source_plane_mesh_grid=image_plane_mesh_grid,
+                    adapt_data=adapt_galaxy_image,
                     xp=self._xp,
                 )
             )

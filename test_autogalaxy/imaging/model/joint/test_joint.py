@@ -4,9 +4,10 @@ Joint fits of several imaging datasets (`FitImagingJoint`, `AnalysisImagingJoint
 The witnesses:
 
 - one dataset: the joint analysis returns the figure of merit of `AnalysisImaging` (numpy and JAX);
-- three exposures: the joint fit equals one inversion of the stacked mapping matrices of the same mappers;
+- three exposures: the joint fit equals one inversion of the stacked mapping matrices of the same mappers, for a
+  Delaunay and every rectangular mesh;
 - two bands: the joint fit equals the sum of separate fits on the shared, once-relocated mesh;
-- R5.1 / R5.2 violations, mismatched meshes, a per-dataset `log_evidence` and a rectangular mesh raise;
+- R5.1 / R5.2 violations, mismatched meshes, and a per-dataset `log_evidence` raise;
 - the solve plan holds no arrays and a jitted likelihood does not retrace;
 - the visualizer writes its figures.
 """
@@ -34,6 +35,14 @@ SETTINGS = aa.Settings(lazy_sparse_operator="off", use_border_relocator=True)
 OFFSETS = [(0.0, 0.0), (0.03, -0.05), (-0.07, 0.02)]
 
 SOURCE_PATH = "galaxies.source"
+
+RECTANGULAR_FAMILY = [
+    "RectangularUniform",
+    "RectangularBilinearAdaptDensity",
+    "RectangularBilinearAdaptImage",
+    "RectangularRTUAdaptDensity",
+    "RectangularRTUAdaptImage",
+]
 
 
 # ===================================================================
@@ -160,7 +169,8 @@ def _galaxies(regularization_coefficient=1.0, with_light=True, mesh=None):
 
 def _fit_joint(dataset_list, galaxies, source, solve_plan=None, **kwargs):
     adapt_images = ag.AdaptImages(
-        galaxy_image_plane_mesh_grid_dict={source: _mesh_grid(dataset_list[0])}
+        galaxy_image_dict={source: dataset_list[0].data},
+        galaxy_image_plane_mesh_grid_dict={source: _mesh_grid(dataset_list[0])},
     )
 
     return ag.FitImagingJoint(
@@ -291,9 +301,12 @@ class _Stacked(InversionImagingMapping):
         return self._operated_mapping_matrix_list
 
 
-def test__three_exposures__equal_stacked_mapping_matrix():
+@pytest.mark.parametrize("name", ["Delaunay", *RECTANGULAR_FAMILY])
+def test__three_exposures__equal_stacked_mapping_matrix(name):
     dataset_list = _dataset_list()
-    galaxies, source = _galaxies()
+
+    mesh = None if name == "Delaunay" else getattr(ag.mesh, name)(shape=(5, 5))
+    galaxies, source = _galaxies(mesh=mesh)
 
     fit = _fit_joint(dataset_list, galaxies, source)
 
@@ -310,6 +323,18 @@ def test__three_exposures__equal_stacked_mapping_matrix():
         for inversion in inversion_list
     ]
     assert all(mesh is mesh_list[0] for mesh in mesh_list)
+
+    # It is the mesh of a fit to the reference dataset alone.
+    single = ag.FitImaging(
+        dataset=dataset_list[0],
+        galaxies=galaxies,
+        adapt_images=fit.adapt_images_list[0],
+        settings=SETTINGS,
+    )
+    assert np.array_equal(
+        mesh_list[0].array,
+        single.inversion.cls_list_from(cls=aa.Mapper)[0].source_plane_mesh_grid.array,
+    )
 
     stacked = _Stacked(inversion_list=inversion_list, settings=SETTINGS)
 
@@ -341,7 +366,32 @@ def test__three_exposures__equal_stacked_mapping_matrix():
     assert fit.chi_squared == pytest.approx(chi_squared, rel=1.0e-10)
 
     assert set(fit.source_reconstruction_dict) == {0}
-    assert fit.source_reconstruction_dict[0].shape == (21,)
+    assert fit.source_reconstruction_dict[0].shape == (
+        (21,) if name == "Delaunay" else (25,)
+    )
+
+
+@pytest.mark.parametrize("name", RECTANGULAR_FAMILY)
+def test__three_exposures__rectangular__sparse_operator_equals_mapping(name):
+    pytest.importorskip("numba")
+
+    dataset_list = _dataset_list()
+    galaxies, source = _galaxies(mesh=getattr(ag.mesh, name)(shape=(5, 5)))
+
+    mapping = _fit_joint(dataset_list, galaxies, source)
+    sparse = _fit_joint(
+        [dataset.apply_sparse_operator_cpu() for dataset in dataset_list],
+        galaxies,
+        source,
+    )
+
+    for inversion in mapping.inversion.inversion_list:
+        assert type(inversion) is InversionImagingMapping
+
+    for inversion in sparse.inversion.inversion_list:
+        assert type(inversion) is not InversionImagingMapping
+
+    assert _rel(sparse.log_evidence, mapping.log_evidence) <= 1.0e-8
 
 
 def test__three_exposures__keys_follow_each_inversion():
@@ -612,29 +662,6 @@ def test__per_dataset_log_evidence_raises_pointing_to_the_joint_fit():
 
     # The quantities a single dataset does have use the joint solution.
     assert np.isfinite(fit.fit_list[1].chi_squared)
-
-
-def test__rectangular_mesh_raises():
-    dataset_list = _dataset_list()[:2]
-    galaxies, source = _galaxies(mesh=ag.mesh.RectangularUniform(shape=(3, 3)))
-
-    with pytest.raises(aa.exc.MeshException) as error:
-        ag.FitImagingJoint(
-            dataset_list=dataset_list,
-            galaxies_list=[galaxies, galaxies],
-            settings=SETTINGS,
-        )
-
-    assert "Delaunay family" in str(error.value)
-
-    model = _joint_model(
-        _base_model(mesh=ag.mesh.RectangularUniform(shape=(3, 3))), total=2
-    )
-
-    with pytest.raises(aa.exc.MeshException):
-        ag.AnalysisImagingJoint(
-            dataset_list=dataset_list, settings=SETTINGS, use_jax=False
-        ).modify_before_fit(paths=None, model=model)
 
 
 def test__mask_beyond_reference_warns():

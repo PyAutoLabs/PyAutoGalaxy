@@ -477,6 +477,22 @@ class GalaxiesToInversion(AbstractToInversion):
         return self.image_plane_mesh_grid_list
 
     @property
+    def adapt_galaxy_image_list(self) -> List[Optional[aa.Array2D]]:
+        """
+        The adapt image of every galaxy with a pixelization, in galaxy order. Entries are `None` if there are no adapt
+        images.
+        """
+        galaxy_list = self.galaxies.galaxies_with_cls_list_from(cls=aa.Pixelization)
+
+        if self.adapt_images is None:
+            return [None] * len(galaxy_list)
+
+        return [
+            self.adapt_images.image_for_galaxy(galaxy, self.path_galaxies)
+            for galaxy in galaxy_list
+        ]
+
+    @property
     def relocate_mesh_grid(self) -> bool:
         """
         Whether each mapper relocates its source-plane mesh-grid against this dataset's border.
@@ -602,22 +618,17 @@ class GalaxiesToInversion(AbstractToInversion):
         for pix in self.galaxies.cls_list_from(cls=aa.Pixelization):
             pixelization_list.append(pix)
 
+        adapt_galaxy_image_list = self.adapt_galaxy_image_list
+
         for mapper_index in range(len(mesh_grid_list)):
             galaxy = galaxies_with_pixelization_list[mapper_index]
-
-            if self.adapt_images is None:
-                adapt_galaxy_image = None
-            else:
-                adapt_galaxy_image = self.adapt_images.image_for_galaxy(
-                    galaxy, self.path_galaxies
-                )
 
             mapper = self.mapper_from(
                 mesh=pixelization_list[mapper_index].mesh,
                 regularization=pixelization_list[mapper_index].regularization,
                 source_plane_data_grid=self.dataset.grids.pixelization,
                 source_plane_mesh_grid=source_plane_mesh_grid_list[mapper_index],
-                adapt_galaxy_image=adapt_galaxy_image,
+                adapt_galaxy_image=adapt_galaxy_image_list[mapper_index],
                 image_plane_mesh_grid=mesh_grid_list[mapper_index],
             )
 
