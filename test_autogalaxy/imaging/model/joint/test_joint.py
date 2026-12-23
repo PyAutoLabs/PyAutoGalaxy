@@ -50,7 +50,7 @@ RECTANGULAR_FAMILY = [
 # ===================================================================
 
 
-def _imaging(seed=0, sigma=0.15, radius=1.0, noise=0.1):
+def _imaging(seed=0, sigma=0.15, radius=1.0, noise=0.1, size=0.4):
     """
     A small imaging dataset whose data, noise map, PSF and mask differ from one `seed` / input to the next.
     """
@@ -59,7 +59,7 @@ def _imaging(seed=0, sigma=0.15, radius=1.0, noise=0.1):
     grid = aa.Grid2D.uniform(shape_native=SHAPE, pixel_scales=PIXEL_SCALE)
     y, x = np.asarray(grid.array).T
 
-    image = 3.0 * np.exp(-0.5 * ((y - 0.1) ** 2 + (x + 0.1) ** 2) / 0.4**2)
+    image = 3.0 * np.exp(-0.5 * ((y - 0.1) ** 2 + (x + 0.1) ** 2) / size**2)
     noise_map = noise * rng.uniform(0.8, 1.2, size=image.size)
 
     dataset = aa.Imaging(
@@ -85,11 +85,11 @@ def _imaging(seed=0, sigma=0.15, radius=1.0, noise=0.1):
     )
 
 
-def _dataset_list():
+def _dataset_list(**kwargs):
     return [
-        _imaging(seed=0, sigma=0.15, radius=1.0, noise=0.1),
-        _imaging(seed=1, sigma=0.2, radius=1.0, noise=0.15),
-        _imaging(seed=2, sigma=0.25, radius=1.0, noise=0.12),
+        _imaging(seed=0, sigma=0.15, radius=1.0, noise=0.1, **kwargs),
+        _imaging(seed=1, sigma=0.2, radius=1.0, noise=0.15, **kwargs),
+        _imaging(seed=2, sigma=0.25, radius=1.0, noise=0.12, **kwargs),
     ]
 
 
@@ -1467,3 +1467,222 @@ def test__result__lists_and_reconstruction_by_band():
 
     assert len(adapt_images_list) == 2
     assert "('galaxies', 'source')" in adapt_images_list[1].galaxy_name_image_dict
+
+
+# ===================================================================
+# Adapt images of the next fit
+# ===================================================================
+
+
+# Outside the compact source of these datasets, whose S/N is below 1 here.
+CLUMP = (0.55, -0.55)
+
+IMAGE_MESH = ag.image_mesh.HilbertSNR(pixels=60, edge_pixels=10)
+
+
+def _with_clump(dataset, dataset_model, intensity=3.0):
+    """
+    The dataset with a compact clump at `CLUMP` in the reference frame, for a dataset with this `dataset_model`.
+    """
+    grid = dataset_model.transformed_grid_from(aa.Grid2D.from_mask(dataset.mask))
+    y, x = np.asarray(grid.array).T
+
+    clump = intensity * np.exp(
+        -0.5 * ((y - CLUMP[0]) ** 2 + (x - CLUMP[1]) ** 2) / 0.15**2
+    )
+
+    return aa.Imaging(
+        data=aa.Array2D(
+            values=np.asarray(dataset.data.array) + clump, mask=dataset.mask
+        ),
+        noise_map=dataset.noise_map,
+        psf=dataset.psf,
+        over_sample_size_lp=1,
+        over_sample_size_pixelization=1,
+    )
+
+
+def _result(band_list, clump_index_list=(), kind="pixelized", reference_index=0):
+    """
+    The result of a joint fit of three offset exposures, some of which have a clump the others do not.
+    """
+    dataset_list = _dataset_list(size=0.2)
+    model = _joint_model(_base_model(kind), total=3, offsets=False)
+
+    for index in range(3):
+        if index != reference_index:
+            model.datasets[index].dataset_model.grid_offset = OFFSETS[index or 1]
+
+    instance = model.instance_from_prior_medians()
+
+    for index in clump_index_list:
+        dataset_list[index] = _with_clump(
+            dataset_list[index], instance.datasets[index].dataset_model
+        )
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=dataset_list,
+        band_list=band_list,
+        reference_index=reference_index,
+        adapt_images_list=[
+            _adapt_images(dataset) if index == reference_index else None
+            for index, dataset in enumerate(dataset_list)
+        ],
+        settings=SETTINGS,
+        use_jax=False,
+    )
+    analysis.modify_before_fit(paths=None, model=model)
+
+    return ag.ResultImagingJoint(
+        samples_summary=SimpleNamespace(instance=instance),
+        paths=None,
+        analysis=analysis,
+    )
+
+
+def _mesh_grid_of(adapt_images):
+    (mesh_grid,) = adapt_images.galaxy_name_image_plane_mesh_grid_dict.values()
+    return np.asarray(mesh_grid.array)
+
+
+def _points_near_clump(adapt_images, radius=0.25):
+    mesh_grid = _mesh_grid_of(adapt_images)[: IMAGE_MESH.pixels]
+    return int(np.sum(np.sum((mesh_grid - CLUMP) ** 2, axis=1) < radius**2))
+
+
+def test__fit_on_dataset_from__same_dataset_equals_its_fit():
+    fit = _result(["g", "r", "r"]).max_log_likelihood_fit
+
+    for index in range(3):
+        own = fit.fit_list[index].galaxy_model_image_dict
+        images = fit.fit_on_dataset_from(index, index).galaxy_model_image_dict
+
+        assert len(images) == 2
+        for image, expected in zip(images.values(), own.values()):
+            assert _rel(image.array, expected.array) <= 1.0e-10
+
+
+def test__fit_on_dataset_from__maps_the_band_through_the_other_dataset():
+    fit = _result(["g", "r", "r"], clump_index_list=[1, 2]).max_log_likelihood_fit
+
+    lens, source = fit.galaxies_list[1]
+    images = fit.fit_on_dataset_from(index=1, dataset_index=0).galaxy_model_image_dict
+
+    # The reference dataset's own operated mapping matrices, multiplied by the other band's solution.
+    inversion = fit.reference_fit.inversion
+    start = 0
+    expected = []
+    for matrix in inversion.operated_mapping_matrix_list:
+        stop = start + matrix.shape[1]
+        reconstruction = fit.fit_list[1].inversion.reconstruction[start:stop]
+        expected.append(np.asarray(matrix) @ np.asarray(reconstruction))
+        start = stop
+
+    assert len(expected) == 2
+    assert _rel(images[lens].array, expected[0]) <= 1.0e-10
+    assert _rel(images[source].array, expected[1]) <= 1.0e-10
+
+
+def test__fit_on_dataset_from__light_profiles_are_evaluated_on_the_grid():
+    fit = _result(["g", "r", "r"], kind="parametric").max_log_likelihood_fit
+
+    assert fit.inversion is None
+
+    ((galaxy, image),) = fit.fit_on_dataset_from(
+        index=1, dataset_index=0
+    ).galaxy_model_image_dict.items()
+
+    dataset = fit.dataset_list[0]
+    expected = galaxy.blurred_image_2d_from(
+        grid=dataset.grids.lp,
+        psf=dataset.psf,
+        blurring_grid=dataset.grids.blurring,
+    )
+
+    assert _rel(image.array, expected.array) <= 1.0e-10
+
+
+@pytest.mark.parametrize("reference_index", [0, 1])
+def test__adapt_images_list_from__reference_band_by_default(reference_index):
+    result = _result(["g", "r", "r"], reference_index=reference_index)
+
+    adapt_images_list = result.adapt_images_list_from(image_mesh={"source": IMAGE_MESH})
+
+    key = "('galaxies', 'source')"
+
+    for index, (fit, adapt_images) in enumerate(
+        zip(result.fit_list, adapt_images_list)
+    ):
+        source = result.instance.datasets[index].galaxies.source
+        snr_map = fit.subtracted_images_of_galaxies_dict[source] / fit.noise_map
+
+        assert np.array_equal(
+            adapt_images.galaxy_name_image_dict[key].array,
+            ag.soft_snr_maps_from({key: snr_map})[key].array,
+        )
+
+        if index != reference_index:
+            assert adapt_images.galaxy_name_image_plane_mesh_grid_dict is None
+            continue
+
+        assert np.array_equal(
+            _mesh_grid_of(adapt_images),
+            IMAGE_MESH.image_plane_mesh_grid_from(
+                mask=fit.dataset.mask, adapt_data=snr_map
+            ).array,
+        )
+
+
+def test__adapt_images_list_from__combine_bands__one_band_changes_nothing():
+    result = _result(None, clump_index_list=[1, 2])
+
+    default, combined = [
+        result.adapt_images_list_from({"source": IMAGE_MESH}, combine_bands=combine)
+        for combine in (False, True)
+    ]
+
+    assert np.array_equal(_mesh_grid_of(default[0]), _mesh_grid_of(combined[0]))
+
+
+def test__adapt_images_list_from__combine_bands__mesh_covers_light_of_another_band():
+    result = _result(["g", "r", "r"], clump_index_list=[1, 2])
+
+    default, combined = [
+        result.adapt_images_list_from({"source": IMAGE_MESH}, combine_bands=combine)
+        for combine in (False, True)
+    ]
+
+    assert _points_near_clump(combined[0]) >= 2 * _points_near_clump(default[0])
+
+    # Only the mesh changes: each dataset's regularization adapts to its own image.
+    for images, expected in zip(combined, default):
+        for path, image in images.galaxy_name_image_dict.items():
+            assert np.array_equal(
+                image.array, expected.galaxy_name_image_dict[path].array
+            )
+
+    # The combined map has the peak S/N of the other band, and is never below the reference band's.
+    fit = result.max_log_likelihood_fit
+    galaxy_dict_list = [
+        {"source": instance.galaxies.source} for instance in result.instance.datasets
+    ]
+    snr_maps = result._snr_maps_from(fit.fit_list[0], galaxy_dict_list[0])
+    combined_map = result._combined_snr_maps_from(fit, snr_maps, galaxy_dict_list)
+
+    own_image = fit.fit_list[1].galaxy_model_image_dict[galaxy_dict_list[1]["source"]]
+    peak_snr = np.max((own_image / fit.fit_list[1].noise_map).array)
+
+    assert np.all(combined_map["source"].array >= snr_maps["source"].array)
+    assert np.max(combined_map["source"].array) == pytest.approx(
+        max(peak_snr, np.max(snr_maps["source"].array)), rel=1.0e-10
+    )
+
+
+def test__adapt_images_list_from__without_image_mesh():
+    result = _result(["g", "r", "r"])
+
+    for adapt_images in result.adapt_images_list_from():
+        assert adapt_images.galaxy_name_image_plane_mesh_grid_dict is None
+
+    with pytest.raises(ag.exc.AnalysisException):
+        result.adapt_images_list_from(combine_bands=True)
