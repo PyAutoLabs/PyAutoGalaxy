@@ -631,6 +631,23 @@ def _wrapped_result(field: np.ndarray, grid, xp, wrapped: bool):
     ).result
 
 
+def is_memoisable(profile, grid, xp=np) -> bool:
+    """
+    Whether ``deflections_yx_2d_from`` serves this call from the memo (on JAX, as a constant
+    folded at trace time) instead of falling through to the profile's own call: the memo is
+    enabled and the profile's parameters and the grid are all concrete.
+    """
+    if not memo_enabled():
+        return False
+
+    skip = ("mass_to_light_ratio",) if _takes_ratio_split(profile, xp=xp) else ()
+
+    return (
+        _profile_token(profile, skip=skip, xp=xp) is not None
+        and _grid_fingerprint_and_twin(grid, xp=xp)[0] is not None
+    )
+
+
 def deflections_yx_2d_from(profile, grid, xp=np):
     """
     The deflection angles of ``profile`` on ``grid``, from the memo where the profile's
