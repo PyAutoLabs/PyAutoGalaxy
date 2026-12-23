@@ -5,8 +5,9 @@ Every figure goes in the search's `image` folder:
 
 - `dataset_<i>/fit.png`: the fit subplot of dataset `i`, with the joint solution.
 - `fit_combined.png`: one row per dataset, so the data, model and residuals of every dataset can be compared, with the
-  one source they share drawn once, at the top right.
-- `fit_stack.png`: the stack of every dataset in the reference frame, with the same panels, to judge the overall fit.
+  source of every band drawn once, at the right of the band's first row.
+- `fit_stack.png`: the stack of every band's datasets, with their offsets and rotations undone and the same panels, to
+  judge the overall fit.
 - `footprints.png`: the outline of every dataset's mask, mapped into the reference frame, over the reference data; the
   datasets are named in the legend.
 - `source_colour.png`: for a fit of several bands, the source of every band and its ratio to the reference band's.
@@ -43,14 +44,32 @@ def _dataset_colors(total: int) -> list:
     return [_DATASET_COLORS[index % len(_DATASET_COLORS)] for index in range(total)]
 
 
-def _reference_mapper_and_view(fit):
+def _band_index_dict_from(fit, band_list=None) -> dict:
     """
-    The reference dataset's first mapper and its view of the joint inversion, or `(None, None)`.
+    The indexes of the datasets of every band, by band. The first index of a band is the dataset representing it: the
+    reference dataset for its band, and the first dataset of any other.
+
+    A `band_list` of `None` puts every dataset in one band.
+    """
+    band_list = list(band_list) if band_list is not None else [0] * fit.total_datasets
+
+    return {
+        band: sorted(
+            (i for i, value in enumerate(band_list) if value == band),
+            key=lambda i: i != fit.reference_index,
+        )
+        for band in dict.fromkeys(band_list)
+    }
+
+
+def _mapper_and_view_from(fit, index):
+    """
+    The first mapper of dataset `index` and its view of the joint inversion, or `(None, None)`.
     """
     if fit.inversion is None:
         return None, None
 
-    view = fit.reference_fit.inversion
+    view = fit.fit_list[index].inversion
     mapper_list = view.cls_list_from(cls=aa.Mapper)
 
     if not mapper_list:
@@ -88,13 +107,13 @@ def _symmetric_vmax_from(array_list) -> float:
 _SIGNAL_TO_NOISE_TITLE = "Signal-To-Noise Map"
 
 
-def _stack_index_list_from(fit) -> list:
+def _stack_index_list_from(fit, target_index) -> list:
     """
-    For every dataset, the index of the reference dataset's (unmasked) pixel which each of its pixels lands on, or -1
-    for a pixel outside the reference mask.
+    For every dataset, the index of the target dataset's (unmasked) pixel which each of its pixels lands on, or -1
+    for a pixel outside the target's mask.
 
     A pixel's centre is mapped into the reference frame by its `dataset_model`, the transform the fit uses, and then
-    onto the pixels of the reference dataset by the inverse of the reference dataset's own transform.
+    onto the pixels of the target dataset by the inverse of the target dataset's own transform.
     """
 
     def frame_from(index, points):
@@ -105,7 +124,7 @@ def _stack_index_list_from(fit) -> list:
             ).array
         )
 
-    mask = fit.dataset_list[fit.reference_index].mask
+    mask = fit.dataset_list[target_index].mask
 
     slim_index = np.full(mask.shape_native, -1)
     slim_index[~np.asarray(mask.array, dtype=bool)] = np.arange(mask.pixels_in_mask)
@@ -113,8 +132,8 @@ def _stack_index_list_from(fit) -> list:
     grid = np.asarray(mask.derive_grid.all_false.native.array)
     step = np.array([grid[1, 0, 0] - grid[0, 0, 0], grid[0, 1, 1] - grid[0, 0, 1]])
 
-    # The reference transform is affine, so its values at three points define it.
-    corners = frame_from(fit.reference_index, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)])
+    # The target's transform is affine, so its values at three points define it.
+    corners = frame_from(target_index, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)])
     inverse = np.linalg.inv(corners[1:] - corners[0])
 
     index_list = []
@@ -136,19 +155,19 @@ def _stack_index_list_from(fit) -> list:
 class _Stack:
     def __init__(self, fit, dataset_index_list):
         """
-        The stack of several datasets of a joint fit, on the pixels of its reference dataset.
+        The stack of several datasets of a joint fit, on the pixels of the first of them.
 
-        Every pixel is added whole to the reference pixel its centre lands on, weighted by its inverse variance. It is
+        Every pixel is added whole to the pixel of the first dataset its centre lands on, weighted by its inverse variance. It is
         not interpolated, so the noise of the stacked pixels stays independent and a good fit has normalized residuals
         of about one sigma. The data and the model images are stacked in the same way, so their residuals compare like
         with like. A dataset's `flux_scale` is divided out.
 
-        A reference pixel which no pixel lands on is masked.
+        A pixel of the first dataset which no pixel lands on is masked.
         """
-        reference_mask = fit.dataset_list[fit.reference_index].mask
-        index_list = _stack_index_list_from(fit)
+        target_mask = fit.dataset_list[dataset_index_list[0]].mask
+        index_list = _stack_index_list_from(fit, target_index=dataset_index_list[0])
 
-        self.pixels = reference_mask.pixels_in_mask
+        self.pixels = target_mask.pixels_in_mask
         self.dataset_index_list = dataset_index_list
         self.index_list = [index_list[i] for i in dataset_index_list]
 
@@ -162,12 +181,12 @@ class _Stack:
         self.weight = self._sum_of(self.weight_list)
         self.covered = self.weight > 0.0
 
-        masked = np.full(reference_mask.shape_native, True)
-        masked[~np.asarray(reference_mask.array, dtype=bool)] = ~self.covered
+        masked = np.full(target_mask.shape_native, True)
+        masked[~np.asarray(target_mask.array, dtype=bool)] = ~self.covered
         self.mask = aa.Mask2D(
             mask=masked,
-            pixel_scales=reference_mask.pixel_scales,
-            origin=reference_mask.origin,
+            pixel_scales=target_mask.pixel_scales,
+            origin=target_mask.origin,
         )
 
         single_fit_list = [fit.fit_list[i] for i in dataset_index_list]
@@ -239,21 +258,18 @@ class _Stack:
 def _stack_dict_from(fit, band_list=None) -> dict:
     """
     The `_Stack` of every band which has more than one dataset, by the label it has in the figure's legend. Different
-    bands are not stacked together, because the lens and source look different in each.
+    bands are not stacked together, because the lens and source look different in each. A band is stacked on the pixels
+    of one of its own datasets, because the pixels of another band may be smaller, which would leave gaps.
     """
-    band_list = list(band_list) if band_list is not None else [0] * fit.total_datasets
-    bands = list(dict.fromkeys(band_list))
+    band_index_dict = _band_index_dict_from(fit=fit, band_list=band_list)
 
     stack_dict = {}
 
-    for band in bands:
-        index_list = [i for i, value in enumerate(band_list) if value == band]
-
+    for band, index_list in band_index_dict.items():
         if len(index_list) > 1:
             label = f"stack of {len(index_list)} datasets"
-            stack_dict[label if len(bands) == 1 else f"{band}: {label}"] = _Stack(
-                fit=fit, dataset_index_list=index_list
-            )
+            label = label if len(band_index_dict) == 1 else f"{band}: {label}"
+            stack_dict[label] = _Stack(fit=fit, dataset_index_list=index_list)
 
     return stack_dict
 
@@ -269,11 +285,11 @@ def _panels_from(fit) -> list:
     ]
 
 
-def _plot_source(fit, ax, title_prefix_func) -> bool:
+def _plot_source(fit, index, ax, title_prefix_func) -> bool:
     """
-    Plot the joint source reconstruction on `ax`. Returns `False` if the fit has none.
+    Plot the source reconstruction of dataset `index` on `ax`. Returns `False` if the fit has none.
     """
-    mapper, view = _reference_mapper_and_view(fit)
+    mapper, view = _mapper_and_view_from(fit, index=index)
 
     if mapper is None:
         return False
@@ -351,14 +367,43 @@ def _plot_rows(axes, row_list, title_func):
         )
 
 
-def _plot_joint_source(fit, axes, row, plot_source, title_func):
+def _source_label_from(fit, band_list, index) -> str:
     """
-    Plot the one source every dataset shares in the last column of row `row`, leaving the rest of the column empty.
-    With `row=None`, or a fit without a source to plot, the whole column is empty.
+    The legend of a source, which says how many datasets it is reconstructed from: those of its band.
     """
-    for index, ax in enumerate(axes[:, -1]):
-        if index == row and plot_source(fit, ax, title_func):
-            _legend(ax, [f"joint, {fit.total_datasets} datasets"], ["w"], fontsize=16)
+    band_index_dict = _band_index_dict_from(fit=fit, band_list=band_list)
+    band, index_list = next(
+        item for item in band_index_dict.items() if index in item[1]
+    )
+
+    name = "joint" if len(band_index_dict) == 1 else band
+    total = len(index_list)
+
+    return f"{name}, {total} dataset{'s' if total > 1 else ''}"
+
+
+def _plot_joint_source(fit, axes, row_dict, plot_source, title_func, band_list):
+    """
+    Plot the source every dataset of a band shares, once per band, in the last column, all with the view of the first. The
+    rest of the column is empty.
+
+    Parameters
+    ----------
+    row_dict
+        The index of the dataset whose source is plotted on each row, by row.
+    """
+    ax_first = None
+
+    for row, ax in enumerate(axes[:, -1]):
+        index = row_dict.get(row)
+
+        if index is not None and plot_source(fit, index, ax, title_func):
+            if ax_first is None:
+                ax_first = ax
+            else:
+                _match_view(ax, ax_first)
+
+            _legend(ax, [_source_label_from(fit, band_list, index)], ["w"], fontsize=16)
         else:
             ax.axis("off")
 
@@ -370,6 +415,7 @@ def subplot_fit_combined_joint(
     title_prefix=None,
     panels_from=_panels_from,
     plot_source=_plot_source,
+    band_list=None,
 ):
     """
     Every dataset of a joint fit in one figure, written as `fit_combined.png`.
@@ -378,7 +424,7 @@ def subplot_fit_combined_joint(
     map and chi-squared map. Every normalized residual map has the same colour scale, centred on zero, and every
     chi-squared map the same scale, so the datasets can be compared by eye.
 
-    All datasets share one source, so it is drawn once, at the top right.
+    All datasets of a band share one source, so it is drawn once, at the right of the band's first row.
 
     Parameters
     ----------
@@ -394,12 +440,20 @@ def subplot_fit_combined_joint(
         Returns the `(title, array)` of the first panels of a dataset's row from its fit, the data first. An array
         which is `None` leaves its panel empty.
     plot_source
-        Plots the source on the axes it is given, returning `False` if the fit has no source to plot.
+        Plots the source of the dataset whose index it is given on the axes it is given, returning `False` if the fit
+        has no source to plot.
+    band_list
+        The band of every dataset. `None` puts every dataset in one band.
     """
     title_func = _title_func_from(title_prefix)
 
     row_list = [
-        (_dataset_label_from(fit, index), color, panels_from(single_fit), single_fit)
+        (
+            _dataset_label_from(fit, index, band_list),
+            color,
+            panels_from(single_fit),
+            single_fit,
+        )
         for index, (color, single_fit) in enumerate(
             zip(_dataset_colors(fit.total_datasets), fit.fit_list)
         )
@@ -412,7 +466,11 @@ def subplot_fit_combined_joint(
 
     _plot_rows(axes, row_list, title_func)
 
-    _plot_joint_source(fit, axes, 0, plot_source, title_func)
+    row_dict = {
+        min(index_list): index_list[0]
+        for index_list in _band_index_dict_from(fit, band_list).values()
+    }
+    _plot_joint_source(fit, axes, row_dict, plot_source, title_func, band_list)
 
     tight_layout()
     _save_subplot(fig, output_path, "fit_combined", output_format)
@@ -431,12 +489,12 @@ def subplot_fit_stack_joint(
     The stack of the datasets of a joint fit, written as `fit_stack.png`: the panels of a row of `fit_combined.png`,
     with the source they share at the right.
 
-    The datasets are stacked on the pixels of the reference dataset, with their offsets and rotations undone
-    (`_Stack`). The stack's noise is lower than any one dataset's, so it shows how good the overall fit is, including
+    The datasets are stacked with their offsets and rotations undone (`_Stack`), on the pixels of the reference
+    dataset or, for another band, of its first dataset. The stack's noise is lower than any one dataset's, so it shows how good the overall fit is, including
     residuals too faint to see in one dataset.
 
-    With several bands there is one row per band of two or more datasets, and the source, which is the reference
-    dataset's, is on the row of its band. If no band has two datasets there is nothing to stack and no figure is written.
+    With several bands there is one row per band of two or more datasets, with the band's source. If no band has two
+    datasets there is nothing to stack and no figure is written.
 
     Parameters
     ----------
@@ -451,7 +509,7 @@ def subplot_fit_stack_joint(
     panels_from
         Returns the `(title, array)` of the first panels from a dataset's fit (see `subplot_fit_combined_joint`).
     plot_source
-        Plots the source on the axes it is given, returning `False` if the fit has no source to plot.
+        Plots the source of a dataset on the axes it is given (see `subplot_fit_combined_joint`).
     band_list
         The band of every dataset. `None` puts every dataset in one band.
     """
@@ -476,15 +534,11 @@ def subplot_fit_stack_joint(
 
     _plot_rows(axes, row_list, title_func)
 
-    source_row = next(
-        (
-            row
-            for row, stack in enumerate(stack_dict.values())
-            if fit.reference_index in stack.dataset_index_list
-        ),
-        None,
-    )
-    _plot_joint_source(fit, axes, source_row, plot_source, title_func)
+    row_dict = {
+        row: stack.dataset_index_list[0]
+        for row, stack in enumerate(stack_dict.values())
+    }
+    _plot_joint_source(fit, axes, row_dict, plot_source, title_func, band_list)
 
     tight_layout()
     _save_subplot(fig, output_path, "fit_stack", output_format)
@@ -510,7 +564,7 @@ def _mask_outline_list_from(mask) -> list:
     ]
 
 
-def subplot_footprints(fit, output_path, output_format=None):
+def subplot_footprints(fit, output_path, output_format=None, band_list=None):
     """
     The outline of every dataset's mask, mapped into the reference frame by its `dataset_model`, over the reference
     data. The datasets are named in the legend, below the panel. Written as `footprints.png`.
@@ -542,7 +596,10 @@ def subplot_footprints(fit, output_path, output_format=None):
 
     _legend(
         ax,
-        [_dataset_label_from(fit, index) for index in range(fit.total_datasets)],
+        [
+            _dataset_label_from(fit, index, band_list)
+            for index in range(fit.total_datasets)
+        ],
         colors,
         linestyle="-",
         loc="upper center",
@@ -589,12 +646,14 @@ def _plot_triangles(ax, mapper):
     ax.triplot(mesh_grid[:, 1], mesh_grid[:, 0], simplices, color="w", linewidth=0.4)
 
 
-def subplot_inversion_joint(fit, output_path, output_format=None):
+def subplot_inversion_joint(fit, output_path, output_format=None, band_list=None):
     """
     The joint reconstruction, its noise map (over the same region), the reference dataset's regularization weights and
     the shared mesh. Written as `inversion_joint.png`.
+
+    With several bands the reconstruction is the reference band's; `source_colour.png` has the others.
     """
-    mapper, view = _reference_mapper_and_view(fit)
+    mapper, view = _mapper_and_view_from(fit, index=fit.reference_index)
 
     if mapper is None:
         return
@@ -646,7 +705,7 @@ def subplot_inversion_joint(fit, output_path, output_format=None):
     )
     _plot_triangles(axes[3], mapper)
 
-    _legend(axes[0], [f"joint, {fit.total_datasets} datasets"], ["w"])
+    _legend(axes[0], [_source_label_from(fit, band_list, fit.reference_index)], ["w"])
     _legend(axes[2], [f"reference dataset {fit.reference_index}"], ["w"])
 
     tight_layout()
@@ -776,8 +835,16 @@ def subplot_source_colour(fit, output_path, output_format=None, title_prefix=Non
     _save_subplot(fig, output_path, "source_colour", output_format)
 
 
-def _dataset_label_from(fit, index: int) -> str:
-    return f"dataset {index}" + (" (reference)" if index == fit.reference_index else "")
+def _dataset_label_from(fit, index: int, band_list=None) -> str:
+    """
+    The legend of a dataset, which includes its band if there are several.
+    """
+    label = f"dataset {index}"
+
+    if band_list is not None and len(set(band_list)) > 1:
+        label += f", {band_list[index]}"
+
+    return label + (" (reference)" if index == fit.reference_index else "")
 
 
 def _legend(ax, label_list, color_list, linestyle="", loc="upper right", **kwargs):
@@ -857,7 +924,12 @@ class VisualizerImagingJoint(af.Visualizer):
         if quick_update:
             return
 
-        subplot_footprints(fit=fit, output_path=image_path, output_format=output_format)
+        subplot_footprints(
+            fit=fit,
+            output_path=image_path,
+            output_format=output_format,
+            band_list=analysis.band_list,
+        )
 
         try:
             subplot_fit_combined_joint(
@@ -865,6 +937,7 @@ class VisualizerImagingJoint(af.Visualizer):
                 output_path=image_path,
                 output_format=output_format,
                 title_prefix=analysis.title_prefix,
+                band_list=analysis.band_list,
             )
             subplot_fit_stack_joint(
                 fit=fit,
@@ -880,7 +953,10 @@ class VisualizerImagingJoint(af.Visualizer):
                 title_prefix=analysis.title_prefix,
             )
             subplot_inversion_joint(
-                fit=fit, output_path=image_path, output_format=output_format
+                fit=fit,
+                output_path=image_path,
+                output_format=output_format,
+                band_list=analysis.band_list,
             )
         except exc.InversionException:
             logger.info(exc.invalid_linear_algebra_for_visualization_message())
