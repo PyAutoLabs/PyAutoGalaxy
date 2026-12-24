@@ -147,6 +147,107 @@ def test__deflections_yx_2d_from__zero_ellipticity_is_exactly_spherical(backend)
     )
 
 
+NEAR_CIRCULAR_POINTS = np.array(
+    [[0.7, -1.1], [1.9, 0.4], [-0.03, 0.02], [0.0, 1.3], [6.0, -9.0]]
+)
+
+# At, below and just above the potential's 1e-5 ellipticity clamp.
+NEAR_CIRCULAR_ELL_COMPS = [
+    (0.0, 0.0),
+    (1.0e-8, 0.0),
+    (-6.0e-8, 8.0e-8),
+    (3.0e-6, -4.0e-6),
+    (0.0, -9.9e-6),
+    (1.0e-5, 0.0),
+    (1.0e-5, 2.0e-5),
+]
+
+
+def _dpie_near_circular(ell_comps):
+    return ag.mp.dPIEMassB0(ell_comps=ell_comps, ra=0.05, rs=5.0, b0=1.3)
+
+
+@pytest.mark.parametrize("backend", _backends())
+@pytest.mark.parametrize("ell_comps", NEAR_CIRCULAR_ELL_COMPS)
+def test__potential_2d_from__near_circular_is_line_integral_of_deflections(
+    ell_comps, backend
+):
+    """
+    The potential is the integral of the deflections (exact through ell_comps = (0, 0)) along the ray
+    from the centre. Below its 1e-5 ellipticity clamp it was that of a 1e-5 ellipse, 1e-5 off.
+    """
+    nodes, weights = np.polynomial.legendre.leggauss(200)
+    t = 0.5 * (nodes + 1.0)
+    u, du = t**4, 0.5 * weights * 4.0 * t**3  # nodes clustered at the core
+
+    profile = _dpie_near_circular(ell_comps)
+    ray = (u[:, None, None] * NEAR_CIRCULAR_POINTS[None]).reshape(-1, 2)
+    deflections = _deflections(profile, ag.Grid2DIrregular(ray), "numpy").reshape(
+        len(u), -1, 2
+    )
+    reference = np.einsum("u,ugc,gc->g", du, deflections, NEAR_CIRCULAR_POINTS)
+
+    grid = ag.Grid2DIrregular(NEAR_CIRCULAR_POINTS)
+    if backend == "numpy":
+        potential = np.asarray(profile.potential_2d_from(grid=grid))
+    else:
+        import jax
+        import jax.numpy as jnp
+
+        with jax.enable_x64(True):
+            potential = np.asarray(profile.potential_2d_from(grid=grid, xp=jnp).array)
+
+    assert potential == pytest.approx(reference, rel=1.0e-9, abs=0.0)
+
+
+@requires_jax
+@pytest.mark.parametrize("mode", ["jacfwd", "jacrev"])
+def test__potential_2d_from__near_circular_ell_comps_gradient(mode):
+    """
+    The JAX gradient of the potential with respect to ell_comps at and near (0, 0). Below the 1e-5
+    clamp the ellipse was held at 1e-5 while its position angle still followed ell_comps, so the
+    gradient was too large by 1e-5 / |ell_comps|: a factor of 1000 at (0, 0), where
+    `convert._nudge_off_origin` sets |ell_comps| = 1e-8.
+
+    The potential is smooth through (0, 0), so the reference is a fourth-order central difference of
+    NumPy values, whose steps of 1e-3 and 2e-3 are far above the clamp.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    grid = ag.Grid2DIrregular(NEAR_CIRCULAR_POINTS)
+
+    def func(e, xp=np):
+        potential = _dpie_near_circular((e[0], e[1])).potential_2d_from(
+            grid=grid, xp=xp
+        )
+        return potential.array
+
+    step = 1.0e-3
+
+    with jax.enable_x64(True):
+        jacobian = jax.jit(getattr(jax, mode)(lambda e: func(e, xp=jnp)))
+
+        for ell_comps in NEAR_CIRCULAR_ELL_COMPS:
+            e = np.array(ell_comps)
+            reference = np.stack(
+                [
+                    (
+                        8.0 * (func(e + step * d) - func(e - step * d))
+                        - (func(e + 2.0 * step * d) - func(e - 2.0 * step * d))
+                    )
+                    / (12.0 * step)
+                    for d in np.eye(2)
+                ],
+                axis=-1,
+            )
+            error = np.abs(np.asarray(jacobian(jnp.asarray(e))) - reference)
+
+            assert np.all(
+                error < 1.0e-3 * np.max(np.abs(reference), axis=1, keepdims=True)
+            ), ell_comps
+
+
 def test__convergence_func__matches_private_helper():
     """Regression: dPIEMassB0 must override the abstract `convergence_func`
     so MGEDecomposer.decompose_convergence_via_mge (which walks the

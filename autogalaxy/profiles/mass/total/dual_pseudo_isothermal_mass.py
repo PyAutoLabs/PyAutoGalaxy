@@ -247,9 +247,10 @@ def _ci05f(x, y, eps, rcore, rcut, xp=np):
     return xp.where(is_degenerate_centre, 0.0, zres)
 
 
-# The lowest ellipticity the potential (`_pi05`) is evaluated at; it divides by sqrt(eps). Lenstool
-# clamps the ellipticity to this value at setup (set_lens.c). The Hessian (`_mdci05`, `_mdci05f`) is
-# exact through eps = 0 and needs no floor.
+# The lowest ellipticity the elliptical potential (`_pi05`) is evaluated at; it divides by sqrt(eps).
+# Lenstool clamps the ellipticity to this value at setup (set_lens.c); `dPIEMassB0.potential_2d_from`
+# interpolates to the circular potential below it. The Hessian (`_mdci05`, `_mdci05f`) is exact
+# through eps = 0 and needs no floor.
 _HESSIAN_POTENTIAL_MIN_ELLIP = 1.0e-5
 
 
@@ -460,13 +461,10 @@ def _pi05(x, y, eps, rcore, xp=np):
     undefined: the exact centre is evaluated on a safe input and set to its limit 0 afterwards
     (a double-``where``, so the JAX gradient is finite there too; PyAutoGalaxy#774).
 
-    This expression divides by ``sqrt(eps)`` (through ``ci``), so it is degenerate at ``eps = 0``. The
-    deflections (``_ci05`` / ``_ci05f``) are exact through ``eps = 0``, but the potential keeps a local
-    floor ``eps >= 1e-5`` (Lenstool's clamp, previously applied in ``_ellip``), so its values are
-    unchanged: below the floor it is that of the 1e-5 ellipse.
+    This expression divides by ``sqrt(eps)`` (through ``ci``), so it is 0/0 at ``eps = 0`` (unlike the
+    deflections, ``_ci05`` / ``_ci05f``, which are exact there). It is called with
+    ``eps >= _HESSIAN_POTENTIAL_MIN_ELLIP``; ``dPIEMassB0.potential_2d_from`` handles smaller ``eps``.
     """
-    eps = xp.maximum(eps, _HESSIAN_POTENTIAL_MIN_ELLIP)
-
     is_centre = (x == 0.0) & (y == 0.0)
     x = xp.where(is_centre, 1.0, x)
     y = xp.where(is_centre, 0.0, y)
@@ -498,6 +496,20 @@ def _pi05(x, y, eps, rcore, xp=np):
     psi = ci * rcore / xp.sqrt(rem2) * (ckk.imag * x - ckk.real * y)
 
     return xp.where(is_centre, 0.0, psi)
+
+
+def _pi05_circular(x, y, rcore, xp=np):
+    """
+    The ``eps = 0`` limit of ``_pi05``, the circular PIE: with ``S = sqrt(r^2 + rcore^2)``,
+    ``psi = (S - rcore) - rcore ln((S + rcore) / (2 rcore))``, evaluated through
+    ``S - rcore = r^2 / (S + rcore)`` so nothing cancels as ``r`` tends to 0, where it is 0.
+    """
+    radii_squared = x**2 + y**2
+    s_plus_rcore = xp.sqrt(radii_squared + rcore**2) + rcore
+
+    return radii_squared / s_plus_rcore - rcore * xp.log1p(
+        radii_squared / (2.0 * rcore * s_plus_rcore)
+    )
 
 
 class PIEMass(MassProfile):
@@ -551,7 +563,8 @@ class PIEMass(MassProfile):
         ellip = xp.sqrt(self.ell_comps[0] ** 2 + ell_comps_1**2)
         # No lower clamp: the deflections (`_ci05` / `_ci05f`) are exact through ellip = 0, so
         # value and ell_comps gradient follow the e -> 0 limit (PyAutoGalaxy#777). Lenstool's
-        # 1e-5 clamp (set_lens.c) is kept locally in the potential (`_pi05`); the Hessian needs none.
+        # 1e-5 clamp (set_lens.c) is kept locally in the potential, which is interpolated to the
+        # circular limit below it (`dPIEMassB0.potential_2d_from`); the Hessian needs none.
         MAX_ELLIP = 0.99999
         return xp.minimum(ellip, MAX_ELLIP)
 
@@ -864,7 +877,8 @@ class dPIEMassB0(MassProfile):
         ellip = xp.sqrt(self.ell_comps[0] ** 2 + ell_comps_1**2)
         # No lower clamp: the deflections (`_ci05` / `_ci05f`) are exact through ellip = 0, so
         # value and ell_comps gradient follow the e -> 0 limit (PyAutoGalaxy#777). Lenstool's
-        # 1e-5 clamp (set_lens.c) is kept locally in the potential (`_pi05`); the Hessian needs none.
+        # 1e-5 clamp (set_lens.c) is kept locally in the potential, which is interpolated to the
+        # circular limit below it (`dPIEMassB0.potential_2d_from`); the Hessian needs none.
         MAX_ELLIP = 0.99999
         return xp.minimum(ellip, MAX_ELLIP)
 
@@ -996,12 +1010,27 @@ class dPIEMassB0(MassProfile):
 
             psi = b0 * rs / (rs - ra) * (pi05(ra) - pi05(rs))
 
+        ``pi05`` divides by ``sqrt(eps)``, so it is evaluated at an ellipticity of at least
+        ``eps_c = 1e-5`` (Lenstool's clamp). For a rounder profile the potential is interpolated
+        linearly in ``eps`` between the exact circular dPIE and the ellipse at ``eps_c``:
+
+            psi = psi_circ + (eps / eps_c) * (psi(eps_c) - psi_circ)
+
+        with an error of second order in ``eps_c``. The ellipse must not simply be held at ``eps_c``:
+        its position angle still follows ``ell_comps``, and the derivative of that angle grows as
+        ``1 / eps``, so the ``ell_comps`` gradient would be too large by ``eps_c / eps`` (a factor of 1000
+        at ``ell_comps = (0, 0)``, which ``convert._nudge_off_origin`` evaluates at ``eps = 1e-8``). The
+        factor ``eps / eps_c`` cancels that growth. The MGE profiles do the same
+        (``mge._near_circular_from``, PyAutoGalaxy#860).
+
         Parameters
         ----------
         grid
             The grid of (y,x) arc-second coordinates the potential is computed on.
         """
-        ellip = self._ellip(xp)
+        ellip_true = self._ellip(xp)
+        is_near_circular = ellip_true < _HESSIAN_POTENTIAL_MIN_ELLIP
+        ellip = xp.where(is_near_circular, _HESSIAN_POTENTIAL_MIN_ELLIP, ellip_true)
         factor = self.b0 * self.rs / (self.rs - self.ra)
 
         pot_core = _pi05(
@@ -1019,7 +1048,24 @@ class dPIEMassB0(MassProfile):
             xp=xp,
         )
 
-        return factor * (pot_core - pot_cut)
+        potential = factor * (pot_core - pot_cut)
+
+        # Selected last: computing it inside `_pi05` changes how XLA compiles the elliptical form and
+        # moves its jitted values by an ulp at every ellipticity.
+        potential_circular = factor * (
+            _pi05_circular(x=grid.array[:, 1], y=grid.array[:, 0], rcore=self.ra, xp=xp)
+            - _pi05_circular(
+                x=grid.array[:, 1], y=grid.array[:, 0], rcore=self.rs, xp=xp
+            )
+        )
+
+        return xp.where(
+            is_near_circular,
+            potential_circular
+            + (ellip_true / _HESSIAN_POTENTIAL_MIN_ELLIP)
+            * (potential - potential_circular),
+            potential,
+        )
 
 
 class dPIEMassB0Sph(
