@@ -40,6 +40,74 @@ def test__fit_figure_of_merit__matches_correct_fit_given_galaxy_profiles(
     assert fit.log_likelihood == fit_figure_of_merit
 
 
+@pytest.mark.parametrize(
+    "dataset_model",
+    [
+        ag.DatasetModel(grid_offset=(0.5, -0.3)),
+        ag.DatasetModel(grid_offset=(0.5, -0.3), grid_rotation_angle=30.0),
+        ag.DatasetModel(grid_linear_map=((1.0, 0.1), (-0.05, -0.9))),
+    ],
+)
+def test__dataset_model__fit_equals_direct_fit(interferometer_7, dataset_model):
+    galaxy = ag.Galaxy(
+        redshift=0.5, light=ag.lp.Sersic(centre=(0.2, 0.1), intensity=0.1)
+    )
+
+    def instance_from(**kwargs):
+        model = af.Collection(galaxies=af.Collection(galaxy=galaxy), **kwargs)
+        return model.instance_from_unit_vector([])
+
+    analysis = ag.AnalysisInterferometer(dataset=interferometer_7, use_jax=False)
+
+    instance = instance_from(dataset_model=dataset_model)
+
+    fit = ag.FitInterferometer(
+        dataset=interferometer_7,
+        galaxies=list(instance.galaxies),
+        dataset_model=dataset_model,
+    )
+
+    log_likelihood = analysis.log_likelihood_function(instance=instance)
+
+    assert log_likelihood == fit.log_likelihood
+
+    # A model with no `dataset_model` and one with the default give the same likelihood, which the transform changes.
+    log_likelihood_none = analysis.log_likelihood_function(instance=instance_from())
+    log_likelihood_default = analysis.log_likelihood_function(
+        instance=instance_from(dataset_model=ag.DatasetModel())
+    )
+
+    assert log_likelihood_none == log_likelihood_default
+    assert abs(log_likelihood - log_likelihood_none) > 1.0e-3
+
+
+def test__dataset_model__free_grid_offset_changes_likelihood(interferometer_7):
+    dataset_model = af.Model(ag.DatasetModel)
+    dataset_model.grid_offset.grid_offset_0 = af.UniformPrior(
+        lower_limit=-1.0, upper_limit=1.0
+    )
+
+    galaxy = ag.Galaxy(
+        redshift=0.5, light=ag.lp.Sersic(centre=(0.2, 0.1), intensity=0.1)
+    )
+    model = af.Collection(
+        galaxies=af.Collection(galaxy=galaxy), dataset_model=dataset_model
+    )
+
+    assert model.prior_count == 1
+
+    analysis = ag.AnalysisInterferometer(dataset=interferometer_7, use_jax=False)
+
+    log_likelihood_list = [
+        analysis.log_likelihood_function(
+            instance=model.instance_from_vector(vector=[grid_offset])
+        )
+        for grid_offset in (0.0, 0.5)
+    ]
+
+    assert abs(log_likelihood_list[0] - log_likelihood_list[1]) > 1.0e-3
+
+
 def _array_free_dataset_from(dataset):
     import autoarray as aa
 
