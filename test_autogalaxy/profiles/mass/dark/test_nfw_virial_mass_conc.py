@@ -42,3 +42,59 @@ def test__deflections_yx_2d_from__jax_jit_over_mass_and_concentration_matches_nu
     assert np.asarray(deflections_jax) == pytest.approx(
         np.asarray(deflections_numpy), rel=1.0e-10
     )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "virial_mass",
+        "concentration",
+        "virial_overdens",
+        "redshift_object",
+        "redshift_source",
+    ],
+)
+def test__kappa_s_and_scale_radius__jax_jit_over_any_one_input_matches_numpy(name):
+    """
+    Any one input can be the free parameter of a fit while the others are fixed numbers, so each must select the
+    JAX backend by itself. The gradient is checked against a central finite difference of the NumPy path.
+    """
+    jax = pytest.importorskip("jax")
+
+    from autogalaxy.profiles.mass.dark.nfw_virial_mass_conc import (
+        kappa_s_and_scale_radius,
+    )
+
+    jax.config.update("jax_enable_x64", True)
+
+    kwargs = dict(
+        virial_mass=1.0e10,
+        concentration=20.0,
+        virial_overdens=200.0,
+        redshift_object=0.5,
+        redshift_source=1.0,
+    )
+
+    def values_from(value):
+        return kappa_s_and_scale_radius(**{**kwargs, name: value})
+
+    value = kwargs[name]
+
+    values_jax = jax.jit(values_from)(value)
+
+    assert np.asarray(values_jax) == pytest.approx(
+        np.asarray(values_from(value)), rel=1.0e-8
+    )
+
+    step = 1.0e-4 * value
+
+    gradient_numpy = (
+        np.asarray(values_from(value + step)) - np.asarray(values_from(value - step))
+    ) / (2.0 * step)
+
+    gradient_jax = np.asarray(jax.jacfwd(values_from)(value))
+
+    # Per fractional change of the input: d(kappa_s) / d(virial_mass) is only 1e-12 per solar mass.
+    assert value * gradient_jax == pytest.approx(
+        value * gradient_numpy, rel=1.0e-5, abs=1.0e-9
+    )

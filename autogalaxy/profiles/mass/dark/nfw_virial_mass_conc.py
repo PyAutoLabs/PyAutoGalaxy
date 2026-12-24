@@ -16,9 +16,8 @@ def kappa_s_and_scale_radius(
     """
     Computes kappa_s and scale radius for an NFW halo given virial mass and concentration.
 
-    No astropy.units required. JAX-traceable: when ``virial_mass`` or
-    ``concentration`` is a JAX array or tracer the computation uses ``jax.numpy``,
-    otherwise NumPy.
+    No astropy.units required. JAX-traceable: when any input is a JAX array or tracer the
+    computation uses ``jax.numpy``, otherwise NumPy.
 
     Assumes:
     - virial_mass in Msun
@@ -27,7 +26,9 @@ def kappa_s_and_scale_radius(
     - kpc_per_arcsec in kpc / arcsec
     """
 
-    xp = xp_from(virial_mass, concentration)
+    xp = xp_from(
+        virial_mass, concentration, virial_overdens, redshift_object, redshift_source
+    )
 
     # Msun / kpc^3, Msun / kpc^2, kpc / arcsec
     cosmic_average_density, critical_surface_density, kpc_per_arcsec = (
