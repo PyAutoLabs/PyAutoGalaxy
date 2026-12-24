@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 
 import autoarray as aa
+import autogalaxy as ag
 from autonerves import conf
-from autogalaxy.operate.lens_calc import evaluation_grid
+from autogalaxy.operate.lens_calc import LensCalc, evaluation_grid
 
 
 @evaluation_grid
@@ -88,3 +89,39 @@ def test_existing_evaluation_grid_is_passed_through(monkeypatch):
     result, spacing = capture_grid(None, grid, pixel_scale=0.05)
     assert result is grid
     assert spacing == 0.05
+
+
+@pytest.mark.parametrize("centre", [(0.0, 0.0), (0.1, 0.1), (0.3, -0.2), (1.0, 1.0)])
+def test_caustics_do_not_depend_on_where_the_mask_is_centred(monkeypatch, centre):
+    """
+    The zoom of a mask which is not centred on (0.0, 0.0) puts the evaluation grid at a non-zero origin. The critical
+    curves must include this origin: if they are offset from the lens they are ray-traced to the wrong caustics, whose
+    semi-axes are too large.
+    """
+    set_cap(monkeypatch, 1000)
+
+    lens_calc = LensCalc.from_mass_obj(
+        ag.mp.Isothermal(
+            centre=(0.1, 0.1), einstein_radius=1.2, ell_comps=(0.10, 0.124)
+        )
+    )
+
+    grid = aa.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.1)
+    masked_grid = aa.Grid2D.from_mask(
+        mask=aa.Mask2D.circular(
+            shape_native=(100, 100), pixel_scales=0.1, radius=3.5, centre=centre
+        )
+    )
+
+    def extent_from(curve_list):
+        assert len(curve_list) == 1
+        y, x = np.array(curve_list[0].array).T
+        return y.min(), y.max(), x.min(), x.max()
+
+    for curve_list_from in (
+        lens_calc.tangential_critical_curve_list_from,
+        lens_calc.tangential_caustic_list_from,
+    ):
+        assert extent_from(curve_list_from(grid=masked_grid)) == pytest.approx(
+            extent_from(curve_list_from(grid=grid)), abs=1.0e-3
+        )
