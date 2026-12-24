@@ -296,14 +296,17 @@ def kappa_s_and_scale_radius_for_duffy(mass_at_200, redshift_object, redshift_so
     Returns ``(kappa_s, scale_radius, radius_at_200)`` with ``scale_radius`` in arcseconds and
     ``radius_at_200`` in kpc.
     """
+    xp = xp_from(mass_at_200, redshift_object, redshift_source)
+
     return kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
         concentration=Duffy08().concentration_from(
-            mass_at_200=mass_at_200, redshift_object=redshift_object
+            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
         ),
         lensing_units=lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source
+            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
         ),
+        xp=xp,
     )
 
 
@@ -372,12 +375,7 @@ def kappa_s_and_scale_radius_for_ludlow(
     redshift_source,
 ):
 
-    if isinstance(mass_at_200, (float, np.ndarray, np.float64)):
-        xp = np
-    else:
-        import jax.numpy as jnp
-
-        xp = jnp
+    xp = xp_from(mass_at_200, scatter_sigma, redshift_object, redshift_source)
 
     return kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
@@ -418,14 +416,9 @@ def kappa_s_and_scale_radius_for_ludlow_gnfw(
     The 2F1 term is evaluated by `hyp2f1_enclosed_mass_from`.
     """
 
-    numpy_types = (float, int, np.ndarray, np.floating)
-
-    if isinstance(mass_at_200, numpy_types) and isinstance(inner_slope, numpy_types):
-        xp = np
-    else:
-        import jax.numpy as jnp
-
-        xp = jnp
+    xp = xp_from(
+        mass_at_200, scatter_sigma, redshift_object, redshift_source, inner_slope
+    )
 
     return kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
