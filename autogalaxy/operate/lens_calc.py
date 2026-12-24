@@ -350,6 +350,19 @@ def evaluation_grid(func):
     return wrapper
 
 
+def eigen_value_discriminant_from(hessian_yy, hessian_xy, hessian_yx, hessian_xx):
+    r"""
+    Returns :math:`\gamma_1^2 + \gamma_2^2 - \omega^2` from the Hessian components of ``LensCalc.hessian_from``.
+
+    The eigen values of the lensing Jacobian (see ``eigen_value_from``) are complex where this is negative. It is
+    never negative for a single lens plane, where the rotation :math:`\omega` is zero.
+    """
+    gamma_1 = 0.5 * (hessian_xx - hessian_yy)
+
+    # gamma_2^2 - omega^2, for gamma_2 = (H_xy + H_yx) / 2 and omega = (H_xy - H_yx) / 2.
+    return gamma_1**2 + hessian_xy * hessian_yx
+
+
 def eigen_value_from(hessian_yy, hessian_xy, hessian_yx, hessian_xx, sign, xp=np):
     r"""
     Returns an eigen value of the lensing Jacobian, from the Hessian components of ``LensCalc.hessian_from``:
@@ -362,7 +375,9 @@ def eigen_value_from(hessian_yy, hessian_xy, hessian_yx, hessian_xx, sign, xp=np
     multi-plane deflections, which are not the gradient of a potential. The product of the two eigen values is the
     determinant of the Jacobian, so they are zero where the magnification diverges.
 
-    Where the eigen values are complex (:math:`\omega` exceeds the shear) their real part is returned.
+    Where the eigen values are complex (:math:`\omega` exceeds the shear) their real part is returned. The determinant
+    is not zero where this real part is, so a zero contour there is not a critical curve (see
+    ``LensCalc._critical_curve_list_from``).
 
     Parameters
     ----------
@@ -370,16 +385,109 @@ def eigen_value_from(hessian_yy, hessian_xy, hessian_yx, hessian_xx, sign, xp=np
         -1 for the tangential and +1 for the radial eigen value.
     """
     convergence = 0.5 * (hessian_yy + hessian_xx)
-    gamma_1 = 0.5 * (hessian_xx - hessian_yy)
-
-    # gamma_2^2 - omega^2, for gamma_2 = (H_xy + H_yx) / 2 and omega = (H_xy - H_yx) / 2.
-    square = gamma_1**2 + hessian_xy * hessian_yx
+    square = eigen_value_discriminant_from(
+        hessian_yy, hessian_xy, hessian_yx, hessian_xx
+    )
 
     # The square root of zero has no finite gradient, so it is never evaluated there.
     is_real = square > 0.0
     root = xp.where(is_real, xp.sqrt(xp.where(is_real, square, 1.0)), 0.0)
 
     return 1.0 - convergence + sign * root
+
+
+def is_critical_curve_from(points, discriminant_from) -> bool:
+    """
+    Returns whether a zero contour of an eigen value is a critical curve, instead of a contour of the real part of
+    complex eigen values.
+
+    With more than one lens plane there are small regions where the eigen values are complex. Their real part,
+    1 - convergence, can be zero there, but the determinant of the Jacobian is not, so the magnification is finite.
+    A contour is a critical curve if the eigen values are real along at least half of its length. Contours which only
+    partly cross such a region are common, and the part outside the region is a critical curve, so they are kept
+    whole.
+
+    Parameters
+    ----------
+    points
+        The points of the contour in order, of shape (total_points, 2).
+    discriminant_from
+        A function which returns ``eigen_value_discriminant_from`` at points in the same coordinates.
+    """
+    lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    is_complex = np.asarray(discriminant_from(0.5 * (points[1:] + points[:-1]))) < 0.0
+
+    return bool(np.sum(lengths[is_complex]) <= 0.5 * np.sum(lengths))
+
+
+def einstein_radius_of_curves_from(einstein_radius_list) -> float:
+    """
+    Returns the one Einstein radius of a lens from the Einstein radii of its tangential critical curves.
+
+    This is the largest of them, so the radius of the circle with the same area as the largest tangential critical
+    curve. It is 0.0 if there are no curves. Every ``LensCalc`` method which returns one Einstein radius or
+    Einstein mass follows this rule.
+    """
+    return max(einstein_radius_list, default=0.0)
+
+
+def largest_region_boundary_from(is_region, xp=np):
+    """
+    Returns the cells next to the outer boundary, on both of its sides, of the largest connected region of ``True``
+    cells of a 2D array.
+
+    Holes count as part of the region which encloses them, so their boundaries are not returned. All cells are
+    ``False`` if there is no region. The function can be traced by ``jax.jit``.
+    """
+
+    def neighbour_max(values, edge):
+        padded = xp.pad(values, 1, constant_values=edge)
+        return xp.maximum(
+            xp.maximum(padded[:-2, 1:-1], padded[2:, 1:-1]),
+            xp.maximum(padded[1:-1, :-2], padded[1:-1, 2:]),
+        )
+
+    def spread(values, allowed, edge):
+        """Spread the largest value to every allowed cell connected to it."""
+
+        def step(state):
+            old = state[1]
+            return old, xp.where(
+                allowed, xp.maximum(old, neighbour_max(old, edge)), 0
+            )
+
+        def is_changing(state):
+            return xp.any(state[0] != state[1])
+
+        state = (xp.where(allowed, values, 0) - 1, xp.where(allowed, values, 0))
+
+        if xp is np:
+            while is_changing(state):
+                state = step(state)
+        else:
+            import jax
+
+            state = jax.lax.while_loop(is_changing, step, state)
+
+        return state[1]
+
+    # The cells which are connected to the edge of the array without crossing a region.
+    exterior = spread(xp.zeros(is_region.shape, dtype=int), ~is_region, edge=1)
+
+    index = xp.arange(1, is_region.size + 1).reshape(is_region.shape)
+    region = spread(index, exterior == 0, edge=0)
+
+    ordered = xp.sort(region.ravel())
+    size = xp.searchsorted(ordered, region, side="right") - xp.searchsorted(
+        ordered, region, side="left"
+    )
+    size = xp.where(region > 0, size, 0)
+    largest = ((region > 0) & (region == region.ravel()[xp.argmax(size)])).astype(int)
+
+    inner_side = largest * neighbour_max(exterior, edge=0)
+    outer_side = exterior * neighbour_max(largest, edge=0)
+
+    return (inner_side + outer_side) > 0
 
 
 class LensCalc:
@@ -1412,6 +1520,48 @@ class LensCalc:
 
         return grid_contour.contour_list
 
+    def _critical_curve_list_from(self, grid, eigen_values) -> List[aa.Grid2DIrregular]:
+        """
+        Returns the zero contours of an eigen value map which are critical curves (see ``is_critical_curve_from``).
+
+        Parameters
+        ----------
+        grid
+            The uniform evaluation grid the eigen values are computed on.
+        eigen_values
+            The tangential or radial eigen values on this grid.
+        """
+        vals = eigen_values.native
+        if vals.min() > -1e-6 or vals.max() < 1e-6:
+            return []
+
+        curve_list = self.contour_list_from(grid=grid, contour_array=eigen_values)
+
+        discriminant = aa.Array2D(
+            values=eigen_value_discriminant_from(
+                *self._eigen_value_hessian_from(grid=grid)
+            ),
+            mask=grid.mask,
+        ).native.array
+
+        if not np.any(discriminant < 0.0):
+            return curve_list
+
+        from scipy.ndimage import map_coordinates
+        from skimage import measure
+
+        def discriminant_from(pixels):
+            return map_coordinates(discriminant, pixels.T, order=1, mode="nearest")
+
+        # The contours of `curve_list`, in the same order, in the pixel coordinates of the discriminant map.
+        pixels_list = measure.find_contours(np.array(vals.array), 0)
+
+        return [
+            curve
+            for curve, pixels in zip(curve_list, pixels_list)
+            if is_critical_curve_from(pixels, discriminant_from)
+        ]
+
     @evaluation_grid
     def tangential_critical_curve_list_from(
         self, grid, pixel_scale: Union[Tuple[float, float], float] = 0.05
@@ -1421,6 +1571,8 @@ class LensCalc:
 
         1) Compute the tangential eigen values for every coordinate on the input grid via the Jacobian.
         2) Find contours of all values in the tangential eigen values that are zero using a marching squares algorithm.
+        3) Remove contours which are not critical curves, because the eigen values are complex there. These only occur
+           for lenses with mass in more than one plane (see `is_critical_curve_from`).
 
         Due to the use of a marching squares algorithm that requires the zero values of the tangential eigen values to
         be computed, critical curves can only be calculated using the Jacobian and a uniform 2D grid.
@@ -1434,13 +1586,9 @@ class LensCalc:
             If input, the `evaluation_grid` decorator creates the 2D grid at this resolution, therefore enabling the
             critical curve to be computed more accurately using a higher resolution grid.
         """
-        tangential_eigen_values = self.tangential_eigen_value_from(grid=grid)
-
-        vals = tangential_eigen_values.native
-        if vals.min() > -1e-6 or vals.max() < 1e-6:
-            return []
-
-        return self.contour_list_from(grid=grid, contour_array=tangential_eigen_values)
+        return self._critical_curve_list_from(
+            grid=grid, eigen_values=self.tangential_eigen_value_from(grid=grid)
+        )
 
     @evaluation_grid
     def radial_critical_curve_list_from(
@@ -1451,6 +1599,8 @@ class LensCalc:
 
         1) Compute the radial eigen values for every coordinate on the input grid via the Jacobian.
         2) Find contours of all values in the radial eigen values that are zero using a marching squares algorithm.
+        3) Remove contours which are not critical curves, because the eigen values are complex there. These only occur
+           for lenses with mass in more than one plane (see `is_critical_curve_from`).
 
         Due to the use of a marching squares algorithm that requires the zero values of the radial eigen values to
         be computed, this critical curves can only be calculated using the Jacobian and a uniform 2D grid.
@@ -1464,13 +1614,9 @@ class LensCalc:
             If input, the `evaluation_grid` decorator creates the 2D grid at this resolution, therefore enabling the
             critical curve to be computed more accurately using a higher resolution grid.
         """
-        radial_eigen_values = self.radial_eigen_value_from(grid=grid)
-
-        vals = radial_eigen_values.native
-        if vals.min() > -1e-6 or vals.max() < 1e-6:
-            return []
-
-        return self.contour_list_from(grid=grid, contour_array=radial_eigen_values)
+        return self._critical_curve_list_from(
+            grid=grid, eigen_values=self.radial_eigen_value_from(grid=grid)
+        )
 
     @evaluation_grid
     def tangential_caustic_list_from(
@@ -1683,8 +1829,12 @@ class LensCalc:
         This definition is sometimes referred to as the "effective Einstein radius" in the literature and is commonly
         adopted in studies, for example the SLACS series of papers.
 
-        If there are multiple tangential critical curves (e.g. because the mass distribution is complex) this function
-        raises an error, and the function `einstein_radius_list_from()` should be used instead.
+        If there are multiple tangential critical curves (e.g. a group or merging cluster, or a satellite galaxy far
+        from the main lens) this is the Einstein radius of the largest one. The function `einstein_radius_list_from()`
+        returns the Einstein radius of every curve. If there is no tangential critical curve it is zero.
+
+        Where two curves merge into one as the lens model changes, the largest area, and therefore this Einstein
+        radius, jumps.
 
         The calculation of the tangential critical curves and their areas is described in the functions
          `tangential_critical_curve_list_from()` and `tangential_critical_curve_area_list_from()`.
@@ -1707,12 +1857,12 @@ class LensCalc:
         if len(einstein_radii_list) > 1:
             logger.info(
                 """
-                There are multiple tangential critical curves, and the computed Einstein radius is the sum of 
-                all of them. Check the `einstein_radius_list_from` function for the individual Einstein. 
+                There are multiple tangential critical curves, and the computed Einstein radius is that of the
+                largest one. Use the `einstein_radius_list_from` function for the Einstein radius of every curve.
             """
             )
 
-        return sum(einstein_radii_list)
+        return einstein_radius_of_curves_from(einstein_radii_list)
 
     @evaluation_grid
     def einstein_mass_angular_list_from(
@@ -1755,7 +1905,7 @@ class LensCalc:
         self, grid, pixel_scale: Union[Tuple[float, float], float] = 0.05
     ) -> float:
         """
-        Returns the Einstein radius corresponding to the area within the tangential critical curve.
+        Returns the angular Einstein mass corresponding to the area within the tangential critical curve.
 
         The angular Einstein mass is defined as: `einstein_mass = pi * einstein_radius ** 2.0` where the Einstein
         radius is the radius of the circle which contains the same area as the area within the tangential critical
@@ -1767,7 +1917,9 @@ class LensCalc:
         This definition of Eisntein radius (and therefore mass) is sometimes referred to as the "effective Einstein
         radius" in the literature and is commonly adopted in studies, for example the SLACS series of papers.
 
-        The calculation of the einstein radius is described in the function `einstein_radius_from()`.
+        The calculation of the einstein radius is described in the function `einstein_radius_from()`. As there, if there
+        are multiple tangential critical curves this is the Einstein mass of the largest one, and it is zero if there
+        are none.
 
         Due to the use of a marching squares algorithm to estimate the critical curve, this function can only use the
         Jacobian and a uniform 2D grid.
@@ -1781,19 +1933,9 @@ class LensCalc:
             If input, the `evaluation_grid` decorator creates the 2D grid at this resolution, therefore enabling the
             caustic to be computed more accurately using a higher resolution grid.
         """
-        einstein_mass_angular_list = self.einstein_mass_angular_list_from(
-            grid=grid, pixel_scale=pixel_scale
-        )
+        einstein_radius = self.einstein_radius_from(grid=grid, pixel_scale=pixel_scale)
 
-        if len(einstein_mass_angular_list) > 1:
-            logger.info(
-                """
-                There are multiple tangential critical curves, and the computed Einstein mass is the sum of
-                all of them. Check the `einstein_mass_list_from` function for the individual Einstein.
-            """
-            )
-
-        return einstein_mass_angular_list[0]
+        return np.pi * einstein_radius**2
 
     # -------------------------------------------------------------------------
     # jax_zero_contour-based critical curves / caustics
@@ -1941,6 +2083,11 @@ class LensCalc:
         because the latter returns an ``aa.Array2D`` under NumPy and a raw array
         under ``jax.numpy``; the raw-Hessian route is ``xp``-generic in one body.
 
+        Only cells next to the outer boundary of the largest region of negative
+        eigen values are used, so that a lens with several critical curves is seeded
+        on the largest one (to the resolution of the coarse grid), which is the curve
+        ``einstein_radius_from`` uses. If no cell is negative every cell is used.
+
         Cells whose eigen value is not finite are masked out before the argmin.
         The default ``25 x 25`` grid has an odd shape, so one cell sits exactly on
         the origin, where an isothermal centre is singular; without the mask the
@@ -1948,11 +2095,11 @@ class LensCalc:
 
         Limitations
         -----------
-        Exactly **one** seed is returned -- the global minimum of
-        ``|eigen value|`` over the coarse grid. A model with several distinct
-        tangential critical curves (a cluster-scale lens, a multi-component
-        deflector) will therefore be seeded on only one of them. Callers with
-        such models should pass ``init_guess`` explicitly.
+        Exactly **one** seed is returned. A model with several distinct tangential
+        critical curves (a cluster-scale lens, a multi-component deflector) will
+        therefore be seeded on only one of them, the largest inside the coarse grid.
+        Curves of nearly equal area are not distinguished by the coarse grid, and a
+        curve outside ``grid_extent`` is not seen.
 
         Cost is ``grid_shape[0] * grid_shape[1]`` Hessian evaluations (625 by
         default), which is negligible next to the contour trace that follows.
@@ -2014,7 +2161,15 @@ class LensCalc:
             xp=xp,
         )
 
-        score = xp.where(xp.isfinite(eigen), xp.abs(eigen), xp.inf)
+        eigen = xp.asarray(eigen)
+        is_finite = xp.isfinite(eigen)
+
+        is_candidate = is_finite & largest_region_boundary_from(
+            is_region=eigen.reshape(grid_shape) < 0.0, xp=xp
+        ).ravel()
+        is_candidate = xp.where(xp.any(is_candidate), is_candidate, is_finite)
+
+        score = xp.where(is_candidate, xp.abs(eigen), xp.inf)
         idx = xp.argmin(score)
 
         grid_values = grid.array if hasattr(grid, "array") else grid
@@ -2033,6 +2188,9 @@ class LensCalc:
         max_newton: int = 5,
     ) -> List[aa.Grid2DIrregular]:
         """Shared implementation for tangential/radial critical curves.
+
+        Contours along which the eigen values are complex are not critical curves
+        and are not returned (see ``is_critical_curve_from``).
 
         Parameters
         ----------
@@ -2083,11 +2241,18 @@ class LensCalc:
         paths, _ = solver.zero_contour_finder(f, init_guess, delta=delta, N=N)
         paths = ZeroSolver.path_reduce(paths)
 
+        def discriminant_from(points):
+            return eigen_value_discriminant_from(
+                *self.hessian_from(grid=aa.Grid2DIrregular(values=points))
+            )
+
         closed_paths = []
         for path in paths["path"]:
             if len(path) > 1:
                 pts = np.array(path)
                 pts = np.vstack([pts, pts[0]])  # close the curve
+                if not is_critical_curve_from(pts, discriminant_from):
+                    continue
                 closed_paths.append(aa.Grid2DIrregular(values=pts))
         return closed_paths
 
@@ -2142,7 +2307,7 @@ class LensCalc:
         Returns
         -------
         List[aa.Grid2DIrregular]
-            One ``Grid2DIrregular`` per traced contour segment, matching the
+            One ``Grid2DIrregular`` per traced critical curve, matching the
             return type of ``tangential_critical_curve_list_from``.
         """
         return self._critical_curve_list_via_zero_contour(
@@ -2372,8 +2537,8 @@ class LensCalc:
         Returns the Einstein radius from the tangential critical curve traced
         via ``jax_zero_contour``.
 
-        If there are multiple tangential critical curves the radii are summed,
-        consistent with ``einstein_radius_from``.
+        If there are multiple tangential critical curves this is the Einstein
+        radius of the largest one, consistent with ``einstein_radius_from``.
 
         Parameters
         ----------
@@ -2394,7 +2559,7 @@ class LensCalc:
         -------
         float
         """
-        return sum(
+        return einstein_radius_of_curves_from(
             self.einstein_radius_list_via_zero_contour_from(
                 init_guess=init_guess,
                 delta=delta,
@@ -2427,13 +2592,14 @@ class LensCalc:
         - Finds its own Newton seed inside the trace when ``init_guess`` is not
           given: the eigen value is evaluated on a coarse
           ``seed_grid_shape`` grid of half-width ``seed_grid_extent`` arc-seconds
-          and the cell with the smallest ``|tangential eigen value|`` is taken as
-          the seed (``_seed_via_coarse_grid_argmin``). No ``skimage``, no
+          and, of the cells next to the largest critical curve on that grid, the one
+          with the smallest ``|tangential eigen value|`` is taken as the seed
+          (``_seed_via_coarse_grid_argmin``). No ``skimage``, no
           marching squares, and no Python control flow on traced values — unlike
           ``_init_guess_from_coarse_grid``, which cannot be traced. The seed
-          search returns a **single** seed (the global minimum), so a model with
-          several distinct tangential critical curves is seeded on only one of
-          them; pass ``init_guess`` explicitly for those. It costs
+          search returns a **single** seed, on the largest curve if a model has
+          several distinct tangential critical curves, consistent with
+          ``einstein_radius_from``. It costs
           ``seed_grid_shape[0] * seed_grid_shape[1]`` ``jacfwd`` Hessian
           evaluations (625 by default), negligible next to the contour trace.
         - Skips ``ZeroSolver.path_reduce`` (variable-length output, not jit-able).
@@ -2454,10 +2620,10 @@ class LensCalc:
             Optional JAX or NumPy array of shape ``(n_seeds, 2)`` — seed
             positions (y, x) near the expected critical curve. ``None`` (the
             default) runs the in-trace coarse-grid argmin seed search described
-            above, which is correct for any single-critical-curve model whose
-            curve falls inside ``seed_grid_extent``. Pass seeds explicitly for a
-            model with several distinct tangential critical curves (e.g. four at
-            cardinal positions), which the single-seed search cannot cover.
+            above, which is correct for any model whose largest critical curve
+            falls inside ``seed_grid_extent``. Pass seeds explicitly for a model
+            with several curves of nearly equal area (e.g. one on each), which the
+            coarse grid may not order correctly.
         delta
             Arc-second step size along the contour. Forwarded to ``ZeroSolver``.
         N
@@ -2483,8 +2649,9 @@ class LensCalc:
         -------
         jax.Array
             Scalar Einstein radius in arc-seconds (``sqrt(area / pi)`` where
-            ``area`` is the largest enclosed area across all seeds — robust
-            to multiple seeds landing on the same critical curve).
+            ``area`` is the largest enclosed area across all seeds, the rule of
+            ``einstein_radius_from``, and robust to multiple seeds landing on the
+            same critical curve).
         """
         if _maybe_optional_dep_warn(
             "jax_zero_contour", "einstein_radius_jit_from"
