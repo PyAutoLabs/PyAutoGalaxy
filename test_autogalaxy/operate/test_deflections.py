@@ -1016,3 +1016,176 @@ def test__tangential_critical_curve__two_lens_planes__determinant_is_zero_on_the
 
     assert np.abs(hessian_xy - hessian_yx).max() > 1.0e-2
     assert np.median(np.abs(determinant)) < 1.0e-3
+
+
+def _lens_calc_two_planes(foreground, background, scaling_factor=0.8):
+    """The ``LensCalc`` of two lens planes, whose foreground deflects the background's grid by ``scaling_factor``."""
+
+    def deflections_yx_2d_from(grid, xp=np):
+        foreground_deflections = foreground.deflections_yx_2d_from(grid=grid).array
+        grid_background = ag.Grid2DIrregular(
+            values=np.array(grid) - scaling_factor * foreground_deflections
+        )
+        return ag.VectorYX2DIrregular(
+            values=foreground_deflections
+            + background.deflections_yx_2d_from(grid=grid_background).array,
+            grid=grid,
+        )
+
+    return LensCalc(deflections_yx_2d_from=deflections_yx_2d_from)
+
+
+@pytest.mark.parametrize("mask_centre", [(0.0, 0.0), (0.5, -0.5)])
+def test__critical_curves__two_lens_planes__loops_with_complex_eigen_values_removed(
+    mask_centre,
+):
+    lens_calc = _lens_calc_two_planes(
+        foreground=ag.mp.Isothermal(ell_comps=(0.1, -0.1), einstein_radius=1.5),
+        background=ag.mp.NFWSph(centre=(0.1, 0.4), kappa_s=0.37, scale_radius=2.6),
+    )
+
+    # There are two tangential contours. The small one has complex eigen values along most of its length.
+    grid = ag.Grid2D.uniform(shape_native=(180, 180), pixel_scales=0.05)
+    contour_list = lens_calc.contour_list_from(
+        grid=grid, contour_array=lens_calc.tangential_eigen_value_from(grid=grid)
+    )
+    assert len(contour_list) == 2
+
+    # The result does not depend on the mask, whose centre moves the evaluation grid.
+    grid = ag.Grid2D.from_mask(
+        ag.Mask2D.circular(
+            shape_native=(100, 100), pixel_scales=0.1, radius=4.0, centre=mask_centre
+        )
+    )
+    curve_list = lens_calc.tangential_critical_curve_list_from(grid=grid)
+    assert len(curve_list) == 1
+    assert len(curve_list[0]) == max(len(contour) for contour in contour_list)
+
+    (einstein_radius,) = lens_calc.einstein_radius_list_from(grid=grid)
+    assert lens_calc.einstein_radius_from(grid=grid) == einstein_radius
+
+    # The radial critical curves cross the same region, but are real along most of their length.
+    assert len(lens_calc.radial_critical_curve_list_from(grid=grid)) == 2
+
+
+def _lens_calc_rotating():
+    """
+    Deflections with a convergence of ``1.2 - 0.4 r^2``, a shear of ``0.2 r^2`` and a constant rotation of 0.5.
+
+    The convergence is one at ``r = 0.5 ** 0.5``, where the rotation exceeds the shear: the eigen values are complex
+    and the determinant is 0.24. It is not zero anywhere, so there are no critical curves.
+    """
+
+    def deflections_yx_2d_from(grid, xp=np):
+        values = grid.array if hasattr(grid, "array") else grid
+        y, x = values[:, 0], values[:, 1]
+        radial = 1.2 - 0.2 * (y**2 + x**2)
+        deflections = xp.stack((radial * y + 0.5 * x, radial * x - 0.5 * y), axis=-1)
+        if xp is np:
+            return ag.VectorYX2DIrregular(values=deflections, grid=grid)
+        return deflections
+
+    return LensCalc(deflections_yx_2d_from=deflections_yx_2d_from)
+
+
+def test__critical_curves__complex_eigen_values_everywhere__no_curves():
+    lens_calc = _lens_calc_rotating()
+    grid = ag.Grid2D.uniform(shape_native=(30, 30), pixel_scales=0.1)
+
+    assert lens_calc.tangential_eigen_value_from(grid=grid).native.array.min() < 0.0
+    assert lens_calc.tangential_critical_curve_list_from(grid=grid) == []
+    assert lens_calc.radial_critical_curve_list_from(grid=grid) == []
+    assert lens_calc.einstein_radius_from(grid=grid) == 0.0
+    assert lens_calc.einstein_mass_angular_from(grid=grid) == 0.0
+
+
+def test__critical_curves_via_zero_contour__complex_eigen_values_everywhere__no_curves():
+    pytest.importorskip("jax_zero_contour")
+
+    lens_calc = _lens_calc_rotating()
+
+    init_guess = [[0.7, 0.0]]
+    assert (
+        lens_calc.tangential_critical_curve_list_via_zero_contour_from(
+            init_guess=init_guess
+        )
+        == []
+    )
+    assert (
+        lens_calc.einstein_radius_via_zero_contour_from(init_guess=init_guess) == 0.0
+    )
+
+
+def _galaxies_with_two_critical_curves():
+    """Two isothermal lenses with separate critical curves. The larger is lower, so it is not found first."""
+    return ag.Galaxies(
+        galaxies=[
+            ag.Galaxy(
+                redshift=0.5,
+                mass=ag.mp.IsothermalSph(centre=(3.0, 0.0), einstein_radius=0.6),
+            ),
+            ag.Galaxy(
+                redshift=0.5,
+                mass=ag.mp.IsothermalSph(centre=(-2.0, 0.0), einstein_radius=1.2),
+            ),
+        ]
+    )
+
+
+def test__einstein_radius_and_mass__several_critical_curves__largest_is_used():
+    lens_calc = LensCalc.from_mass_obj(_galaxies_with_two_critical_curves())
+    grid = ag.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.1)
+
+    einstein_radius_list = lens_calc.einstein_radius_list_from(grid=grid)
+    assert len(einstein_radius_list) == 2
+    assert einstein_radius_list[0] < einstein_radius_list[1]
+
+    einstein_radius = lens_calc.einstein_radius_from(grid=grid)
+    assert einstein_radius == einstein_radius_list[1]
+    assert lens_calc.einstein_mass_angular_from(grid=grid) == pytest.approx(
+        np.pi * einstein_radius**2, rel=1.0e-12
+    )
+
+
+def test__einstein_radius_via_zero_contour__several_critical_curves__largest_is_used():
+    pytest.importorskip("jax_zero_contour")
+
+    lens_calc = LensCalc.from_mass_obj(_galaxies_with_two_critical_curves())
+    grid = ag.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.1)
+
+    einstein_radius = lens_calc.einstein_radius_from(grid=grid)
+
+    # Two seeds are on the larger curve, which is only counted once.
+    assert lens_calc.einstein_radius_via_zero_contour_from(
+        init_guess=[[3.6, 0.0], [-0.8, 0.0], [-3.2, 0.0]]
+    ) == pytest.approx(einstein_radius, rel=1.0e-2)
+    assert float(
+        lens_calc.einstein_radius_jit_from(seed_grid_extent=5.0)
+    ) == pytest.approx(einstein_radius, rel=1.0e-2)
+
+
+def test__seed_via_coarse_grid_argmin__several_critical_curves__seed_on_the_largest():
+    # The cell with the smallest eigen value of the whole grid is next to the smaller curve.
+    seed = LensCalc.from_mass_obj(
+        _galaxies_with_two_critical_curves()
+    )._seed_via_coarse_grid_argmin(grid_extent=5.0, xp=np)
+
+    assert np.hypot(seed[0, 0] + 2.0, seed[0, 1]) < 2.0
+
+
+def test__largest_region_boundary_from__ignores_smaller_regions_and_holes():
+    from autogalaxy.operate.lens_calc import largest_region_boundary_from
+
+    is_region = np.zeros((9, 12), dtype=bool)
+    is_region[1:8, 1:8] = True
+    is_region[3:6, 3:6] = False  # a hole
+    is_region[2:4, 9:11] = True  # a smaller region
+
+    expected = np.zeros((9, 12), dtype=bool)
+    expected[1:8, 1:8] = True
+    expected[2:7, 2:7] = False
+    expected[0, 1:8] = expected[8, 1:8] = True
+    expected[1:8, 0] = expected[1:8, 8] = True
+
+    assert (largest_region_boundary_from(is_region) == expected).all()
+    assert not largest_region_boundary_from(np.zeros((4, 4), dtype=bool)).any()

@@ -14,7 +14,6 @@ It also handles:
 - Results: wrapping fit outputs into a `ResultImaging` object for downstream use.
 """
 import numpy as np
-from typing import Optional
 
 import autofit as af
 import autoarray as aa
@@ -22,13 +21,10 @@ import autoarray as aa
 from autonerves.fitsable import hdu_list_for_output_from
 from autoarray.structures.arrays.orientation import stamp_sky_frames
 
-from autogalaxy.analysis import setup_util
-from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
 from autogalaxy.analysis.analysis.dataset import (
     AnalysisDataset,
     dataset_sky_frame_list_from,
 )
-from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.imaging.model.latent import LatentGalaxy
 from autogalaxy.imaging.model.result import ResultImaging
 from autogalaxy.imaging.model.visualizer import VisualizerImaging
@@ -39,68 +35,19 @@ _FIT_IMAGING_PYTREES_REGISTERED = False
 
 
 class AnalysisImaging(AnalysisDataset):
+    """
+    Fits a galaxy model to an imaging dataset via a non-linear search.
+
+    The `Analysis` class defines the `log_likelihood_function` which fits the model to the dataset and returns the
+    log likelihood value defining how well the model fitted the data. It also handles visualization and outputting
+    results to hard-disk, in a format that can be loaded after the model-fit is complete.
+
+    `dataset` is an `aa.Imaging`. The parameters are those of `AnalysisDataset`, which documents them.
+    """
+
     Result = ResultImaging
     Visualizer = VisualizerImaging
     Latent = LatentGalaxy
-
-    def __init__(
-        self,
-        dataset: aa.Imaging,
-        adapt_images: Optional[AdaptImages] = None,
-        cosmology: LensingCosmology = None,
-        settings: aa.Settings = None,
-        title_prefix: str = None,
-        use_jax: Optional[bool] = None,
-        setup=setup_util.SETUP_DEFAULT,
-        **kwargs,
-    ):
-        """
-        Fits a galaxy model to an imaging dataset via a non-linear search.
-
-        The `Analysis` class defines the `log_likelihood_function` which fits the model to the dataset and returns the
-        log likelihood value defining how well the model fitted the data.
-
-        It handles many other tasks, such as visualization, outputting results to hard-disk and storing results in
-        a format that can be loaded after the model-fit is complete.
-
-        This class is used for model-fits which fit galaxies to an imaging dataset.
-
-        This class stores the settings used to perform the model-fit for certain components of the model (e.g. a
-        pixelization or inversion), the Cosmology used for the analysis and adapt images used for certain model
-        classes.
-
-        Parameters
-        ----------
-        dataset
-            The `Imaging` dataset that the model is fitted to.
-        adapt_images
-            The adapt-model image and galaxies images of a previous result in a model-fitting pipeline, which are
-            used by certain classes for adapting the analysis to the properties of the dataset.
-        cosmology
-            The Cosmology assumed for this analysis.
-        settings
-            Settings controlling how an inversion is fitted for example which linear algebra formalism is used.
-        title_prefix
-            A string that is added before the title of all figures output by visualization, for example to
-            put the name of the dataset and galaxy in the title.
-        use_jax
-            Whether the likelihood is evaluated with JAX. Passing it with no `setup` opts out of `"auto"` (the
-            manual backend, as `setup=None`); with a `setup`, the resolved setup sets the backend.
-        setup
-            The compute setup of the likelihood: `"auto"` (the default: the designated setup for the likelihood
-            and hardware, chosen at fit start from the model), `None` (the manual opt-out, backend `use_jax`),
-            an `aa.Setup` or a setup_id string. See `AnalysisDataset`.
-        """
-        super().__init__(
-            dataset=dataset,
-            adapt_images=adapt_images,
-            cosmology=cosmology,
-            settings=settings,
-            title_prefix=title_prefix,
-            use_jax=use_jax,
-            setup=setup,
-            **kwargs,
-        )
 
     @property
     def imaging(self):

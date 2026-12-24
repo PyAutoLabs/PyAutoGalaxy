@@ -34,7 +34,6 @@ from autogalaxy.imaging.model.joint.model_check import band_list_from
 from autogalaxy.imaging.model.joint.model_check import (
     band_reference_index_dict_from,
 )
-from autogalaxy.imaging.model.joint.model_check import check_mesh_family_of_model
 from autogalaxy.imaging.model.joint.model_check import cross_regularization_dict_from
 from autogalaxy.imaging.model.joint.model_check import joint_model_check
 from autogalaxy.imaging.model.joint.model_check import joint_solve_plan_from
@@ -284,7 +283,6 @@ class AnalysisImagingJoint(AnalysisDataset):
         joint_model_check(
             model=model, band_list=self.band_list, reference_index=self.reference_index
         )
-        check_mesh_family_of_model(model)
 
         self.solve_plan = joint_solve_plan_from(
             model=model, band_list=self.band_list, reference_index=self.reference_index

@@ -225,7 +225,8 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         **kwargs,
     ):
         """
-        Abstract Analysis class for all model-fits which fit galaxies to a dataset, like imaging or interferometer data.
+        Fits a galaxy model to a dataset via a non-linear search. This is the constructor of every such analysis, e.g.
+        `AnalysisImaging` for imaging data and `AnalysisInterferometer` for interferometer data.
 
         This class stores the settings used to perform the model-fit for certain components of the model (e.g. a
         pixelization or inversion), the Cosmology used for the analysis and adapt images used for certain model
@@ -234,7 +235,7 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         Parameters
         ----------
         dataset
-            The dataset that is the model is fitted too.
+            The dataset that the model is fitted to: an `Imaging` or `Interferometer` dataset, matching the analysis.
         adapt_images
             The adapt-model image and galaxies images of a previous result in a model-fitting pipeline, which are
             used by certain classes for adapting the analysis to the properties of the dataset.

@@ -20,10 +20,7 @@ from autonerves.fitsable import hdu_list_for_output_from
 import autofit as af
 import autoarray as aa
 
-from autogalaxy.analysis import setup_util
-from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
 from autogalaxy.analysis.analysis.dataset import AnalysisDataset
-from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.interferometer.model.result import ResultInterferometer
 from autogalaxy.interferometer.fit_interferometer import FitInterferometer
 from autogalaxy.interferometer.model.visualizer import VisualizerInterferometer
@@ -285,67 +282,18 @@ def interferometer_hdu_list_from(
 
 
 class AnalysisInterferometer(AnalysisDataset):
+    """
+    Fits a galaxy model to an interferometer dataset via a non-linear search.
+
+    The `Analysis` class defines the `log_likelihood_function` which fits the model to the dataset and returns the
+    log likelihood value defining how well the model fitted the data. It also handles visualization and outputting
+    results to hard-disk, in a format that can be loaded after the model-fit is complete.
+
+    `dataset` is an `aa.Interferometer`. The parameters are those of `AnalysisDataset`, which documents them.
+    """
+
     Result = ResultInterferometer
     Visualizer = VisualizerInterferometer
-
-    def __init__(
-        self,
-        dataset: aa.Interferometer,
-        adapt_images: Optional[AdaptImages] = None,
-        cosmology: LensingCosmology = None,
-        settings: aa.Settings = None,
-        title_prefix: str = None,
-        use_jax: Optional[bool] = None,
-        setup=setup_util.SETUP_DEFAULT,
-        **kwargs,
-    ):
-        """
-        Fits a galaxy model to an interferometer dataset via a non-linear search.
-
-        The `Analysis` class defines the `log_likelihood_function` which fits the model to the dataset and returns the
-        log likelihood value defining how well the model fitted the data.
-
-        It handles many other tasks, such as visualization, outputting results to hard-disk and storing results in
-        a format that can be loaded after the model-fit is complete.
-
-        This Analysis class is used for all model-fits which fit galaxies to an interferometer dataset.
-
-        This class stores the settings used to perform the model-fit for certain components of the model (e.g. a
-        pixelization or inversion), the Cosmology used for the analysis and adapt images used for certain model
-        classes.
-
-        Parameters
-        ----------
-        dataset
-            The interferometer dataset that the model is fitted too.
-        adapt_images
-            The adapt-model image and galaxies images of a previous result in a model-fitting pipeline, which are
-            used by certain classes for adapting the analysis to the properties of the dataset.
-        cosmology
-            The Cosmology assumed for this analysis.
-        settings
-            Settings controlling how an inversion is fitted, for example which linear algebra formalism is used.
-        title_prefix
-            A string that is added before the title of all figures output by visualization, for example to
-            put the name of the dataset and galaxy in the title.
-        use_jax
-            Whether the likelihood is evaluated with JAX. Passing it with no `setup` opts out of `"auto"` (the
-            manual backend, as `setup=None`); with a `setup`, the resolved setup sets the backend.
-        setup
-            The compute setup of the likelihood: `"auto"` (the default: the designated setup for the likelihood
-            and hardware, chosen at fit start from the model), `None` (the manual opt-out, backend `use_jax`),
-            an `aa.Setup` or a setup_id string. See `AnalysisDataset`.
-        """
-        super().__init__(
-            dataset=dataset,
-            adapt_images=adapt_images,
-            cosmology=cosmology,
-            settings=settings,
-            title_prefix=title_prefix,
-            use_jax=use_jax,
-            setup=setup,
-            **kwargs,
-        )
 
     @property
     def interferometer(self):
@@ -396,6 +344,10 @@ class AnalysisInterferometer(AnalysisDataset):
         This function is used in the `log_likelihood_function` to fit the model to the interferometer data and compute
         the log likelihood.
 
+        If the model has a `dataset_model`, its `grid_offset`, `grid_rotation_angle` and `grid_linear_map` are applied
+        to the real-space grids and to any image-plane mesh of the `adapt_images`, exactly as for imaging data. Its
+        `background_sky_level` has no effect, because an interferometer does not measure a uniform sky.
+
         Parameters
         ----------
         instance
@@ -415,13 +367,19 @@ class AnalysisInterferometer(AnalysisDataset):
             instance=instance,
         )
 
+        dataset_model = self.dataset_model_via_instance_from(instance=instance)
+
         adapt_images = self.adapt_images_via_instance_from(
-            instance=instance, galaxies=galaxies
+            instance=instance,
+            dataset_model=dataset_model,
+            galaxies=galaxies,
+            xp=self._xp,
         )
 
         return FitInterferometer(
             dataset=self.dataset,
             galaxies=galaxies,
+            dataset_model=dataset_model,
             adapt_images=adapt_images,
             settings=self.settings,
             xp=self._xp,
@@ -434,8 +392,8 @@ class AnalysisInterferometer(AnalysisDataset):
 
         ``dataset``, ``adapt_images`` and ``settings`` are constants per
         analysis — ride as aux so JAX does not recurse into them. Everything
-        else (``galaxies`` and the autoarray wrappers it carries) is dynamic
-        per fit.
+        else (``galaxies``, ``dataset_model`` and the autoarray wrappers they
+        carry) is dynamic per fit.
 
         Idempotent — guarded by the module-level
         ``_FIT_INTERFEROMETER_PYTREES_REGISTERED`` flag. See

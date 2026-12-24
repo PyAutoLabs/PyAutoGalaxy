@@ -869,8 +869,12 @@ def test__external_potential__jax_grad_at_centre_is_shear():
 #         ckk = mp.sinh(2*eta) * mp.log(mp.cosh(eta)**2 / (b1*b2)) + mp.sinh(2*zeta) * mp.log(b1/b2)
 #         return ci * rc / mp.sqrt(rem2) * (ckk.imag*x - ckk.real*y)
 #
-#     def dpie_psi(x, y, e, a=0.05, s=5.0, b0=0.3):  # psi of dPIEMassB0 (e = 1e-5 for the Sph,
-#         return b0 * s / (s - a) * (pi05(x, y, e, a) - pi05(x, y, e, s))   # Lenstool's clamp)
+#     def dpie_psi(x, y, e, a=0.05, s=5.0, b0=0.3):  # psi of dPIEMassB0
+#         return b0 * s / (s - a) * (pi05(x, y, e, a) - pi05(x, y, e, s))
+#
+#     def pi05_circular(r, rc):                   # pi05 at eps = 0, for the Sph (before, its psi was
+#         S = mp.sqrt(r*r + rc*rc)                # that of Lenstool's eps = 1e-5 clamp, 3e-6 lower)
+#         return S - rc - rc * mp.log((S + rc) / (2*rc))
 #
 #     def plc_psi(x, y, q, g, s=0.01, theta=1.2):  # psi of PowerLawCore (Keeton 2001), mp.quad
 #         p = (3 - g) / 2; E = (3 - g) / (1 + q) * theta**(g - 1)
@@ -947,16 +951,16 @@ DPIE_MASS_PSI = np.array(
 DPIE_MASS_SPH_PSI = np.array(
     [
         0.0,
-        1.4999957999999998e-24,
-        1.4999957999999998e-22,
-        1.4999958e-20,
-        1.4999958e-18,
-        1.4999957999999923e-16,
-        1.499995799999242e-14,
-        1.4999957999242428e-12,
-        1.4999957924243068e-10,
-        1.4999950424316664e-08,
-        1.499920053164629e-06,
+        1.4999999999999998e-24,
+        1.4999999999999997e-22,
+        1.5e-20,
+        1.5000000000000001e-18,
+        1.4999999999999923e-16,
+        1.4999999999992423e-14,
+        1.4999999999242422e-12,
+        1.4999999924242498e-10,
+        1.4999992424260102e-08,
+        1.4999242525991165e-06,
     ]
 )
 
