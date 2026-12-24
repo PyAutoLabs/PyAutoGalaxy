@@ -344,6 +344,10 @@ class AnalysisInterferometer(AnalysisDataset):
         This function is used in the `log_likelihood_function` to fit the model to the interferometer data and compute
         the log likelihood.
 
+        If the model has a `dataset_model`, its `grid_offset`, `grid_rotation_angle` and `grid_linear_map` are applied
+        to the real-space grids and to any image-plane mesh of the `adapt_images`, exactly as for imaging data. Its
+        `background_sky_level` has no effect, because an interferometer does not measure a uniform sky.
+
         Parameters
         ----------
         instance
@@ -363,13 +367,19 @@ class AnalysisInterferometer(AnalysisDataset):
             instance=instance,
         )
 
+        dataset_model = self.dataset_model_via_instance_from(instance=instance)
+
         adapt_images = self.adapt_images_via_instance_from(
-            instance=instance, galaxies=galaxies
+            instance=instance,
+            dataset_model=dataset_model,
+            galaxies=galaxies,
+            xp=self._xp,
         )
 
         return FitInterferometer(
             dataset=self.dataset,
             galaxies=galaxies,
+            dataset_model=dataset_model,
             adapt_images=adapt_images,
             settings=self.settings,
             xp=self._xp,
@@ -382,8 +392,8 @@ class AnalysisInterferometer(AnalysisDataset):
 
         ``dataset``, ``adapt_images`` and ``settings`` are constants per
         analysis — ride as aux so JAX does not recurse into them. Everything
-        else (``galaxies`` and the autoarray wrappers it carries) is dynamic
-        per fit.
+        else (``galaxies``, ``dataset_model`` and the autoarray wrappers they
+        carry) is dynamic per fit.
 
         Idempotent — guarded by the module-level
         ``_FIT_INTERFEROMETER_PYTREES_REGISTERED`` flag. See
