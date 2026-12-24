@@ -797,6 +797,106 @@ def test__sparse_terms_from__fine_grids_round_trip_through_disk(
     assert terms_reloaded.oversample_pad is None
 
 
+# The fields of `aa.SparseTerms` that `dataset.fits` deliberately does not store, each with the reason.
+SPARSE_TERMS_FIELDS_NOT_SAVED = {}
+
+
+def test__sparse_terms__every_field_survives_disk_or_is_listed_as_not_saved(
+    interferometer_7, tmp_path
+):
+    """
+    `interferometer_hdu_list_from` and `_sparse_terms_from` list the fields of `aa.SparseTerms` by hand, so a field
+    missing from either is lost on reload without an error. The phase centre and the mask fingerprint both were.
+
+    The names come from the dataclass, so a field added to it in PyAutoArray fails here until it is saved, or is
+    listed in `SPARSE_TERMS_FIELDS_NOT_SAVED` with a reason.
+
+    The mask geometry (`shape_native`, `pixel_scales`, `origin`) is read from the mask given to `_sparse_terms_from`.
+    Whether that mask itself reloads correctly is tested by the `save_attributes` round trips.
+    """
+    import dataclasses
+
+    import numpy as np
+
+    import autoarray as aa
+    from astropy.io import fits
+
+    from autogalaxy.aggregator.interferometer.interferometer import _sparse_terms_from
+    from autogalaxy.interferometer.model.analysis import interferometer_hdu_list_from
+
+    fields = {field.name: field for field in dataclasses.fields(aa.SparseTerms)}
+
+    assert set(SPARSE_TERMS_FIELDS_NOT_SAVED) <= set(fields)
+
+    # Non-square pixels and a shifted origin and phase centre, so no field holds a value it could get by default.
+    real_space_mask = aa.Mask2D(
+        mask=interferometer_7.real_space_mask,
+        pixel_scales=(0.1, 0.2),
+        origin=(0.3, -0.4),
+    )
+    shape_native = real_space_mask.shape_native
+    rng = np.random.default_rng(seed=1)
+
+    values = dict(
+        nufft_precision_operator=rng.normal(size=tuple(2 * n for n in shape_native)),
+        dirty_image_native=rng.normal(size=shape_native),
+        dirty_beam_native=rng.normal(size=shape_native),
+        sum_weights=1.25,
+        data_term=2.5,
+        noise_normalization=-3.75,
+        n_vis=7,
+        shape_native=tuple(shape_native),
+        pixel_scales=(0.1, 0.2),
+        origin=(0.3, -0.4),
+        eps=1.0e-7,
+        transformer_class_name="TransformerExample",
+        phase_centre=(0.5, -0.6),
+        precision_operator_fine=rng.normal(size=(6, 8)),
+        dirty_image_fine=rng.normal(size=(4, 5)),
+        oversample=3,
+        oversample_pad=0.75,
+        mask_fingerprint="0123456789abcdef",
+    )
+
+    help_text = (
+        "save it in `interferometer_hdu_list_from` and read it in `_sparse_terms_from`, or list it in "
+        "`SPARSE_TERMS_FIELDS_NOT_SAVED` with a reason"
+    )
+
+    for name, field in fields.items():
+        if name in SPARSE_TERMS_FIELDS_NOT_SAVED:
+            continue
+        assert name in values, f"`SparseTerms.{name}` has no value in this test: {help_text}"
+        assert values[name] is not None
+        if field.default is not None and field.default is not dataclasses.MISSING:
+            assert not np.array_equal(values[name], field.default)
+
+    terms = aa.SparseTerms(**values)
+
+    class ArrayFreeDataset:
+        """Only what the writer reads: `from_sparse_terms` would refuse these made-up grids."""
+
+    dataset = ArrayFreeDataset()
+    dataset.sparse_terms = terms
+    dataset.real_space_mask = real_space_mask
+    dataset.is_array_free = True
+    dataset.primary_beam_slim = None
+
+    file_path = tmp_path / "dataset.fits"
+    interferometer_hdu_list_from(dataset=dataset, include_fine_grids=True).writeto(
+        file_path
+    )
+
+    with fits.open(file_path) as hdu_list:
+        terms_reloaded = _sparse_terms_from(hdu_list, real_space_mask=real_space_mask)
+
+    for name in set(fields) - set(SPARSE_TERMS_FIELDS_NOT_SAVED):
+        value, reloaded = getattr(terms, name), getattr(terms_reloaded, name)
+
+        assert type(reloaded) is type(value), f"`SparseTerms.{name}`: {help_text}"
+        assert np.array_equal(reloaded, value), f"`SparseTerms.{name}`: {help_text}"
+
+
 def test__sparse_terms_from__file_predating_fine_grids__reloads_none(interferometer_7):
     """
     A file written before the fine grids existed -- a 7-entry `SPARSE_TERMS_SCALARS` array, no `OVERSAMP`
