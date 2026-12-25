@@ -531,6 +531,47 @@ def largest_region_boundary_from(is_region, xp=np):
     return (inner_side + outer_side) > 0
 
 
+def area_within_padded_paths_from(paths, delta):
+    """
+    Returns the area within each closed path of an array of paths which are padded with NaNs, using JAX.
+
+    ``ZeroSolver`` stops a path within about one step of where it began, without repeating its first point, so the
+    segment which closes the path is included here. The function can be traced by ``jax.jit`` and differentiated.
+
+    The straight segments between the points cut inside the curve. A segment of length c on a curve of curvature k
+    misses an area of c^3 k / 12, and the sum of c k around any closed curve is 2 pi, so for steps of equal length the
+    missing area is pi c^2 / 6 whatever the shape of the curve. This is added.
+
+    Parameters
+    ----------
+    paths
+        The points of every path in order, of shape (total_paths, total_points, 2). Points which are NaN are skipped.
+        The area of a path with no finite points is zero.
+    delta
+        The length of the steps between the points.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    is_valid = jnp.isfinite(paths).all(axis=-1)
+
+    # Every NaN point is replaced by the last valid point before it (or by the first valid point of the path), which
+    # adds segments of zero length.
+    index = jnp.where(is_valid, jnp.arange(paths.shape[1]), -1)
+    index = jax.lax.cummax(index, axis=1)
+    index = jnp.where(index < 0, jnp.argmax(is_valid, axis=1)[:, None], index)
+
+    points = jnp.take_along_axis(paths, index[..., None], axis=1)
+    points = jnp.where(is_valid.any(axis=1)[:, None, None], points, 0.0)
+
+    y, x = points[..., 0], points[..., 1]
+    y_next, x_next = jnp.roll(y, -1, axis=1), jnp.roll(x, -1, axis=1)
+
+    area = 0.5 * jnp.abs(jnp.sum(x * y_next - x_next * y, axis=1))
+
+    return jnp.where(area > 0.0, area + jnp.pi * delta**2 / 6.0, area)
+
+
 class LensCalc:
     """
     Computes lensing quantities from a deflection-angle callable and an optional potential callable.
@@ -2749,7 +2790,9 @@ class LensCalc:
           evaluations (625 by default), negligible next to the contour trace.
         - Skips ``ZeroSolver.path_reduce`` (variable-length output, not jit-able).
         - Computes the enclosed area directly from the raw NaN-padded paths
-          array via a JAX-vectorised shoelace formula.
+          array via a JAX-vectorised shoelace formula
+          (``area_within_padded_paths_from``).
+        - Can be differentiated with ``jax.grad``, with or without ``init_guess``.
         - Returns a single scalar ``jax.Array`` (not a Python ``float``).
 
         Do NOT combine this with ``jax.vmap`` — the underlying
@@ -2803,6 +2846,7 @@ class LensCalc:
         ):
             return float("nan")
         from autogalaxy.operate._zero_contour import zero_solver_type
+        import jax
         import jax.numpy as jnp
 
         ZeroSolver = zero_solver_type()
@@ -2816,7 +2860,9 @@ class LensCalc:
                 xp=jnp,
             )
 
-        init_guess = jnp.atleast_2d(jnp.asarray(init_guess))
+        # The curve does not depend on where its trace starts, and the coarse grid of the automatic seed has points
+        # with no finite gradient (e.g. the centre of an isothermal profile).
+        init_guess = jax.lax.stop_gradient(jnp.atleast_2d(jnp.asarray(init_guess)))
 
         # Reuse the (f, ZeroSolver) pair from PR #434's cache so the warm
         # call inside a jit-cached `compute_latent_variables` reuses JAX's
@@ -2830,17 +2876,9 @@ class LensCalc:
         f, solver = self._zero_contour_cache[cache_key]
 
         # `paths["path"]` has shape (n_seeds, max_steps, 2) — NaN-padded for
-        # invalid / post-termination steps. We compute the shoelace area
-        # directly on the raw array, masking NaN-padded terms to zero.
+        # invalid / post-termination steps.
         paths, _ = solver.zero_contour_finder(f, init_guess, delta=delta, N=N)
-        paths_arr = paths["path"]
-        y = paths_arr[..., 0]
-        x = paths_arr[..., 1]
-        y_next = jnp.roll(y, -1, axis=-1)
-        x_next = jnp.roll(x, -1, axis=-1)
-        terms = x * y_next - x_next * y
-        valid_terms = jnp.where(jnp.isfinite(terms), terms, 0.0)
-        area_per_seed = 0.5 * jnp.abs(jnp.sum(valid_terms, axis=-1))
+        area_per_seed = area_within_padded_paths_from(paths["path"], delta=delta)
         # If multiple seeds landed on the same curve, each computes the same
         # area; take the max so we don't double-count nor under-count when
         # some seeds diverged.

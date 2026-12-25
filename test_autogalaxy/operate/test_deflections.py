@@ -1164,6 +1164,53 @@ def test__einstein_radius_via_zero_contour__several_critical_curves__largest_is_
     ) == pytest.approx(einstein_radius, rel=1.0e-2)
 
 
+def test__einstein_radius_jit_from__agrees_with_marching_squares_and_has_a_gradient():
+    pytest.importorskip("jax_zero_contour")
+    jax = pytest.importorskip("jax")
+
+    def lens_calc_from(einstein_radius):
+        return LensCalc.from_mass_obj(
+            ag.mp.Isothermal(
+                centre=(0.0, 0.0),
+                einstein_radius=einstein_radius,
+                ell_comps=(0.1, 0.05),
+            )
+        )
+
+    def einstein_radius_from(einstein_radius):
+        return lens_calc_from(einstein_radius).einstein_radius_jit_from()
+
+    value, gradient = jax.value_and_grad(einstein_radius_from)(1.5)
+
+    grid = ag.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.05)
+    assert float(value) == pytest.approx(
+        lens_calc_from(1.5).einstein_radius_from(grid=grid), rel=1.0e-4
+    )
+
+    # The Einstein radius of an SIE is proportional to its `einstein_radius` parameter.
+    assert float(gradient) == pytest.approx(float(value) / 1.5, rel=1.0e-3)
+
+
+def test__area_within_padded_paths_from__closes_the_path_and_skips_nans():
+    jnp = pytest.importorskip("jax.numpy")
+    from autogalaxy.operate.lens_calc import area_within_padded_paths_from
+
+    angles = np.linspace(0.0, 2.0 * np.pi, 100, endpoint=False)
+    circle = 1.3 * np.stack((np.sin(angles), np.cos(angles)), axis=1) + 5.0
+    delta = 2.0 * 1.3 * np.sin(np.pi / 100)
+
+    paths = np.full((3, 120, 2), np.nan)
+    paths[0, :100] = circle
+    paths[1, 10:60] = circle[:50]
+    paths[1, 65:115] = circle[50:]
+
+    area = area_within_padded_paths_from(jnp.array(paths), delta=delta)
+
+    assert np.asarray(area) == pytest.approx(
+        [np.pi * 1.3**2, np.pi * 1.3**2, 0.0], rel=1.0e-5
+    )
+
+
 def test__seed_via_coarse_grid_argmin__several_critical_curves__seed_on_the_largest():
     # The cell with the smallest eigen value of the whole grid is next to the smaller curve.
     seed = LensCalc.from_mass_obj(
