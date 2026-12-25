@@ -1688,7 +1688,11 @@ class LensCalc:
         from scipy.ndimage import label, map_coordinates
         from skimage import measure
 
-        eigen_values = self._eigen_value_2d_from(grid=grid, sign=sign)
+        if sign < 0:
+            eigen_values = self.tangential_eigen_value_from(grid=grid)
+        else:
+            eigen_values = self.radial_eigen_value_from(grid=grid)
+
         vals = eigen_values.native
 
         if vals.min() > -1e-6:
