@@ -557,3 +557,57 @@ def test__from_b0__returns_internal_parameterization():
 
     assert isinstance(sph, ag.mp.dPIEMassB0Sph)
     assert sph.b0 == 1.3
+
+
+@pytest.mark.parametrize("backend", _backends())
+@pytest.mark.parametrize("ell_comps", [(0.1, 0.05), (3.0e-6, 2.0e-6), (0.0, 0.0)])
+def test__potential_2d_from__zero_core_is_line_integral_of_deflections(
+    ell_comps, backend
+):
+    """
+    The default core radius of `dPIEMassB0` is zero, for which the potential was NaN everywhere.
+    """
+    points = np.array(
+        [[1.0, 0.5], [-0.3, 2.0], [0.0, 1.0], [1.0, 0.0], [-3.0, -4.0], [0.0, 0.0]]
+    )
+    grid = ag.Grid2DIrregular(points)
+
+    profile = ag.mp.dPIEMassB0(ell_comps=ell_comps, rs=2.0, b0=1.3)
+    assert profile.ra == 0.0
+
+    if backend == "numpy":
+        potential = np.asarray(profile.potential_2d_from(grid=grid).array)
+    else:
+        import jax
+        import jax.numpy as jnp
+
+        with jax.enable_x64(True):
+            potential = np.asarray(
+                jax.jit(lambda: profile.potential_2d_from(grid=grid, xp=jnp).array)()
+            )
+
+    nodes, weights = np.polynomial.legendre.leggauss(100)
+    reference = sum(
+        0.5
+        * weight
+        * np.sum(
+            np.asarray(
+                profile.deflections_yx_2d_from(
+                    grid=ag.Grid2DIrregular(0.5 * (node + 1.0) * points)
+                ).array
+            )
+            * points,
+            axis=1,
+        )
+        for node, weight in zip(nodes, weights)
+    )
+
+    assert potential == pytest.approx(reference, abs=1.0e-9)
+    assert potential[-1] == 0.0
+
+    # The potential tends to it as ra ln(ra).
+    small_core = ag.mp.dPIEMassB0(ell_comps=ell_comps, ra=1.0e-9, rs=2.0, b0=1.3)
+
+    assert potential == pytest.approx(
+        np.asarray(small_core.potential_2d_from(grid=grid).array), abs=1.0e-7
+    )

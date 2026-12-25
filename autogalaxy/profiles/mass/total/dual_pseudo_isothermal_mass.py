@@ -464,7 +464,18 @@ def _pi05(x, y, eps, rcore, xp=np):
     This expression divides by ``sqrt(eps)`` (through ``ci``), so it is 0/0 at ``eps = 0`` (unlike the
     deflections, ``_ci05`` / ``_ci05f``, which are exact there). It is called with
     ``eps >= _HESSIAN_POTENTIAL_MIN_ELLIP``; ``dPIEMassB0.potential_2d_from`` handles smaller ``eps``.
+
+    A zero core (``rcore = 0``, the default ``ra`` of ``dPIEMassB0``) makes ``zeta`` infinite. There
+    ``rcore a1 -> 0``, ``rcore sinh(2 zeta) -> r_em`` and ``a2 -> 2 eta``, so the potential is
+
+        psi = 2 ci (x Im(eta) - y Re(eta)),
+
+    that of the singular isothermal ellipsoid. The expression above is evaluated on a safe core and the
+    limit selected afterwards (a double-``where``, as for the centre).
     """
+    is_zero_core = rcore == 0.0
+    rcore = xp.where(is_zero_core, 1.0, rcore)
+
     is_centre = (x == 0.0) & (y == 0.0)
     x = xp.where(is_centre, 1.0, x)
     y = xp.where(is_centre, 0.0, y)
@@ -494,6 +505,7 @@ def _pi05(x, y, eps, rcore, xp=np):
     ckk = c1 + c2
 
     psi = ci * rcore / xp.sqrt(rem2) * (ckk.imag * x - ckk.real * y)
+    psi = xp.where(is_zero_core, 2.0 * ci * (eta_im * x - eta_re * y), psi)
 
     return xp.where(is_centre, 0.0, psi)
 
@@ -502,14 +514,23 @@ def _pi05_circular(x, y, rcore, xp=np):
     """
     The ``eps = 0`` limit of ``_pi05``, the circular PIE: with ``S = sqrt(r^2 + rcore^2)``,
     ``psi = (S - rcore) - rcore ln((S + rcore) / (2 rcore))``, evaluated through
-    ``S - rcore = r^2 / (S + rcore)`` so nothing cancels as ``r`` tends to 0, where it is 0.
+    ``S - rcore = r^2 / (S + rcore)`` so nothing cancels as ``r`` tends to 0, where it is 0. For a zero
+    core it is ``r``, the singular isothermal sphere (a double-``where``, as in ``_pi05``).
     """
+    is_zero_core = rcore == 0.0
+    rcore = xp.where(is_zero_core, 1.0, rcore)
+
     radii_squared = x**2 + y**2
     s_plus_rcore = xp.sqrt(radii_squared + rcore**2) + rcore
 
-    return radii_squared / s_plus_rcore - rcore * xp.log1p(
+    psi = radii_squared / s_plus_rcore - rcore * xp.log1p(
         radii_squared / (2.0 * rcore * s_plus_rcore)
     )
+
+    is_centre = radii_squared == 0.0
+    radii = xp.where(is_centre, 0.0, xp.sqrt(xp.where(is_centre, 1.0, radii_squared)))
+
+    return xp.where(is_zero_core, radii, psi)
 
 
 class PIEMass(MassProfile):
