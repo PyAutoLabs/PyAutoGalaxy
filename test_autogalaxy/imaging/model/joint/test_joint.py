@@ -604,6 +604,82 @@ def test__r5_2__unshared_prior_within_a_band_raises():
     ag.imaging.model.joint.joint_model_check(model=model, band_list=[0, 0, 1])
 
 
+def test__r5_2__fixed_values_which_differ_within_a_band_raise():
+    """
+    Only priors were compared, so a fixed regularization or light profile parameter could differ within a band. The
+    regularization of every dataset but the band's reference was then ignored.
+    """
+    check = ag.imaging.model.joint.joint_model_check
+    path = "galaxies.source.pixelization.regularization.coefficient"
+
+    model = _joint_model(
+        _base_model(regularization=af.Model(ag.reg.Constant, coefficient=1.0)), total=3
+    )
+    check(model=model)
+
+    model.datasets[2].galaxies.source.pixelization.regularization.coefficient = 100.0
+
+    with pytest.raises(ag.exc.AnalysisException) as error:
+        check(model=model)
+
+    message = str(error.value)
+
+    assert f"datasets.0.{path} is 1.0 and datasets.2.{path} is 100.0" in message
+    assert "datasets 0 (band 0) and 2" in message
+    assert "R5.2" in message
+
+    # Different bands may have different regularization.
+    check(model=model, band_list=[0, 0, 1])
+
+    # A regularization of another class with the same coefficient is a different regularization.
+    model.datasets[2].galaxies.source.pixelization.regularization = af.Model(
+        ag.reg.ConstantSplit, coefficient=1.0
+    )
+
+    with pytest.raises(ag.exc.AnalysisException, match="ConstantSplit"):
+        check(model=model)
+
+    base = _base_model()
+    base.galaxies.lens.bulge.sersic_index = 2.0
+    model = _joint_model(base, total=2)
+    check(model=model)
+
+    model.datasets[1].galaxies.lens.bulge.sersic_index = 3.0
+
+    with pytest.raises(ag.exc.AnalysisException, match="bulge.sersic_index is 2.0"):
+        check(model=model)
+
+    check(model=model, band_list=["g", "r"])
+
+
+def test__r5_2__fixed_mesh_which_differs_between_bands_raises():
+    model = _joint_model(_base_model(), total=2)
+    model.datasets[1].galaxies.source.pixelization.mesh = ag.mesh.Delaunay(pixels=30)
+
+    with pytest.raises(ag.exc.AnalysisException) as error:
+        ag.imaging.model.joint.joint_model_check(model=model, band_list=["g", "r"])
+
+    path = "galaxies.source.pixelization.mesh.pixels"
+
+    assert f"datasets.0.{path} is 21 and datasets.1.{path} is 30" in str(error.value)
+
+
+def test__r5_2__basis_and_fixed_galaxy_of_one_dataset_pass():
+    """
+    Copies of one model pass whatever it holds, and so does a fixed galaxy only one dataset has.
+    """
+    base = _base_model()
+    base.galaxies.lens.disk = af.Model(
+        ag.lp_basis.Basis,
+        profile_list=[af.Model(ag.lp_linear.Gaussian) for _ in range(3)],
+    )
+    base.galaxies.lens.mass = ag.mp.NFWMCRLudlowSph
+    model = _joint_model(base, total=3)
+    model.datasets[1].galaxies.star = ag.Galaxy(redshift=0.0, light=ag.lp.Gaussian())
+
+    ag.imaging.model.joint.joint_model_check(model=model)
+
+
 def test__r5_2__unshared_light_prior_raises_naming_the_path():
     base = _base_model()
     model = _joint_model(base, total=2)

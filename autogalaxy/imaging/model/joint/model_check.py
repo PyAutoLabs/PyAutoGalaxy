@@ -17,7 +17,9 @@ The rules which make such a model a valid joint model are checked here, before t
   source reconstruction), whose regularization and mesh come from the band's reference dataset. Every light,
   pixelization (mesh, image-mesh, regularization) and other galaxy prior must therefore be the same prior object in
   every dataset of a band. The pixelization mesh is built once, from the reference dataset, so mesh priors must also
-  be the same object across bands.
+  be the same object across bands. A fixed value must likewise be the same value: the regularization and mesh
+  of only one dataset are used, so a different one would be ignored, and light profiles which share an intensity
+  must have one shape.
 
 `joint_solve_plan_from` builds the `aa.JointSolvePlan` of the joint inversion from the model: one key per linear
 object of every dataset, `(band, galaxy_path, local_index)`, in the order of each dataset's inversion. Keys of one
@@ -33,7 +35,9 @@ the route of the solve is fixed before any likelihood is evaluated (and does not
 under `jax.jit`).
 """
 
-from typing import Dict, Hashable, List, Optional, Sequence, Tuple
+import inspect
+
+from typing import Any, Dict, Hashable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -142,6 +146,59 @@ def _galaxy_path_prior_dict_from(dataset_model) -> Dict[Tuple, af.Prior]:
     return path_prior_dict
 
 
+def _galaxy_path_value_dict_from(dataset_instance) -> Dict[Tuple, Any]:
+    """
+    Every constructor parameter of every object under the galaxy collections of one dataset's instance, and the class
+    of the object, by path.
+
+    Only the parameters an object's constructor takes are read, not its other attributes, because some tell objects
+    apart rather than describe them (e.g. an `id`) and so differ between copies of one model.
+    """
+    path_value_dict = {}
+
+    for path, obj in dataset_instance.path_instance_tuples_for_class(
+        object, ignore_children=False
+    ):
+        if (
+            len(path) < 2
+            or path[0] not in GALAXY_COLLECTION_NAMES
+            or isinstance(obj, af.ModelInstance)
+            or not hasattr(obj, "__dict__")
+        ):
+            continue
+
+        path = tuple(path)
+        path_value_dict[path] = type(obj)
+
+        try:
+            names = inspect.signature(type(obj)).parameters
+        except ValueError:  # A builtin class without a signature.
+            continue
+
+        for name in names:
+            if name in vars(obj):
+                path_value_dict.setdefault((*path, name), vars(obj)[name])
+
+    return path_value_dict
+
+
+def _values_differ(value_0, value_1) -> bool:
+    """
+    Whether two fixed parameter values, or two classes, differ. Values which are not numbers (e.g. a nested profile,
+    whose own class and parameters are compared) are not compared.
+    """
+    if isinstance(value_0, type) or isinstance(value_1, type):
+        return value_0 is not value_1
+
+    try:
+        value_0 = np.asarray(value_0, dtype=float)
+        value_1 = np.asarray(value_1, dtype=float)
+    except (TypeError, ValueError):
+        return False
+
+    return not np.array_equal(value_0, value_1, equal_nan=True)
+
+
 def _check_reference_transform_is_identity(
     reference_dataset_model, reference_index: int
 ):
@@ -189,9 +246,11 @@ def joint_model_check(
     - R5.1: the reference dataset's `dataset_model` grid transform (offset, rotation, linear map) is fixed.
     - R5.2: within a band, every galaxy prior (light, mesh, image-mesh, regularization, ...) is the same prior
       in every dataset, compared by prior identity (the prior `id`, which `base.copy()` keeps); mesh and image-mesh
-      priors are the same prior in every dataset of every band.
+      priors are the same prior in every dataset of every band. Every fixed value there is compared by value, so
+      e.g. a regularization coefficient fixed at different values in two datasets of a band raises too, as do
+      profiles, meshes or regularizations of different classes.
 
-    Each error names the prior's path and the datasets which differ.
+    Each error names the parameter's path, the datasets which differ and both priors or values.
 
     Parameters
     ----------
@@ -232,64 +291,100 @@ def joint_model_check(
         for dataset_model in dataset_model_list
     ]
 
+    comparisons = []
+
     for index, band in enumerate(band_list):
         band_reference_index = band_reference_index_dict[band]
 
-        comparisons = [(band_reference_index, None)]
+        comparisons.append((band_reference_index, index, None))
 
         if band_reference_index != reference_index:
-            comparisons.append((reference_index, "mesh"))
+            comparisons.append((reference_index, index, "mesh"))
 
-        for other_index, only in comparisons:
-            if other_index == index:
-                continue
+    for index_0, index_1, only in comparisons:
+        _check_shared(
+            path_value_dict_list=path_prior_dict_list,
+            index_0=index_0,
+            index_1=index_1,
+            band_list=band_list,
+            only=only,
+        )
 
-            _check_priors_shared(
-                path_prior_dict_0=path_prior_dict_list[other_index],
-                path_prior_dict_1=path_prior_dict_list[index],
-                index_0=other_index,
-                index_1=index,
-                band_0=band_list[other_index],
-                band_1=band,
-                only=only,
-            )
+    # Every prior is now known to be shared, so in an instance of the model only fixed values can differ.
+    instance = model.instance_from_prior_medians(ignore_assertions=True)
+
+    path_value_dict_list = [
+        _galaxy_path_value_dict_from(dataset_instance)
+        for dataset_instance in instance.datasets
+    ]
+
+    for index_0, index_1, only in comparisons:
+        _check_shared(
+            path_value_dict_list=path_value_dict_list,
+            index_0=index_0,
+            index_1=index_1,
+            band_list=band_list,
+            only=only,
+            fixed=True,
+        )
 
 
-def _check_priors_shared(
-    path_prior_dict_0, path_prior_dict_1, index_0, index_1, band_0, band_1, only=None
+def _check_shared(
+    path_value_dict_list, index_0, index_1, band_list, only=None, fixed=False
 ):
     """
-    Raise if a prior at one path is not the same prior object in two datasets. With `only="mesh"`, only paths
-    through a mesh or image-mesh are compared.
+    Raise if a prior at one path is not the same prior object in two datasets or, with `fixed=True`, if a fixed value
+    is not the same value. With `only="mesh"`, only paths through a mesh or image-mesh are compared.
+
+    A path which only one dataset has raises for a prior but not for a fixed value, because a galaxy without free
+    parameters may be in one dataset only (e.g. in one exposure's footprint).
     """
-    for path in dict.fromkeys([*path_prior_dict_0, *path_prior_dict_1]):
+    if index_0 == index_1:
+        return
+
+    band_0, band_1 = band_list[index_0], band_list[index_1]
+    path_value_dict_0 = path_value_dict_list[index_0]
+    path_value_dict_1 = path_value_dict_list[index_1]
+
+    for path in dict.fromkeys([*path_value_dict_0, *path_value_dict_1]):
         if only == "mesh" and not any("mesh" in str(entry) for entry in path):
             continue
 
-        prior_0 = path_prior_dict_0.get(path)
-        prior_1 = path_prior_dict_1.get(path)
+        value_0 = path_value_dict_0.get(path)
+        value_1 = path_value_dict_1.get(path)
+
+        if fixed:
+            if path not in path_value_dict_0 or path not in path_value_dict_1:
+                continue
+
+            if not _values_differ(value_0, value_1):
+                continue
 
         # Priors are the same prior when their ids agree (`af.Prior.__eq__`): `base.copy()` copies the prior
         # objects but keeps their ids, which is how the model shares the parameter.
-        if prior_0 == prior_1:
+        elif value_0 == value_1:
             continue
+
+        kind, same = (
+            ("fixed value", "value") if fixed else ("prior", "prior object")
+        )
 
         if only == "mesh":
             reason = (
-                f"The mesh is built once, from the reference dataset {index_0}, so mesh and image-mesh priors must "
-                f"be the same prior object in every dataset"
+                f"The mesh is built once, from the reference dataset {index_0}, so mesh and image-mesh {kind}s must "
+                f"be the same {same} in every dataset"
             )
         else:
             reason = (
                 f"Datasets of one band (band {band_1!r}) share their linear parameters and their band reference "
-                f"dataset's regularization and mesh, so every light, mesh, image-mesh and regularization prior must "
-                f"be the same prior object in every dataset of the band"
+                f"dataset's regularization and mesh, so every light, mesh, image-mesh and regularization {kind} must "
+                f"be the same {same} in every dataset of the band"
             )
 
         raise exc.AnalysisException(
-            f"The prior {_path_text_from(path)} differs between datasets {index_0} (band {band_0!r}) and {index_1} "
-            f"(band {band_1!r}): datasets.{index_0}.{_path_text_from(path)} is {prior_0} and "
-            f"datasets.{index_1}.{_path_text_from(path)} is {prior_1}. {reason} (rule R5.2). Build the per-dataset "
+            f"The {kind} {_path_text_from(path)} differs between datasets {index_0} (band {band_0!r}) and {index_1} "
+            f"(band {band_1!r}): datasets.{index_0}.{_path_text_from(path)} is {value_0} and "
+            f"datasets.{index_1}.{_path_text_from(path)} is {value_1}. {reason} (rule R5.2). Build the per-dataset "
             f"models with base.copy() and override only per-dataset parameters such as dataset_model priors."
         )
 
