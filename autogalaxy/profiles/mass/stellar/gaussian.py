@@ -115,7 +115,7 @@ class Gaussian(MassProfile, StellarProfile):
             # trace, so this is not a data-dependent branch and JAX takes it too.
             return _spherical_mge_deflections_from(
                 grid=grid,
-                amps=xp.atleast_1d(self.mass_to_light_ratio * self.intensity),
+                amps=xp.atleast_1d(self.mass_to_light_ratio * self._mass_intensity),
                 sigmas=xp.atleast_1d(self.sigma),
                 xp=xp,
             )
@@ -132,7 +132,7 @@ class Gaussian(MassProfile, StellarProfile):
 
         deflections = (
             self.mass_to_light_ratio
-            * self.intensity
+            * self._mass_intensity
             * sigma
             * xp.sqrt((2 * xp.pi) / (1.0 - q**2.0))
             * self.zeta_from(grid=grid, xp=xp, axis_ratio=q, sigma=sigma)
@@ -146,7 +146,7 @@ class Gaussian(MassProfile, StellarProfile):
             elliptical=deflections,
             circular=_spherical_mge_deflections_from(
                 grid=grid,
-                amps=xp.atleast_1d(self.mass_to_light_ratio * self.intensity),
+                amps=xp.atleast_1d(self.mass_to_light_ratio * self._mass_intensity),
                 sigmas=xp.atleast_1d(self.sigma / xp.sqrt(axis_ratio)),
                 xp=xp,
             ),
@@ -171,8 +171,9 @@ class Gaussian(MassProfile, StellarProfile):
         )
 
     def convergence_func(self, grid_radius: float, xp=np) -> float:
-        return self.mass_to_light_ratio * self.image_2d_via_radii_from(
-            grid_radius, xp=xp
+        # Named explicitly, because a light and mass profile's own `image_2d_via_radii_from` is that of its light.
+        return self.mass_to_light_ratio * Gaussian.image_2d_via_radii_from(
+            self, grid_radius, xp=xp
         )
 
     @aa.over_sample
@@ -217,7 +218,7 @@ class Gaussian(MassProfile, StellarProfile):
         Note: sigma is divided by sqrt(q) here.
         """
         return xp.multiply(
-            self.intensity,
+            self._mass_intensity,
             radial.gaussian(
                 radii=grid_radii.array,
                 sigma=self.sigma,

@@ -101,7 +101,7 @@ class SersicCore(Sersic):
             radii_max=scaled_effective_radius * 10.0**upper_dex,
             total_cses=total_cses,
             sample_points=sample_points,
-            amplitude=self.mass_to_light_ratio * self.intensity_prime(xp),
+            amplitude=self.mass_to_light_ratio * SersicCore.intensity_prime(self, xp),
         )
 
     def image_2d_via_radii_from(self, grid_radii: np.ndarray, xp=np):
@@ -115,7 +115,7 @@ class SersicCore(Sersic):
         """
         return radial.sersic_core(
             radii=grid_radii.array,
-            intensity_prime=self.intensity_prime(xp),
+            intensity_prime=SersicCore.intensity_prime(self, xp),
             effective_radius=self.effective_radius,
             sersic_index=self.sersic_index,
             sersic_constant=self.sersic_constant,
@@ -126,12 +126,13 @@ class SersicCore(Sersic):
         )
 
     def convergence_func(self, grid_radius: float, xp=np) -> float:
+        # `intensity_prime` is named explicitly, because a light and mass profile's own one is that of its light.
         # The same profile as `radial.sersic_core` times the mass-to-light ratio, written in another algebraic form
         # ((R^alpha + R_b^alpha) / R_e^alpha)^(1 / (alpha n)). Kept as it is so its values do not change in the last
         # bits (declare-once refactor, decision D1, 2026-11-30).
         return (
             self.mass_to_light_ratio
-            * self.intensity_prime(xp=xp)
+            * SersicCore.intensity_prime(self, xp=xp)
             * (1.0 + (self.radius_break / grid_radius.array) ** self.alpha)
             ** (self.gamma / self.alpha)
             * xp.exp(
@@ -154,7 +155,7 @@ class SersicCore(Sersic):
     def intensity_prime(self, xp=np):
         """Overall intensity normalisation in the rescaled Core-Sersic light profiles (electrons per second)"""
         return radial.sersic_core_intensity_prime(
-            intensity=self.intensity,
+            intensity=self._mass_intensity,
             effective_radius=self.effective_radius,
             sersic_index=self.sersic_index,
             sersic_constant=self.sersic_constant,

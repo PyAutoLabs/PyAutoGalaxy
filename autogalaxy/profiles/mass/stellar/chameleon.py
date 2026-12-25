@@ -195,7 +195,7 @@ class Chameleon(MassProfile, StellarProfile):
             xp=xp,
         )
 
-        factor = self.mass_to_light_ratio * self.intensity
+        factor = self.mass_to_light_ratio * self._mass_intensity
 
         return xp.multiply(factor, xp.vstack((deflection_y, deflection_x)).T)
 
@@ -222,8 +222,9 @@ class Chameleon(MassProfile, StellarProfile):
         )
 
     def convergence_func(self, grid_radius: float, xp=np) -> float:
-        return self.mass_to_light_ratio * self.image_2d_via_radii_from(
-            grid_radius, xp=xp
+        # Named explicitly, because a light and mass profile's own `image_2d_via_radii_from` is that of its light.
+        return self.mass_to_light_ratio * Chameleon.image_2d_via_radii_from(
+            self, grid_radius, xp=xp
         )
 
     @aa.over_sample
@@ -250,7 +251,7 @@ class Chameleon(MassProfile, StellarProfile):
             The grid of (y,x) arc-second coordinates the potential is computed on.
         """
         axis_ratio = self.axis_ratio(xp)
-        b = 2.0 * self.mass_to_light_ratio * self.intensity / (1.0 + axis_ratio)
+        b = 2.0 * self.mass_to_light_ratio * self._mass_intensity / (1.0 + axis_ratio)
         # e = sqrt(1 - q^2) (a safe non-zero value where `small`) for arctan(e w) / e and
         # arctanh(e w) / e, evaluated by their series at small e^2 so q = 1 needs no clamp.
         _, e2, e, small, _ = _pie_geometry(self._pie_eps(xp), xp=xp)
@@ -303,7 +304,7 @@ class Chameleon(MassProfile, StellarProfile):
         """
 
         return xp.multiply(
-            self.intensity / (1 + self.axis_ratio(xp)),
+            self._mass_intensity / (1 + self.axis_ratio(xp)),
             radial.chameleon(
                 radii=grid_radii.array,
                 core_radius_0=self.core_radius_0,
