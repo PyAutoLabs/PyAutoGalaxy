@@ -1,17 +1,24 @@
-from typing import Tuple
+import warnings
+from typing import Optional, Tuple
+
 import numpy as np
 
 import autoarray as aa
 from autogalaxy import convert
-from autogalaxy.cosmology.model import LensingCosmology
+from autogalaxy.cosmology.model import (
+    FlatLambdaCDM,
+    LensingCosmology,
+    default_cosmology,
+)
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+from autogalaxy.profiles.mass.abstract.backend import xp_from
 
 
 def _b0_from_lenstool_sigma(
     sigma: float,
     redshift_object: float,
     redshift_source: float,
-    cosmology: LensingCosmology,
+    cosmology: Optional[LensingCosmology] = None,
 ) -> float:
     """
     Convert Lenstool's fiducial velocity dispersion ``v_disp`` (sigma_LT, in km/s) to the
@@ -31,14 +38,48 @@ def _b0_from_lenstool_sigma(
     """
     c_km_s = 299792.458
 
+    cosmology = cosmology or default_cosmology()
+
+    xp = xp_from(redshift_object, redshift_source, cosmology)
+
     d_s = cosmology.angular_diameter_distance_to_earth_in_kpc_from(
-        redshift=redshift_source
+        redshift=redshift_source, xp=xp
     )
     d_ls = cosmology.angular_diameter_distance_between_redshifts_in_kpc_from(
-        redshift_0=redshift_object, redshift_1=redshift_source
+        redshift_0=redshift_object, redshift_1=redshift_source, xp=xp
     )
 
     return 6.0 * 648000.0 * (sigma / c_km_s) ** 2 * (d_ls / d_s)
+
+
+def _cosmology_from_H0_Om0(
+    H0: Optional[float], Om0: Optional[float], cosmology: Optional[LensingCosmology]
+) -> Optional[LensingCosmology]:
+    """
+    The cosmology of a dPIE which is given the deprecated `H0` and `Om0`: the one they always gave, without massive
+    neutrinos. If neither is given it is the `cosmology`.
+    """
+    if H0 is None and Om0 is None:
+        return cosmology
+
+    if cosmology is not None:
+        raise ValueError(
+            "A dPIE mass profile is given both a `cosmology` and the deprecated `H0` or `Om0`. Input only the "
+            "`cosmology`."
+        )
+
+    warnings.warn(
+        "The `H0` and `Om0` of the dPIE mass profiles are deprecated and will be removed. Remove them to use the "
+        "cosmology of the `Tracer`, or input `cosmology=FlatLambdaCDM(H0=..., Om0=...)`.",
+        FutureWarning,
+        stacklevel=3,
+    )
+
+    return FlatLambdaCDM(
+        H0=67.66 if H0 is None else H0,
+        Om0=0.30966 if Om0 is None else Om0,
+        m_nu=0.0,
+    )
 
 
 def _xp_from(*values):
@@ -809,9 +850,7 @@ class dPIEMassB0(MassProfile):
         parameter tables of Lenstool-based papers.
 
         For *model-fitting* in the Lenstool parameters use :class:`dPIEMass`, whose
-        constructor takes the same inputs (with a flat H0/Om0 cosmology so priors can be
-        composed); this classmethod is the general converter accepting an arbitrary
-        ``cosmology`` object (e.g. ``Planck15``) and returning the internal
+        constructor takes the same inputs; this classmethod returns the internal
         parameterization.
 
         Three Lenstool conventions are converted (each verified against the Lenstool C
@@ -860,14 +899,9 @@ class dPIEMassB0(MassProfile):
             models this is the reference source plane the Lenstool model was normalized
             to.
         cosmology
-            The cosmology used to compute the distance ratio (default ``Planck15``; pass
-            the cosmology of the Lenstool run for exact comparisons).
+            The cosmology used to compute the distance ratio (that of
+            ``default_cosmology`` if not given; pass the cosmology of the Lenstool run for exact comparisons).
         """
-        if cosmology is None:
-            from autogalaxy.cosmology.model import Planck15
-
-            cosmology = Planck15()
-
         xp = _xp_from(ellipticity, angle_pos)
         axis_ratio = xp.sqrt((1.0 - ellipticity) / (1.0 + ellipticity))
         ell_comps = convert.ell_comps_from(
@@ -1190,13 +1224,9 @@ class dPIEMassB0Sph(
         redshift_source
             The redshift of the source used to normalize ``b0``.
         cosmology
-            The cosmology used to compute the distance ratio (default ``Planck15``).
+            The cosmology used to compute the distance ratio (that of
+            ``default_cosmology`` if not given).
         """
-        if cosmology is None:
-            from autogalaxy.cosmology.model import Planck15
-
-            cosmology = Planck15()
-
         b0 = _b0_from_lenstool_sigma(
             sigma=sigma,
             redshift_object=redshift_object,
@@ -1430,11 +1460,12 @@ class dPIEMass(dPIEMassB0):
         The redshift of the source used to normalize ``b0``. For multi-plane cluster
         models this is the reference source plane the Lenstool model was normalized to.
     H0, Om0 : float
-        Flat-input cosmology (defaults are Planck15 values) so the profile is fully
-        constructable from flat inputs — priors configs, CSV rows — while a Lenstool
-        run's own cosmology (typically H0=70, Om0=0.3) can be matched exactly. Model
-        *constants* in practice. For an arbitrary cosmology object (e.g. ``Planck15``
-        with massive neutrinos) use ``dPIEMassB0.from_lenstool(..., cosmology=...)``.
+        Deprecated: input ``cosmology`` instead.
+    cosmology
+        The cosmology of the distance ratio. If it is not input, that of the `Tracer` the
+        profile is in is used (see `profiles.mass.abstract.cosmology`). A Lenstool run's own
+        cosmology (typically ``FlatLambdaCDM(H0=70.0, Om0=0.3, m_nu=0.0)``) is matched by
+        giving it to the `Tracer`.
 
     References
     ----------
@@ -1456,18 +1487,10 @@ class dPIEMass(dPIEMassB0):
         r_cut: float = 20.0,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
-        H0: float = 67.66,
-        Om0: float = 0.30966,
+        H0: Optional[float] = None,
+        Om0: Optional[float] = None,
+        cosmology: LensingCosmology = None,
     ):
-        from autogalaxy.cosmology.model import FlatLambdaCDM
-
-        # H0 / Om0 are plain floats (Planck15 values by default) so the profile is
-        # fully constructable from flat inputs — CSV rows, prior configs — while a
-        # Lenstool run's own cosmology (typically H0=70, Om0=0.3) can be matched
-        # exactly. They are model *constants* in practice; the priors config carries
-        # them only so af.Model composition works.
-        cosmology = FlatLambdaCDM(H0=H0, Om0=Om0)
-
         xp = _xp_from(ellipticity, angle_pos)
         axis_ratio = xp.sqrt((1.0 - ellipticity) / (1.0 + ellipticity))
         ell_comps = convert.ell_comps_from(
@@ -1478,7 +1501,7 @@ class dPIEMass(dPIEMassB0):
             sigma=sigma,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
-            cosmology=cosmology,
+            cosmology=_cosmology_from_H0_Om0(H0=H0, Om0=Om0, cosmology=cosmology),
         )
 
         super().__init__(
@@ -1498,6 +1521,7 @@ class dPIEMass(dPIEMassB0):
         self.redshift_source = redshift_source
         self.H0 = H0
         self.Om0 = Om0
+        self.cosmology = cosmology
 
     @classmethod
     def from_b0(
@@ -1556,6 +1580,10 @@ class dPIEMassSph(dPIEMassB0Sph):
         The redshift of the lens, used for the D_LS / D_S normalization of ``b0``.
     redshift_source : float
         The redshift of the source used to normalize ``b0``.
+    H0, Om0 : float
+        Deprecated: input ``cosmology`` instead.
+    cosmology
+        The cosmology of the distance ratio (see :class:`dPIEMass`).
     """
 
     def __init__(
@@ -1566,18 +1594,15 @@ class dPIEMassSph(dPIEMassB0Sph):
         r_cut: float = 20.0,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
-        H0: float = 67.66,
-        Om0: float = 0.30966,
+        H0: Optional[float] = None,
+        Om0: Optional[float] = None,
+        cosmology: LensingCosmology = None,
     ):
-        from autogalaxy.cosmology.model import FlatLambdaCDM
-
-        cosmology = FlatLambdaCDM(H0=H0, Om0=Om0)
-
         b0 = _b0_from_lenstool_sigma(
             sigma=sigma,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
-            cosmology=cosmology,
+            cosmology=_cosmology_from_H0_Om0(H0=H0, Om0=Om0, cosmology=cosmology),
         )
 
         super().__init__(
@@ -1594,6 +1619,7 @@ class dPIEMassSph(dPIEMassB0Sph):
         self.redshift_source = redshift_source
         self.H0 = H0
         self.Om0 = Om0
+        self.cosmology = cosmology
 
     @classmethod
     def from_b0(

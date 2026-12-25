@@ -139,10 +139,15 @@ class GalaxyModelTable:
 
 
 def _profile_init_params(cls):
-    """Yield ``(name, default)`` for each constructor parameter of ``cls`` except ``self``."""
+    """
+    Yield ``(name, default)`` for each constructor parameter of ``cls`` except ``self`` and ``cosmology``.
+
+    A cosmology is that of the lens system, not of one profile, so it is given to the `Tracer` or analysis and is not
+    in the CSV file (see `profiles.mass.abstract.cosmology`).
+    """
     sig = inspect.signature(cls)
     for name, parameter in sig.parameters.items():
-        if parameter.kind in (
+        if name == "cosmology" or parameter.kind in (
             inspect.Parameter.VAR_POSITIONAL,
             inspect.Parameter.VAR_KEYWORD,
         ):
@@ -288,6 +293,12 @@ def galaxy_models_to_csv(
                     cls, family=family, galaxy_name=galaxy_name, attr_name=attr_name
                 ),
             }
+            if getattr(profile, "cosmology", None) is not None:
+                raise ValueError(
+                    f"Profile {galaxy_name!r}.{attr_name!r} was given a cosmology, which a CSV "
+                    f"file does not contain. Give the cosmology to the `Tracer` or analysis instead."
+                )
+
             for param_name, default in _profile_init_params(cls):
                 value = getattr(profile, param_name, None)
                 if value is None:

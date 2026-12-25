@@ -303,8 +303,10 @@ def test__dpie_mass_sph_model_has_no_free_cosmology_or_redshift():
 
         instance = model.instance_from_prior_medians()
 
-        assert instance.H0 == 67.66
-        assert instance.Om0 == 0.30966
+        # The profile uses the cosmology of the `Tracer`.
+        assert instance.cosmology is None
+        assert instance.H0 is None
+        assert instance.Om0 is None
         assert instance.redshift_object == 0.5
         assert instance.redshift_source == 1.0
     finally:

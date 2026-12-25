@@ -1,3 +1,4 @@
+from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.mass.dark.nfw import NFWSph
 from autogalaxy.profiles.mass.dark.nfw import NFW
 from autogalaxy.profiles.mass.dark.nfw_mcr_scatter import (
@@ -11,6 +12,7 @@ def _nfw_duffy_native_from(
     mass_at_200: float = 1e9,
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The NFW `kappa_s` and `scale_radius` of a halo of mass `mass_at_200`, with its concentration from
@@ -25,11 +27,15 @@ def _nfw_duffy_native_from(
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
         The redshift of the source, used to compute the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     kappa_s, scale_radius, radius_at_200 = mcr_util.kappa_s_and_scale_radius_for_duffy(
         mass_at_200=mass_at_200,
         redshift_object=redshift_object,
         redshift_source=redshift_source,
+        cosmology=cosmology,
     )
 
     return {"kappa_s": kappa_s, "scale_radius": scale_radius}
@@ -39,6 +45,7 @@ def _nfw_ludlow_without_scatter_native_from(
     mass_at_200: float = 1e9,
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The NFW `kappa_s` and `scale_radius` of a halo of mass `mass_at_200`, with its concentration from
@@ -53,12 +60,16 @@ def _nfw_ludlow_without_scatter_native_from(
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
         The redshift of the source, used to compute the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     kappa_s, scale_radius, radius_at_200 = mcr_util.kappa_s_and_scale_radius_for_ludlow(
         mass_at_200=mass_at_200,
         scatter_sigma=0.0,
         redshift_object=redshift_object,
         redshift_source=redshift_source,
+        cosmology=cosmology,
     )
 
     return {"kappa_s": kappa_s, "scale_radius": scale_radius}

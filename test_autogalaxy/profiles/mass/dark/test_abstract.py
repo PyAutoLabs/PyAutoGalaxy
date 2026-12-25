@@ -203,7 +203,7 @@ def test__values_of_quantities_for_real_cosmology(
 
     from autogalaxy.cosmology.model import FlatLambdaCDM
 
-    cosmology = FlatLambdaCDM(H0=70.0, Om0=0.3, m_nu=0.06)
+    cosmology = FlatLambdaCDM(H0=70.0, Om0=0.3, m_nu=[0.06, 0.06, 0.06])
 
     mp = ag.mp.NFWTruncatedSph(kappa_s=0.5, scale_radius=5.0, truncation_radius=10.0)
 

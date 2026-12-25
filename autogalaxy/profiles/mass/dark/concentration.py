@@ -14,6 +14,8 @@ from abc import ABC, abstractmethod
 
 import numpy as np
 
+from autogalaxy.cosmology.model import default_cosmology
+
 
 class ConcentrationRelation(ABC):
     """
@@ -21,7 +23,7 @@ class ConcentrationRelation(ABC):
     """
 
     @abstractmethod
-    def concentration_from(self, mass_at_200, redshift_object, xp=np):
+    def concentration_from(self, mass_at_200, redshift_object, xp=np, cosmology=None):
         """
         The concentration `c200` of a halo: the radius which encloses 200 times the critical density
         of the Universe, in units of the scale radius.
@@ -34,6 +36,9 @@ class ConcentrationRelation(ABC):
             The redshift of the halo.
         xp
             The array module (`numpy` or `jax.numpy`).
+        cosmology
+            The cosmology of the relation; that of `default_cosmology` if not given. A relation which does not
+            depend on it need not have this argument.
         """
 
 
@@ -50,18 +55,22 @@ class Ludlow16(ConcentrationRelation):
         """
         self.scatter_sigma = scatter_sigma
 
-    def concentration_from(self, mass_at_200, redshift_object, xp=np):
-        from autogalaxy.profiles.mass.dark.ludlow16 import (
-            PLANCK15_COSMOLOGY,
-            ludlow16_concentration,
-        )
+    def concentration_from(self, mass_at_200, redshift_object, xp=np, cosmology=None):
+        from autogalaxy.profiles.mass.dark.ludlow16 import ludlow16_concentration
 
-        # The relation takes masses in solar masses / h.
+        cosmology = cosmology or default_cosmology()
+
+        # The relation takes masses in solar masses / h, and a matter density which includes the neutrinos.
         concentration = ludlow16_concentration(
-            mass_at_200 * PLANCK15_COSMOLOGY["h"],
+            mass_at_200 * cosmology.h,
             redshift_object,
+            h=cosmology.h,
+            Om0=cosmology.Om0_total_from(xp=xp),
+            Ob0=cosmology.Ob0,
+            Tcmb0=cosmology.Tcmb0,
+            sigma8=cosmology.sigma8,
+            ns=cosmology.ns,
             xp=xp,
-            **PLANCK15_COSMOLOGY,
         )
 
         return 10.0 ** (xp.log10(concentration) + self.scatter_sigma * 0.15)
@@ -73,8 +82,10 @@ class Duffy08(ConcentrationRelation):
     defined by 200 times the critical density.
     """
 
-    def concentration_from(self, mass_at_200, redshift_object, xp=np):
+    def concentration_from(self, mass_at_200, redshift_object, xp=np, cosmology=None):
+        cosmology = cosmology or default_cosmology()
+
         coefficient = 5.71 * (1.0 + redshift_object) ** (-0.47)
 
         # The pivot mass is 2e12 solar masses / h.
-        return coefficient * (mass_at_200 / 2.952465309e12) ** (-0.084)
+        return coefficient * (mass_at_200 * cosmology.h / 2.0e12) ** (-0.084)

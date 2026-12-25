@@ -5,8 +5,10 @@ import numpy as np
 
 from autoarray.validate import is_concrete_scalar
 
+from autogalaxy.cosmology.model import LensingCosmology
+from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark import mcr_util
-from autogalaxy.profiles.mass.dark.kaplinghat import _scalar_from, _xp_from
+from autogalaxy.profiles.mass.dark.kaplinghat import _scalar_from
 from autogalaxy.profiles.mass.dark.yang24 import YangSIDMSph
 
 MSUN_G = 1.98847e33
@@ -242,6 +244,9 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
         the arc-second unit conversions.
     redshift_source
         The source redshift, setting the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
 
     In new models use :class:`YangSIDMM200Sph`, which gives the same halo.
     """
@@ -256,6 +261,7 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
         t_age: float = 10.0,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
     ):
         self.mass_at_200 = mass_at_200
         self.sigma_over_m = sigma_over_m
@@ -264,8 +270,9 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
         self.t_age = t_age
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
+        self.cosmology = cosmology
 
-        xp = _xp_from(
+        xp = xp_from(
             mass_at_200,
             sigma_over_m,
             velocity_exponent,
@@ -273,6 +280,7 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
             t_age,
             redshift_object,
             redshift_source,
+            cosmology,
         )
 
         concentration, *lensing_units = mcr_util.ludlow16_cosmology(
@@ -280,6 +288,7 @@ class YangSIDMMCRLudlowSph(YangSIDMSph):
             redshift_object=redshift_object,
             redshift_source=redshift_source,
             xp=xp,
+            cosmology=cosmology,
         )
 
         native, diagnostics = sidm_native_and_diagnostics_from(

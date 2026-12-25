@@ -201,12 +201,6 @@ dPIEMass:
   redshift_source:
     type: Constant
     value: 1.0
-  H0:
-    type: Constant
-    value: 67.66
-  Om0:
-    type: Constant
-    value: 0.30966
 dPIEMassSph:
   centre_0:
     type: Gaussian
@@ -264,9 +258,3 @@ dPIEMassSph:
   redshift_source:
     type: Constant
     value: 1.0
-  H0:
-    type: Constant
-    value: 67.66
-  Om0:
-    type: Constant
-    value: 0.30966

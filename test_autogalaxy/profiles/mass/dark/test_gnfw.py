@@ -396,7 +396,7 @@ def test__mass_at_200__recovers_input_mass_for_any_inner_slope(inner_slope):
 @pytest.mark.parametrize("inner_slope", [0.5, 1.3, 1.9, 2.4])
 def test__mass_at_200__is_the_mass_enclosed_within_radius_at_200(inner_slope):
     # A steep inner slope puts r200 well inside the scale radius.
-    cosmology = ag.cosmo.Planck15()
+    cosmology = ag.cosmo.default_cosmology()
 
     mp = ag.mp.gNFW(
         ell_comps=(0.1, 0.05), kappa_s=0.001, inner_slope=inner_slope, scale_radius=10.0

@@ -26,7 +26,7 @@ grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 )
 # fmt: on
 def test__scatter_is_nonzero__scale_radius(profile_cls, kwargs, expected_scale_radius):
-    mp = profile_cls(**kwargs)
+    mp = profile_cls(**kwargs, cosmology=ag.cosmo.Planck15())
 
     assert mp.scale_radius == pytest.approx(expected_scale_radius, 1.0e-3)
 
@@ -38,6 +38,7 @@ def test__scatter_is_nonzero__ell_scatter_positive():
         scatter_sigma=1.0,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     assert nfw_ell.ell_comps == (0.5, 0.5)
@@ -50,6 +51,7 @@ def test__scatter_is_nonzero__ell_scatter_negative__deflections_differ_from_sph(
         scatter_sigma=-1.0,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     nfw_ell = ag.mp.NFWMCRScatterLudlow(
@@ -58,6 +60,7 @@ def test__scatter_is_nonzero__ell_scatter_negative__deflections_differ_from_sph(
         scatter_sigma=-1.0,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     assert nfw_ell.ell_comps == (0.5, 0.5)

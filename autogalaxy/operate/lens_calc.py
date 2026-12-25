@@ -63,9 +63,9 @@ class _Unfingerprintable(Exception):
 
 
 # Attributes that never change a deflection angle: model-object bookkeeping (``af.ModelObject`` ``id`` and
-# ``_label``) and memo caches filled in as a side effect of a calculation (``_dist_cache`` of the cosmology).
+# ``_label``).
 # Leaving them out of the key lets equal mass objects built separately share a cached Hessian.
-_FINGERPRINT_SKIP_ATTRIBUTES = frozenset({"id", "_label", "_dist_cache"})
+_FINGERPRINT_SKIP_ATTRIBUTES = frozenset({"id", "_label"})
 
 # Arrays up to this many bytes are keyed by their bytes, larger ones by a BLAKE2b digest of them.
 _FINGERPRINT_INLINE_BYTES = 1024

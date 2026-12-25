@@ -2,7 +2,7 @@ from typing import Tuple
 
 from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark.gnfw import gNFWSph
-from autogalaxy import cosmology as cosmo
+from autogalaxy.cosmology.model import LensingCosmology, default_cosmology
 from autogalaxy.profiles.mass.dark import mcr_util
 
 
@@ -82,7 +82,13 @@ def kappa_s_and_scale_radius(
       both performance and differentiability.
     """
     xp = xp_from(
-        virial_mass, c_2, overdens, redshift_object, redshift_source, inner_slope
+        virial_mass,
+        c_2,
+        overdens,
+        redshift_object,
+        redshift_source,
+        inner_slope,
+        cosmology,
     )
 
     gamma = inner_slope
@@ -144,6 +150,7 @@ class gNFWVirialMassConcSph(gNFWSph):
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
         inner_slope: float = 1.0,
+        cosmology: LensingCosmology = None,
     ):
         """
         Spherical gNFW profile initialized with the virial mass and c_2 concentration of the halo.
@@ -172,6 +179,9 @@ class gNFWVirialMassConcSph(gNFWSph):
             Source redshift.
         inner_slope
             The inner slope of the dark matter halo's gNFW density profile.
+        cosmology
+            The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+            `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
         """
 
         self.log10m_vir = log10m_vir
@@ -179,14 +189,16 @@ class gNFWVirialMassConcSph(gNFWSph):
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
         self.inner_slope = inner_slope
+        self.cosmology = cosmology
+        self.overdens = overdens
 
         (
             kappa_s,
             scale_radius,
             virial_radius,
-            overdens,
+            overdens_in_use,
         ) = kappa_s_and_scale_radius(
-            cosmology=cosmo.Planck15(),
+            cosmology=cosmology or default_cosmology(),
             virial_mass=10**log10m_vir,
             c_2=c_2,
             overdens=overdens,
@@ -196,7 +208,8 @@ class gNFWVirialMassConcSph(gNFWSph):
         )
 
         self.virial_radius = virial_radius
-        self.overdens = overdens
+        # That of Bryan & Norman (1998) for an input of 0, which depends on the cosmology.
+        self.overdens_in_use = overdens_in_use
 
         super().__init__(
             centre=centre,

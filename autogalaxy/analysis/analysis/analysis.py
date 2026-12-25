@@ -6,7 +6,7 @@ inherit (`AnalysisImaging`, `AnalysisInterferometer`, `AnalysisEllipse`).
 
 `Analysis` itself inherits from `af.Analysis` (from **PyAutoFit**) and extends it with:
 
-- A cosmology instance (defaulting to Planck15).
+- A cosmology instance (defaulting to that of `default_cosmology`).
 - A `galaxies_via_instance_from` helper that extracts galaxies from a model instance, handling the
   case where an `extra_galaxies` collection is also present.
 
@@ -50,9 +50,9 @@ class Analysis(af.Analysis):
             The Cosmology assumed for this analysis.
         """
 
-        from autogalaxy.cosmology.model import Planck15
+        from autogalaxy.cosmology.model import default_cosmology
 
-        self.cosmology = cosmology or Planck15()
+        self.cosmology = cosmology or default_cosmology()
 
         super().__init__(use_jax=use_jax, **kwargs)
 

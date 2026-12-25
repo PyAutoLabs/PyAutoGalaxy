@@ -459,12 +459,7 @@ def test__default_class__matches_from_lenstool_classmethod():
     )
 
     wrapper = ag.mp.dPIEMass(**kwargs)
-    # The wrapper's flat-input cosmology (H0/Om0 floats -> FlatLambdaCDM) matches the
-    # classmethod when the classmethod is handed the same background cosmology; the
-    # Planck15 subclass differs at the massive-neutrino level.
-    constructed = ag.mp.dPIEMassB0.from_lenstool(
-        cosmology=ag.cosmo.FlatLambdaCDM(), **kwargs
-    )
+    constructed = ag.mp.dPIEMassB0.from_lenstool(**kwargs)
 
     assert wrapper.b0 == pytest.approx(constructed.b0, rel=1e-10)
     assert wrapper.ra == constructed.ra
@@ -483,9 +478,7 @@ def test__default_class__matches_from_lenstool_classmethod():
     }
 
     wrapper_sph = ag.mp.dPIEMassSph(**sph_kwargs)
-    constructed_sph = ag.mp.dPIEMassB0Sph.from_lenstool(
-        cosmology=ag.cosmo.FlatLambdaCDM(), **sph_kwargs
-    )
+    constructed_sph = ag.mp.dPIEMassB0Sph.from_lenstool(**sph_kwargs)
 
     assert wrapper_sph.b0 == pytest.approx(constructed_sph.b0, rel=1e-10)
 

@@ -2,12 +2,13 @@ from typing import Tuple
 
 import numpy as np
 
+from autogalaxy.cosmology.model import LensingCosmology
+from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark import mcr_util
 from autogalaxy.profiles.mass.dark.kaplinghat import (
     KaplinghatCoredNFWSph,
     _bisected_root_from,
     _scalar_from,
-    _xp_from,
 )
 
 MSUN_G = 1.98847e33
@@ -160,15 +161,22 @@ class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
         t_age: float = 10.0,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
     ):
         self.mass_at_200 = mass_at_200
         self.sigma_over_m = sigma_over_m
         self.t_age = t_age
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
+        self.cosmology = cosmology
 
-        xp = _xp_from(
-            mass_at_200, sigma_over_m, t_age, redshift_object, redshift_source
+        xp = xp_from(
+            mass_at_200,
+            sigma_over_m,
+            t_age,
+            redshift_object,
+            redshift_source,
+            cosmology,
         )
 
         concentration, *lensing_units = mcr_util.ludlow16_cosmology(
@@ -176,6 +184,7 @@ class KaplinghatCoredNFWMCRLudlowSph(KaplinghatCoredNFWSph):
             redshift_object=redshift_object,
             redshift_source=redshift_source,
             xp=xp,
+            cosmology=cosmology,
         )
 
         super().__init__(

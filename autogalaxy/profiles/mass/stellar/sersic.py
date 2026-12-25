@@ -367,7 +367,7 @@ class Sersic(AbstractSersic, MassProfileCSE):
         redshift_source
             The redshift of the source.
         cosmology
-            The cosmology; `Planck15` if not given.
+            The cosmology; that of this profile if not given (see `cosmology_in_use`).
         xp
             The array module (`numpy` or `jax.numpy`).
         """
@@ -384,7 +384,7 @@ class Sersic(AbstractSersic, MassProfileCSE):
             * mcr_util.critical_surface_density_arcsec2_from(
                 redshift_object=redshift_object,
                 redshift_source=redshift_source,
-                cosmology=cosmology,
+                cosmology=cosmology or self.cosmology_in_use,
                 xp=xp,
             )
         )

@@ -2,7 +2,7 @@ from typing import Tuple
 
 from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark.nfw import NFWSph
-from autogalaxy.cosmology.model import Planck15
+from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.mass.dark import mcr_util
 
 
@@ -12,6 +12,7 @@ def kappa_s_and_scale_radius(
     virial_overdens,
     redshift_object,
     redshift_source,
+    cosmology=None,
 ):
     """
     Computes kappa_s and scale radius for an NFW halo given virial mass and concentration.
@@ -27,7 +28,12 @@ def kappa_s_and_scale_radius(
     """
 
     xp = xp_from(
-        virial_mass, concentration, virial_overdens, redshift_object, redshift_source
+        virial_mass,
+        concentration,
+        virial_overdens,
+        redshift_object,
+        redshift_source,
+        cosmology,
     )
 
     # Msun / kpc^3, Msun / kpc^2, kpc / arcsec
@@ -35,7 +41,7 @@ def kappa_s_and_scale_radius(
         mcr_util.lensing_units_from(
             redshift_object=redshift_object,
             redshift_source=redshift_source,
-            cosmology=Planck15(),
+            cosmology=cosmology,
             xp=xp,
         )
     )
@@ -86,6 +92,7 @@ class NFWVirialMassConcSph(NFWSph):
         virial_overdens: float = 200,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
     ):
         """
         Spherical NFW profile initialized with the mass and concentration of the halo.
@@ -100,10 +107,20 @@ class NFWVirialMassConcSph(NFWSph):
             The concentration of the dark matter halo.
         virial_overdens
             The virial overdensity.
+        redshift_object
+            The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
+        redshift_source
+            The redshift of the source, used to compute the critical surface density.
+        cosmology
+            The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+            `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
         """
         self.virial_mass = virial_mass
         self.concentration = concentration
         self.virial_overdens = virial_overdens
+        self.redshift_object = redshift_object
+        self.redshift_source = redshift_source
+        self.cosmology = cosmology
 
         (
             kappa_s,
@@ -115,6 +132,7 @@ class NFWVirialMassConcSph(NFWSph):
             virial_overdens=virial_overdens,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
+            cosmology=cosmology,
         )
 
         super().__init__(centre=centre, kappa_s=kappa_s, scale_radius=scale_radius)

@@ -10,6 +10,7 @@ def test__kappa_s_and_scale_radius__numpy_values():
         concentration=20.0,
         redshift_object=0.5,
         redshift_source=1.0,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     assert mp.kappa_s == pytest.approx(0.03545305365717094, 1.0e-8)

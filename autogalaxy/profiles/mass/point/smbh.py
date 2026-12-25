@@ -1,6 +1,9 @@
 import numpy as np
 from typing import Tuple
 
+from autogalaxy.cosmology.model import LensingCosmology
+from autogalaxy.profiles.mass.abstract.backend import xp_from
+from autogalaxy.profiles.mass.dark import mcr_util
 from autogalaxy.profiles.mass.point.point import PointMass
 
 
@@ -33,6 +36,7 @@ class SMBH(PointMass):
         mass: float = 1e10,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
     ):
         r"""
         Parameters
@@ -46,18 +50,17 @@ class SMBH(PointMass):
         redshift_source
             The redshift of the lensed source galaxy, used to compute
             :math:`\Sigma_{\rm crit}` and hence the Einstein radius.
+        cosmology
+            The cosmology used to convert the black hole's physical units to lensing units. If it is not input, that of the
+            `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
         """
-        from autogalaxy.cosmology.model import Planck15
-
-        cosmology = Planck15()
-
         self.mass = mass
 
-        critical_surface_density = (
-            cosmology.critical_surface_density_between_redshifts_from(
-                redshift_0=redshift_object,
-                redshift_1=redshift_source,
-            )
+        critical_surface_density = mcr_util.critical_surface_density_arcsec2_from(
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp_from(redshift_object, redshift_source, cosmology),
         )
         mass_angular = mass / critical_surface_density
         einstein_radius = (mass_angular / np.pi) ** 0.5
@@ -66,3 +69,4 @@ class SMBH(PointMass):
 
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
+        self.cosmology = cosmology

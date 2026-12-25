@@ -546,10 +546,18 @@ def _deflections(profile, points, backend):
         return np.asarray(profile.deflections_yx_2d_from(grid=grid, xp=jnp).array)
 
 
+def _profile_from(name, kwargs):
+    # The reference values of this profile are for the cosmology it used before it took one, without neutrinos.
+    if name == "dPIEMass":
+        kwargs = {**kwargs, "cosmology": ag.cosmo.FlatLambdaCDM(m_nu=0.0)}
+
+    return getattr(ag.mp, name)(**kwargs)
+
+
 @pytest.mark.parametrize("backend", _backends())
 @pytest.mark.parametrize("name, kwargs, point, rows", REFERENCE, ids=_ids(REFERENCE))
 def test__deflections_at_off_centre_singular_points(name, kwargs, point, rows, backend):
-    profile = getattr(ag.mp, name)(**kwargs)
+    profile = _profile_from(name, kwargs)
     points = _points_around(point) if len(rows) > 1 else [point]
 
     deflections = _deflections(profile, points, backend)
@@ -578,7 +586,7 @@ def _jacobian_function(name, keys):
         def deflections(grid_points, params):
             kwargs = dict(zip(keys, params))
             grid = ag.Grid2DIrregular(values=grid_points)
-            profile = getattr(ag.mp, name)(**kwargs)
+            profile = _profile_from(name, kwargs)
             return profile.deflections_yx_2d_from(grid=grid, xp=jnp).array
 
         _JACOBIAN_FUNCTIONS[(name, keys)] = jax.jit(jax.jacfwd(deflections))
