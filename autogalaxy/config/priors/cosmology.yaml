@@ -17,3 +17,37 @@ model.FlatLambdaCDM:
   Ob0:
     type: Constant
     value: 0.04897
+  sigma8:
+    type: Constant
+    value: 0.8102
+  ns:
+    type: Constant
+    value: 0.9665
+model.FlatwCDM:
+  H0:
+    type: Constant
+    value: 67.66
+  Om0:
+    type: Constant
+    value: 0.30966
+  Tcmb0:
+    type: Constant
+    value: 2.7255
+  Neff:
+    type: Constant
+    value: 3.046
+  m_nu:
+    type: Constant
+    value: 0.06
+  Ob0:
+    type: Constant
+    value: 0.04897
+  sigma8:
+    type: Constant
+    value: 0.8102
+  ns:
+    type: Constant
+    value: 0.9665
+  w0:
+    type: Constant
+    value: -1.0

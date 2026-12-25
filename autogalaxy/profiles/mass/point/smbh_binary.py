@@ -3,6 +3,7 @@ from typing import Tuple
 
 import autoarray as aa
 
+from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 from autogalaxy.profiles.mass.point.smbh import SMBH
 
@@ -45,6 +46,7 @@ class SMBHBinary(MassProfile):
         mass_ratio: float = 1.0,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
     ):
         r"""
         Parameters
@@ -64,6 +66,9 @@ class SMBHBinary(MassProfile):
             The redshift of the SMBH binary (lens plane).
         redshift_source
             The redshift of the lensed source galaxy.
+        cosmology
+            The cosmology used to convert the black holes' physical units to lensing units. If it is not input, that of the
+            `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
         """
 
         self.separation = separation
@@ -72,6 +77,7 @@ class SMBHBinary(MassProfile):
         self.mass_ratio = mass_ratio
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
+        self.cosmology = cosmology
 
         x_0 = centre[1] + (self.separation / 2.0) * np.cos(self.angle_binary_radians)
         y_0 = centre[0] + (self.separation / 2.0) * np.sin(self.angle_binary_radians)
@@ -86,6 +92,7 @@ class SMBHBinary(MassProfile):
             mass=mass_0,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
+            cosmology=cosmology,
         )
 
         x_1 = centre[1] + (self.separation / 2.0) * np.cos(
@@ -102,6 +109,7 @@ class SMBHBinary(MassProfile):
             mass=mass_1,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
+            cosmology=cosmology,
         )
 
         super().__init__(centre=centre, ell_comps=(0.0, 0.0))

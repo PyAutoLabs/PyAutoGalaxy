@@ -3,15 +3,24 @@ JAX-compatible cosmology models for gravitational lensing calculations.
 
 This module provides `LensingCosmology`, an abstract mixin that adds lensing-specific convenience methods
 (arcsec/kpc conversions, critical surface densities, scaling factors) on top of any flat ΛCDM cosmology, and
-`FlatLambdaCDM`, a concrete JAX-compatible implementation of a flat Lambda-CDM cosmology.
+`FlatLambdaCDM`, a concrete JAX-compatible implementation of a flat Lambda-CDM cosmology. `FlatwCDM` also has a dark
+energy equation of state, and `Planck18` and `Planck15` are `FlatLambdaCDM` with the parameters of those papers.
 
-The default cosmology used throughout **PyAutoGalaxy** and **PyAutoLens** is `Planck15`, a `FlatLambdaCDM`
-subclass initialized with Planck 2015 parameter values.
+Every object which needs a cosmology and is not given one uses that of `default_cosmology`, which is `Planck18`. It is
+the one place the default is set.
 
 All methods accept an `xp` keyword argument (defaulting to `numpy`) so they can be traced by JAX when
 automatic differentiation or GPU acceleration is required.
 """
+from functools import lru_cache
+from typing import Union
+
 import numpy as np
+
+# The type of the parameters of the named cosmologies (e.g. `Planck18`). An `af.Model` reads the default of a `float`
+# argument from the prior configs, where a subclass without an entry inherits that of its parent, so the parameters of
+# `Planck15` would silently become those of `FlatLambdaCDM`. For any other type it uses the default of the constructor.
+_Preset = Union[float, int]
 
 
 class LensingCosmology:
@@ -30,7 +39,7 @@ class LensingCosmology:
       dispersion from Einstein radius.
     - Background cosmology: cosmic average density, critical density.
 
-    This class is inherited by `FlatLambdaCDM` (and therefore `Planck15`).  It does not define the background
+    This class is inherited by `FlatLambdaCDM` (and therefore `Planck18`).  It does not define the background
     expansion function `E(z)` or `angular_diameter_distance_kpc_z1z2` — those are implemented by the concrete
     subclass.
     """
@@ -288,23 +297,16 @@ class LensingCosmology:
             redshift_0=redshift_0, redshift_1=redshift_1, xp=xp
         )
 
-        # kpc -> m
-        kpc_to_m = xp.asarray(3.085677581491367e19)
-        D_l = D_l_kpc * kpc_to_m
-        D_s = D_s_kpc * kpc_to_m
-        D_ls = D_ls_kpc * kpc_to_m
+        # c^2 / (4 pi G) in Msun / kpc. The constants are combined as Python floats, because in SI units the
+        # intermediate values overflow single precision.
+        kpc_to_m = 3.085677581491367e19
+        c = 299792458.0  # m/s
+        G = 6.67430e-11  # m^3/(kg s^2)
+        Msun = 1.98847e30  # kg
 
-        # SI constants
-        c = xp.asarray(299792458.0)  # m/s
-        G = xp.asarray(6.67430e-11)  # m^3/(kg s^2)
-        Msun = xp.asarray(1.98847e30)  # kg
+        prefactor = xp.asarray((c * c) / (4.0 * np.pi * G) * kpc_to_m / Msun)
 
-        # Sigma_crit in kg / m^2
-        prefac = (c * c) / (xp.asarray(4.0) * xp.pi * G)
-        sigma_SI = prefac * D_s / (D_l * D_ls)
-
-        # kg/m^2 -> Msun/kpc^2
-        sigma = sigma_SI * (kpc_to_m * kpc_to_m) / Msun
+        sigma = prefactor * D_s_kpc / (D_l_kpc * D_ls_kpc)
 
         return xp.where(D_ls_kpc == xp.asarray(0.0), xp.asarray(np.inf), sigma)
 
@@ -431,6 +433,59 @@ class LensingCosmology:
         return sigma_v
 
 
+def _simpson_1d(y, x):
+    """
+    Composite Simpson's rule on an evenly spaced 1D grid of an odd number of samples.
+    """
+    h = (x[-1] - x[0]) / (x.shape[0] - 1)
+
+    return (h / 3.0) * (y[0] + y[-1] + 4.0 * y[1:-1:2].sum() + 2.0 * y[2:-1:2].sum())
+
+
+def _expansion_from(z, densities, xp=np):
+    """
+    The dimensionless Hubble parameter E(z) = H(z) / H0 of a flat universe.
+
+    Parameters
+    ----------
+    z
+        The redshift.
+    densities
+        The `(Om_total, Or0, Ode0, w0)` of `FlatLambdaCDM._densities_from`.
+    """
+    Om_total, Or0, Ode0, w0 = densities
+    zp1 = 1.0 + z
+
+    return xp.sqrt(
+        Om_total * zp1**3 + Or0 * zp1**4 + Ode0 * zp1 ** (3.0 * (1.0 + w0))
+    )
+
+
+def _angular_diameter_distance_kpc_from(z1, z2, n_steps, H0, densities, xp=np):
+    z1 = xp.asarray(z1)
+    z2 = xp.asarray(z2)
+
+    z_grid = xp.linspace(z1, z2, n_steps)
+    integral = _simpson_1d(1.0 / _expansion_from(z_grid, densities, xp=xp), z_grid)
+
+    comoving_distance_mpc = (299792.458 / H0) * integral
+    distance_kpc = comoving_distance_mpc / (1.0 + z2) * 1.0e3
+
+    return xp.where(z1 == z2, 0.0, distance_kpc)
+
+
+@lru_cache(maxsize=4096)
+def _angular_diameter_distance_kpc_cached_from(z1, z2, n_steps, H0, densities):
+    """
+    The NumPy distance, cached by the redshifts and by every parameter which sets it. A cosmology whose parameters are
+    changed after it is made therefore never reads a distance of its old parameters, and separate cosmologies of equal
+    parameters share their distances.
+    """
+    return float(
+        _angular_diameter_distance_kpc_from(z1, z2, n_steps, H0, densities)
+    )
+
+
 class FlatLambdaCDM(LensingCosmology):
     def __init__(
         self,
@@ -438,8 +493,10 @@ class FlatLambdaCDM(LensingCosmology):
         Om0: float = 0.30966,
         Tcmb0: float = 2.7255,
         Neff: float = 3.046,
-        m_nu: float = 0.0,
+        m_nu: float = 0.06,
         Ob0: float = 0.04897,
+        sigma8: float = 0.8102,
+        ns: float = 0.9665,
     ):
         """
         A JAX-compatible implementation of the FlatLambdaCDM cosmology model, which allows it to be used for
@@ -452,20 +509,29 @@ class FlatLambdaCDM(LensingCosmology):
         The class inherits from `LensingCosmology`, which provides additional functionality for calculating
         lensing specific quantities in the cosmology.
 
+        Every parameter which is not input has its `Planck18` value, including the neutrino mass: input `m_nu=0.0` for
+        a universe without massive neutrinos.
+
         Parameters
         ----------
         H0
             The Hubble constant at z=0.
         Om0
-            The total matter density at z=0.
+            The density of baryons and cold dark matter at z=0, which does not include that of the massive neutrinos.
         Tcmb0
             The CMB temperature at z=0.
         Neff
             The effective number of neutrinos.
         m_nu
-            The sum of the neutrino masses.
+            The sum of the neutrino masses in eV, all of which is in one massive species. A list gives the mass of each
+            species instead. This differs from astropy, where a single value is the mass of every species.
         Ob0
-            The baryon density at z=0.
+            The baryon density at z=0. Only the mass-concentration relations and halo mass functions depend on it.
+        sigma8
+            The amplitude of the matter power spectrum on scales of 8 Mpc/h at z=0. As `Ob0`, distances do not depend
+            on it.
+        ns
+            The spectral index of the primordial power spectrum. As `Ob0`, distances do not depend on it.
         """
         self.H0 = H0
         self.Om0 = Om0
@@ -473,81 +539,57 @@ class FlatLambdaCDM(LensingCosmology):
         self.Neff = Neff
         self.m_nu = m_nu
         self.Ob0 = Ob0
+        self.sigma8 = sigma8
+        self.ns = ns
 
         # Make ΛCDM a special case of wCDM
         self.w0 = -1.0
 
-    @staticmethod
-    def _simpson_1d(y, x, xp=np):
+    @property
+    def h(self) -> float:
         """
-        Composite Simpson's rule on a 1D grid.
-
-        Requirements:
-        - x is 1D, evenly spaced
-        - len(x) is odd  (i.e. number of intervals is even)
-
-        Works with numpy or jax.numpy passed as xp.
+        The Hubble constant in units of 100 km/s/Mpc.
         """
-        n = x.shape[0]
-        if (n % 2) == 0:
-            raise ValueError(
-                "Simpson's rule requires an odd number of samples (even number of intervals)."
-            )
+        return self.H0 / 100.0
 
-        h = (x[-1] - x[0]) / (n - 1)
-
-        # y0 + yN
-        s = y[0] + y[-1]
-
-        # 4 * sum of odd indices
-        s = s + 4.0 * xp.sum(y[1:-1:2])
-
-        # 2 * sum of even indices (excluding endpoints)
-        s = s + 2.0 * xp.sum(y[2:-1:2])
-
-        return (h / 3.0) * s
-
-    def _m_nu_sum_eV(self, xp=np):
-        m = xp.asarray(getattr(self, "m_nu", 0.0))
-        if getattr(m, "ndim", 0) == 0:
-            # scalar means per-species mass (astropy convention)
-            n = int(np.floor(float(getattr(self, "Neff", 3.046))))
-            return m * xp.asarray(float(n))
-        return xp.sum(m)
-
-    def _radiation_and_massive_nu_densities(self, h, xp=np):
+    def _neutrino_mass_and_massive_species_from(self, xp=np):
         """
-        Returns (Or0, Onu_m0) where:
-        - Or0 is photons + *massless* neutrino radiation (dimensionless today)
-        - Onu_m0 is massive neutrino density today treated as matter-like (dimensionless today)
-
-        Uses a simple split: N_eff_massless = Neff - n_massive.
+        The sum of the neutrino masses in eV and the number of species which have mass.
         """
-        Tcmb = xp.asarray(self.Tcmb0)
-        Ogamma_h2 = xp.asarray(2.469e-5) * (Tcmb / xp.asarray(2.7255)) ** 4
-        Ogamma0 = Ogamma_h2 / (h * h)
+        if isinstance(self.m_nu, (list, tuple, np.ndarray)):
+            m_nu = xp.asarray(self.m_nu)
+            return xp.sum(m_nu), xp.sum(m_nu > 0.0)
 
-        # Massive neutrinos: Omega_nu h^2 ≈ sum(m_nu)/93.14 eV
-        m_nu = getattr(self, "m_nu", 0.0)
-        m_arr = xp.asarray(m_nu)
-        if getattr(m_arr, "ndim", 0) == 0:
-            # interpret scalar as total sum (your current convention)
-            m_sum = m_arr
-            n_massive = xp.asarray(1.0) if m_arr > 0 else xp.asarray(0.0)
-        else:
-            m_sum = xp.sum(m_arr)
-            n_massive = xp.sum(m_arr > xp.asarray(0.0))
+        return self.m_nu, xp.where(xp.asarray(self.m_nu) > 0.0, 1.0, 0.0)
 
-        Onu_m_h2 = m_sum / xp.asarray(93.14)
-        Onu_m0 = Onu_m_h2 / (h * h)
+    def Om0_total_from(self, xp=np):
+        """
+        The total matter density at z=0, including the massive neutrinos.
 
-        # Only the *massless* share of Neff contributes as radiation if we're separately adding massive nu matter
-        Neff = xp.asarray(self.Neff)
-        Neff_massless = xp.maximum(Neff - n_massive, xp.asarray(0.0))
-        Onu_rad0 = Ogamma0 * xp.asarray(0.2271) * Neff_massless
+        This is the matter density of the halo mass functions and mass-concentration relations, and of packages (e.g.
+        colossus) which do not separate the neutrinos.
+        """
+        m_nu, _ = self._neutrino_mass_and_massive_species_from(xp=xp)
 
-        Or0 = Ogamma0 + Onu_rad0
-        return Or0, Onu_m0
+        return self.Om0 + m_nu / 93.14 / self.h**2
+
+    def _densities_from(self, xp=np):
+        """
+        The densities at z=0 which set the expansion of the universe, and the dark energy equation of state:
+        `(Om_total, Or0, Ode0, w0)`.
+
+        The massive neutrinos are approximated as matter. Their species are removed from `Neff`, the rest of which is
+        radiation. The dark energy density follows from the universe being flat.
+        """
+        _, massive_species = self._neutrino_mass_and_massive_species_from(xp=xp)
+
+        Om_total = self.Om0_total_from(xp=xp)
+
+        Ogamma0 = 2.469e-5 * (self.Tcmb0 / 2.7255) ** 4 / self.h**2
+        Neff_massless = xp.maximum(xp.asarray(self.Neff) - massive_species, 0.0)
+        Or0 = Ogamma0 * (1.0 + 0.2271 * Neff_massless)
+
+        return Om_total, Or0, 1.0 - Om_total - Or0, self.w0
 
     def angular_diameter_distance_kpc_z1z2(
         self,
@@ -569,90 +611,29 @@ class FlatLambdaCDM(LensingCosmology):
         - Flat universe: Omega_k = 0
         - Dark energy equation of state constant w0
 
-        Results are cached keyed on (z1, z2, n_steps) to avoid redundant
-        Simpson integrations for repeated redshift pairs. Cache is only used
-        on the NumPy path — JAX abstract tracers cannot be converted to float
-        and JAX handles its own caching via JIT compilation.
+        The NumPy values are cached (see `_angular_diameter_distance_kpc_cached_from`). JAX does its own caching via
+        JIT compilation.
         """
-        if xp is np:
-            cache = getattr(self, "_dist_cache", None)
-            if cache is None:
-                cache = {}
-                self._dist_cache = cache
-            key = (float(z1), float(z2), n_steps)
-            if key in cache:
-                return cache[key]
-
         # Ensure odd number of samples for Simpson (safe: n_steps is a Python int)
         if (n_steps % 2) == 0:
             n_steps += 1
 
-        z1a = xp.asarray(z1)
-        z2a = xp.asarray(z2)
-        same = z1a == z2a
-
-        c_km_s = xp.asarray(299792.458)
-
-        H0 = xp.asarray(self.H0)
-        h = H0 / xp.asarray(100.0)
-
-        Om0 = xp.asarray(self.Om0)
-        w0 = xp.asarray(self.w0)
-
-        # ---- photons ----
-        Tcmb = xp.asarray(getattr(self, "Tcmb0", 0.0))
-        Ogamma_h2 = xp.asarray(2.469e-5) * (Tcmb / xp.asarray(2.7255)) ** 4
-        Ogamma0 = Ogamma_h2 / (h * h)
-
-        # ---- massive neutrinos (approx matter-like today) ----
-        m_nu_sum = self._m_nu_sum_eV(xp=xp)
-        Onu_m_h2 = m_nu_sum / xp.asarray(93.14)
-        Onu_m0 = Onu_m_h2 / (h * h)
-
-        # ---- massless neutrino radiation via Neff (avoid double-counting) ----
-        Neff = xp.asarray(getattr(self, "Neff", 0.0))
-
-        m_nu = getattr(self, "m_nu", 0.0)
-        m_arr = xp.asarray(m_nu)
-
-        if getattr(m_arr, "ndim", 0) == 0:
-            n_massive = xp.where(
-                m_arr > xp.asarray(0.0), xp.asarray(1.0), xp.asarray(0.0)
-            )
-        else:
-            n_massive = xp.sum(m_arr > xp.asarray(0.0))
-
-        Neff_massless = xp.maximum(Neff - n_massive, xp.asarray(0.0))
-
-        Onu_rad0 = Ogamma0 * xp.asarray(0.2271) * Neff_massless
-        Or0 = Ogamma0 + Onu_rad0
-
-        # ---- flatness: Omega_de ----
-        Ode0 = xp.asarray(1.0) - Om0 - Or0 - Onu_m0
-
-        def E_local(z):
-            zp1 = xp.asarray(1.0) + z
-            return xp.sqrt(
-                (Om0 + Onu_m0) * zp1**3
-                + Or0 * zp1**4
-                + Ode0 * zp1 ** (xp.asarray(3.0) * (xp.asarray(1.0) + w0))
-            )
-
-        z_grid = xp.linspace(z1a, z2a, n_steps)
-        integrand = xp.asarray(1.0) / E_local(z_grid)
-
-        integral = self._simpson_1d(integrand, z_grid, xp=xp)
-
-        Dc_Mpc = (c_km_s / H0) * integral
-        Da_Mpc = Dc_Mpc / (xp.asarray(1.0) + z2a)
-        Da_kpc = Da_Mpc * xp.asarray(1.0e3)
-
-        result = xp.where(same, xp.asarray(0.0), Da_kpc)
+        densities = self._densities_from(xp=xp)
 
         if xp is np:
-            self._dist_cache[key] = result
+            return np.float64(
+                _angular_diameter_distance_kpc_cached_from(
+                    float(z1),
+                    float(z2),
+                    n_steps,
+                    float(self.H0),
+                    tuple(float(density) for density in densities),
+                )
+            )
 
-        return result
+        return _angular_diameter_distance_kpc_from(
+            z1, z2, n_steps, self.H0, densities, xp=xp
+        )
 
     def E(self, z: float, xp=np):
         """
@@ -660,64 +641,9 @@ class FlatLambdaCDM(LensingCosmology):
 
         JAX/NumPy compatible via `xp` (pass `jax.numpy` as xp).
 
-        Components:
-        - Photons: Omega_gamma from Tcmb0
-        - Neutrinos:
-            * massive part from m_nu (approx matter-like today)
-            * massless part from Neff, but we subtract the number of massive species to avoid double-counting
-        - Dark energy: constant w0, with Omega_de set by flatness
+        Its photons, neutrinos and dark energy are described in `_densities_from`.
         """
-
-        z = xp.asarray(z)
-
-        H0 = xp.asarray(self.H0)
-        h = H0 / xp.asarray(100.0)
-
-        Om0 = xp.asarray(self.Om0)
-        w0 = xp.asarray(getattr(self, "w0", -1.0))
-
-        # ---- photons ----
-        Tcmb = xp.asarray(getattr(self, "Tcmb0", 0.0))
-        Ogamma_h2 = xp.asarray(2.469e-5) * (Tcmb / xp.asarray(2.7255)) ** 4
-        Ogamma0 = Ogamma_h2 / (h * h)
-
-        # ---- massive neutrinos (approx matter-like today) ----
-        # NOTE: _m_nu_sum_eV should follow YOUR convention (scalar=total, list=sum, etc.)
-        m_nu_sum = self._m_nu_sum_eV(xp=xp)
-        Onu_m_h2 = m_nu_sum / xp.asarray(93.14)
-        Onu_m0 = Onu_m_h2 / (h * h)
-
-        # ---- massless neutrino radiation via Neff (avoid double-counting) ----
-        # Approx: subtract number of massive species from Neff
-        Neff = xp.asarray(getattr(self, "Neff", 0.0))
-
-        m_nu = getattr(self, "m_nu", 0.0)
-        m_arr = xp.asarray(m_nu)
-
-        if getattr(m_arr, "ndim", 0) == 0:
-            n_massive = xp.where(
-                m_arr > xp.asarray(0.0), xp.asarray(1.0), xp.asarray(0.0)
-            )
-        else:
-            n_massive = xp.sum(m_arr > xp.asarray(0.0))
-
-        Neff_massless = xp.maximum(Neff - n_massive, xp.asarray(0.0))
-
-        Onu_rad0 = Ogamma0 * xp.asarray(0.2271) * Neff_massless
-        Or0 = Ogamma0 + Onu_rad0
-
-        # ---- flatness: Omega_de ----
-        Ode0 = xp.asarray(1.0) - Om0 - Or0 - Onu_m0
-
-        zp1 = xp.asarray(1.0) + z
-
-        Ez2 = (
-            (Om0 + Onu_m0) * zp1**3
-            + Or0 * zp1**4
-            + Ode0 * zp1 ** (xp.asarray(3.0) * (xp.asarray(1.0) + w0))
-        )
-
-        return xp.sqrt(Ez2)
+        return _expansion_from(xp.asarray(z), self._densities_from(xp=xp), xp=xp)
 
     def Om(self, z: float, xp=np):
         """
@@ -735,30 +661,196 @@ class FlatLambdaCDM(LensingCosmology):
         return xp.asarray(self.Om0) * zp1**3 / (Ez * Ez)
 
 
-class Planck15(FlatLambdaCDM):
-    """
-    The Planck 2015 flat ΛCDM cosmology.
+class FlatwCDM(FlatLambdaCDM):
+    def __init__(
+        self,
+        H0: float = 67.66,
+        Om0: float = 0.30966,
+        w0: float = -1.0,
+        Tcmb0: float = 2.7255,
+        Neff: float = 3.046,
+        m_nu: float = 0.06,
+        Ob0: float = 0.04897,
+        sigma8: float = 0.8102,
+        ns: float = 0.9665,
+    ):
+        """
+        A flat universe whose dark energy has the constant equation of state `w0`, which is `FlatLambdaCDM` for -1.
 
-    This is the default cosmology used throughout **PyAutoGalaxy** and **PyAutoLens**.  It is initialized with
-    the best-fit parameters from Planck Collaboration XIII (2016):
+        The mass-concentration relation `Ludlow16` assumes a cosmological constant, so it does not depend on `w0`.
 
-    - H₀  = 67.74 km/s/Mpc
-    - Ω_m = 0.3075
-    - T_CMB = 2.7255 K
-    - N_eff = 3.046
-    - m_ν = [0, 0, 0.06] eV (sum = 0.06 eV)
-    - Ω_b = 0.0486
-
-    These values match the `astropy.cosmology.Planck15` cosmology object.
-    """
-
-    def __init__(self):
-
+        Parameters
+        ----------
+        H0
+            The Hubble constant at z=0.
+        Om0
+            The density of baryons and cold dark matter at z=0, which does not include that of the massive neutrinos.
+        w0
+            The ratio of the pressure of the dark energy to its density.
+        Tcmb0
+            The CMB temperature at z=0.
+        Neff
+            The effective number of neutrinos.
+        m_nu
+            The sum of the neutrino masses in eV (see `FlatLambdaCDM`).
+        Ob0
+            The baryon density at z=0.
+        sigma8
+            The amplitude of the matter power spectrum on scales of 8 Mpc/h at z=0.
+        ns
+            The spectral index of the primordial power spectrum.
+        """
         super().__init__(
-            H0=67.74,
-            Om0=0.3075,
-            Tcmb0=2.7255,
-            Neff=3.046,
-            m_nu=[0.0, 0.0, 0.06],
-            Ob0=0.0486,
+            H0=H0,
+            Om0=Om0,
+            Tcmb0=Tcmb0,
+            Neff=Neff,
+            m_nu=m_nu,
+            Ob0=Ob0,
+            sigma8=sigma8,
+            ns=ns,
         )
+
+        self.w0 = w0
+
+
+class Planck18(FlatLambdaCDM):
+    def __init__(
+        self,
+        H0: _Preset = 67.66,
+        Om0: _Preset = 0.30966,
+        Tcmb0: _Preset = 2.7255,
+        Neff: _Preset = 3.046,
+        m_nu: _Preset = 0.06,
+        Ob0: _Preset = 0.04897,
+        sigma8: _Preset = 0.8102,
+        ns: _Preset = 0.9665,
+    ):
+        """
+        The Planck 2018 flat ΛCDM cosmology, the default of **PyAutoGalaxy** and **PyAutoLens**.
+
+        The parameters are those of Planck Collaboration VI (2020), Table 2 (TT, TE, EE + lowE + lensing + BAO), and
+        match the `astropy.cosmology.Planck18` cosmology object. Any of them can be replaced, or made a free parameter
+        of a model. They are described in `FlatLambdaCDM`.
+        """
+        super().__init__(
+            H0=H0,
+            Om0=Om0,
+            Tcmb0=Tcmb0,
+            Neff=Neff,
+            m_nu=m_nu,
+            Ob0=Ob0,
+            sigma8=sigma8,
+            ns=ns,
+        )
+
+
+class Planck15(FlatLambdaCDM):
+    def __init__(
+        self,
+        H0: _Preset = 67.74,
+        Om0: _Preset = 0.3075,
+        Tcmb0: _Preset = 2.7255,
+        Neff: _Preset = 3.046,
+        m_nu: _Preset = 0.06,
+        Ob0: _Preset = 0.0486,
+        sigma8: _Preset = 0.8159,
+        ns: _Preset = 0.9667,
+    ):
+        """
+        The Planck 2015 flat ΛCDM cosmology, the default of **PyAutoGalaxy** and **PyAutoLens** before `Planck18`.
+
+        The parameters are those of Planck Collaboration XIII (2016), Table 4 (TT, TE, EE + lowP + lensing + ext), and
+        match the `astropy.cosmology.Planck15` cosmology object. Any of them can be replaced, or made a free parameter
+        of a model. They are described in `FlatLambdaCDM`.
+        """
+        super().__init__(
+            H0=H0,
+            Om0=Om0,
+            Tcmb0=Tcmb0,
+            Neff=Neff,
+            m_nu=m_nu,
+            Ob0=Ob0,
+            sigma8=sigma8,
+            ns=ns,
+        )
+
+
+def default_cosmology() -> LensingCosmology:
+    """
+    The cosmology of every object which needs one and is not given one.
+
+    It is made anew on every call, so changing the parameters of one object's cosmology does not change another's.
+    """
+    return Planck18()
+
+
+@lru_cache(maxsize=None)
+def _has_same_methods(cls_0, cls_1) -> bool:
+    """
+    Whether neither of two cosmology classes overrides a method of the other. `Planck18` does not differ from
+    `FlatLambdaCDM`.
+    """
+
+    def methods_from(cls):
+        attributes = {
+            name: getattr(cls, name) for name in dir(cls) if not name.startswith("__")
+        }
+        return {
+            name: value
+            for name, value in attributes.items()
+            if callable(value) or isinstance(value, property)
+        }
+
+    methods_0 = methods_from(cls_0)
+    methods_1 = methods_from(cls_1)
+
+    return all(
+        methods_0[name] is methods_1[name] for name in methods_0.keys() & methods_1
+    )
+
+
+def is_same_cosmology(cosmology_0: LensingCosmology, cosmology_1: LensingCosmology):
+    """
+    Whether two cosmologies give the same distances and densities: they have equal parameters and compute them with
+    the same methods, whatever their classes are called.
+
+    It is False if a parameter is traced by JAX, whose value is not known, unless they are the same object.
+    """
+    if cosmology_0 is cosmology_1:
+        return True
+
+    def parameters_from(cosmology):
+        return {
+            name: value
+            for name, value in vars(cosmology).items()
+            if not name.startswith("_") and name not in ("id", "label", "cls")
+        }
+
+    parameters_0 = parameters_from(cosmology_0)
+    parameters_1 = parameters_from(cosmology_1)
+
+    if parameters_0.keys() != parameters_1.keys() or is_traced(
+        cosmology_0, cosmology_1
+    ):
+        return False
+
+    return _has_same_methods(type(cosmology_0), type(cosmology_1)) and all(
+        np.array_equal(value, parameters_1[name])
+        for name, value in parameters_0.items()
+    )
+
+
+def is_traced(*cosmologies) -> bool:
+    """
+    Whether any parameter of the cosmologies is being traced by JAX, for example because it is free in a model.
+    """
+    import sys
+
+    jax = sys.modules.get("jax")
+
+    return jax is not None and any(
+        isinstance(value, jax.core.Tracer)
+        for cosmology in cosmologies
+        for value in vars(cosmology).values()
+    )

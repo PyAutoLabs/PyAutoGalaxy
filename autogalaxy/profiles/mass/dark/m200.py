@@ -1,5 +1,7 @@
+import inspect
 from typing import Tuple, Union
 
+from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark import mcr_util
 from autogalaxy.profiles.mass.dark.cnfw import cNFW, cNFWSph
@@ -13,7 +15,9 @@ from autogalaxy.profiles.mass.dark.yang24 import YangSIDMSph
 from autogalaxy.profiles.mass.dark.yang24_mcr import sidm_native_and_diagnostics_from
 
 
-def concentration_and_xp_from(mass_at_200, c200, redshift_object, *values):
+def concentration_and_xp_from(
+    mass_at_200, c200, redshift_object, *values, cosmology=None
+):
     """
     The concentration of a halo whose `c200` is a number, a mass-concentration relation or None (the
     `Ludlow16` relation without scatter), and the array module to compute the halo with.
@@ -28,18 +32,26 @@ def concentration_and_xp_from(mass_at_200, c200, redshift_object, *values):
         The redshift of the halo.
     values
         The other parameters of the halo, any of which can be the one that JAX traces.
+    cosmology
+        The cosmology of the relation.
     """
     if c200 is None:
         c200 = Ludlow16()
 
     if not isinstance(c200, ConcentrationRelation):
-        return c200, xp_from(mass_at_200, c200, redshift_object, *values)
+        return c200, xp_from(mass_at_200, c200, redshift_object, *values, cosmology)
 
-    xp = xp_from(mass_at_200, redshift_object, *vars(c200).values(), *values)
+    xp = xp_from(mass_at_200, redshift_object, *vars(c200).values(), *values, cosmology)
+
+    # A relation defined outside PyAutoGalaxy may not depend on the cosmology.
+    if "cosmology" in inspect.signature(c200.concentration_from).parameters:
+        kwargs = {"cosmology": cosmology}
+    else:
+        kwargs = {}
 
     return (
         c200.concentration_from(
-            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
+            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp, **kwargs
         ),
         xp,
     )
@@ -50,6 +62,7 @@ def _nfw_native_from(
     c200: Union[float, ConcentrationRelation, None] = None,
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The NFW `kappa_s` and `scale_radius` of a halo of mass `mass_at_200` and concentration `c200`.
@@ -66,16 +79,26 @@ def _nfw_native_from(
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
         The redshift of the source, used to compute the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     concentration, xp = concentration_and_xp_from(
-        mass_at_200, c200, redshift_object, redshift_source
+        mass_at_200,
+        c200,
+        redshift_object,
+        redshift_source,
+        cosmology=cosmology,
     )
 
     kappa_s, scale_radius, _ = mcr_util.kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
         concentration=concentration,
         lensing_units=mcr_util.lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
         ),
         xp=xp,
     )
@@ -89,6 +112,7 @@ def _gnfw_native_from(
     inner_slope: float = 1.0,
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The gNFW `kappa_s`, `inner_slope` and `scale_radius` of a halo of mass `mass_at_200` and
@@ -108,16 +132,27 @@ def _gnfw_native_from(
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
         The redshift of the source, used to compute the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     concentration, xp = concentration_and_xp_from(
-        mass_at_200, c200, redshift_object, redshift_source, inner_slope
+        mass_at_200,
+        c200,
+        redshift_object,
+        redshift_source,
+        inner_slope,
+        cosmology=cosmology,
     )
 
     kappa_s, scale_radius, _ = mcr_util.kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
         concentration=concentration,
         lensing_units=mcr_util.lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
         ),
         inner_slope=inner_slope,
         xp=xp,
@@ -136,6 +171,7 @@ def _cnfw_native_from(
     f_c: float = 0.01,
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The cored NFW `kappa_s`, `scale_radius` and `core_radius` of a halo of mass `mass_at_200` and
@@ -155,16 +191,27 @@ def _cnfw_native_from(
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
         The redshift of the source, used to compute the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     concentration, xp = concentration_and_xp_from(
-        mass_at_200, c200, redshift_object, redshift_source, f_c
+        mass_at_200,
+        c200,
+        redshift_object,
+        redshift_source,
+        f_c,
+        cosmology=cosmology,
     )
 
     kappa_s, scale_radius, _ = mcr_util.kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
         concentration=concentration,
         lensing_units=mcr_util.lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
         ),
         f_c=f_c,
         xp=xp,
@@ -183,6 +230,7 @@ def _nfw_truncated_native_from(
     truncation_factor: float = 2.0,
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The truncated NFW `kappa_s`, `scale_radius` and `truncation_radius` of a halo which had the mass
@@ -202,12 +250,23 @@ def _nfw_truncated_native_from(
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
         The redshift of the source, used to compute the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     concentration, xp = concentration_and_xp_from(
-        mass_at_200, c200, redshift_object, redshift_source, truncation_factor
+        mass_at_200,
+        c200,
+        redshift_object,
+        redshift_source,
+        truncation_factor,
+        cosmology=cosmology,
     )
     lensing_units = mcr_util.lensing_units_from(
-        redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+        redshift_object=redshift_object,
+        redshift_source=redshift_source,
+        cosmology=cosmology,
+        xp=xp,
     )
 
     kappa_s, scale_radius, radius_at_200 = (
@@ -234,6 +293,7 @@ def _kaplinghat_native_from(
     t_age: float = 10.0,
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The parameters of a `KaplinghatCoredNFWSph` halo of mass `mass_at_200` and concentration `c200`.
@@ -254,9 +314,18 @@ def _kaplinghat_native_from(
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
         The redshift of the source, used to compute the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     concentration, xp = concentration_and_xp_from(
-        mass_at_200, c200, redshift_object, redshift_source, sigma_over_m, t_age
+        mass_at_200,
+        c200,
+        redshift_object,
+        redshift_source,
+        sigma_over_m,
+        t_age,
+        cosmology=cosmology,
     )
 
     return sidm_native_from(
@@ -265,7 +334,10 @@ def _kaplinghat_native_from(
         sigma_over_m=sigma_over_m,
         t_age=t_age,
         lensing_units=mcr_util.lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
         ),
         xp=xp,
     )
@@ -369,6 +441,7 @@ class YangSIDMM200Sph(YangSIDMSph):
         t_age: float = 10.0,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
     ):
         """
         The spherical self-interacting dark matter halo of :class:`YangSIDMSph`, set by its mass M200,
@@ -399,6 +472,9 @@ class YangSIDMM200Sph(YangSIDMSph):
             The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
         redshift_source
             The redshift of the source, used to compute the critical surface density.
+        cosmology
+            The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+            `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
         """
         self.mass_at_200 = mass_at_200
         self.c200 = c200
@@ -408,6 +484,7 @@ class YangSIDMM200Sph(YangSIDMSph):
         self.t_age = t_age
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
+        self.cosmology = cosmology
 
         concentration, xp = concentration_and_xp_from(
             mass_at_200,
@@ -418,6 +495,7 @@ class YangSIDMM200Sph(YangSIDMSph):
             velocity_exponent,
             velocity_ref,
             t_age,
+            cosmology=cosmology,
         )
 
         native, diagnostics = sidm_native_and_diagnostics_from(
@@ -428,7 +506,10 @@ class YangSIDMM200Sph(YangSIDMSph):
             velocity_ref=velocity_ref,
             t_age=t_age,
             lensing_units=mcr_util.lensing_units_from(
-                redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+                redshift_object=redshift_object,
+                redshift_source=redshift_source,
+                cosmology=cosmology,
+                xp=xp,
             ),
             xp=xp,
         )

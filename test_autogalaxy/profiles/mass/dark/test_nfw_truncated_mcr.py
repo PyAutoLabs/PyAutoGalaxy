@@ -17,6 +17,7 @@ def test__duffy__mass_and_concentration_consistent_with_normal_truncated_nfw():
         mass_at_200=1.0e9,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     mass_at_200_via_mass = mp.mass_at_200_solar_masses(
@@ -64,6 +65,7 @@ def test__ludlow__mass_and_concentration_consistent_with_normal_truncated_nfw__s
         mass_at_200=1.0e9,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     mass_at_200_via_mass = mp.mass_at_200_solar_masses(
@@ -109,6 +111,7 @@ def test__duffy__truncation_radius_is_twice_r200__tau_is_twice_concentration():
         mass_at_200=mass_at_200,
         redshift_object=redshift_object,
         redshift_source=1.0,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     # Duffy+2008 mass-concentration relation, as in mcr_util.kappa_s_and_scale_radius_for_duffy.
@@ -128,10 +131,14 @@ def test__ludlow__truncation_radius_is_twice_r200__tau_is_twice_concentration():
         mass_at_200=1.0e9,
         redshift_object=0.5,
         redshift_source=1.0,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     concentration = ludlow16_cosmology(
-        mass_at_200=1.0e9, redshift_object=0.5, redshift_source=1.0
+        mass_at_200=1.0e9,
+        redshift_object=0.5,
+        redshift_source=1.0,
+        cosmology=ag.cosmo.Planck15(),
     )[0]
 
     assert mp.tau == pytest.approx(2.0 * concentration, 1.0e-6)

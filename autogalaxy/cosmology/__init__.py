@@ -1,1 +1,9 @@
-from .model import FlatLambdaCDM, Planck15, LensingCosmology
+from .model import (
+    FlatLambdaCDM,
+    FlatwCDM,
+    LensingCosmology,
+    Planck15,
+    Planck18,
+    default_cosmology,
+    is_same_cosmology,
+)

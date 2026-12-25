@@ -472,7 +472,7 @@ def test__from_m200_concentration__centre_is_preserved():
 
 
 def test__from_m200_concentration__default_cosmology():
-    """from_m200_concentration with no cosmology argument uses Planck15."""
+    """from_m200_concentration with no cosmology argument uses that of default_cosmology."""
     nfw_default = ag.mp.NFWTruncatedSph.from_m200_concentration(
         m200_solar_mass=1e9, concentration=10.0, redshift_halo=0.5, redshift_source=1.0
     )
@@ -481,7 +481,7 @@ def test__from_m200_concentration__default_cosmology():
         concentration=10.0,
         redshift_halo=0.5,
         redshift_source=1.0,
-        cosmology=Planck15(),
+        cosmology=ag.cosmo.default_cosmology(),
     )
     assert nfw_default.kappa_s == pytest.approx(nfw_explicit.kappa_s, rel=1.0e-10)
 
@@ -540,7 +540,7 @@ def test__m200_concentration_from__round_trip_high_mass():
 
 
 def test__m200_concentration_from__default_cosmology():
-    """m200_concentration_from with no cosmology argument uses Planck15."""
+    """m200_concentration_from with no cosmology argument uses that of default_cosmology."""
     m200_default, c_default = ag.mp.NFWTruncatedSph.m200_concentration_from(
         kappa_s=0.005781,
         scale_radius=0.279092,
@@ -552,7 +552,7 @@ def test__m200_concentration_from__default_cosmology():
         scale_radius=0.279092,
         redshift_halo=0.5,
         redshift_source=1.0,
-        cosmology=Planck15(),
+        cosmology=ag.cosmo.default_cosmology(),
     )
     assert m200_default == pytest.approx(m200_explicit, rel=1.0e-10)
     assert c_default == pytest.approx(c_explicit, rel=1.0e-10)

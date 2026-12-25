@@ -1,5 +1,6 @@
 import numpy as np
 
+from autogalaxy.cosmology.model import default_cosmology
 from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark.concentration import Duffy08, Ludlow16
 
@@ -16,7 +17,7 @@ def lensing_units_from(redshift_object, redshift_source, cosmology=None, xp=np):
     redshift_source
         The redshift of the source.
     cosmology
-        The cosmology; `Planck15` if not given.
+        The cosmology; that of `default_cosmology` if not given.
     xp
         The array module (`numpy` or `jax.numpy`).
 
@@ -29,10 +30,7 @@ def lensing_units_from(redshift_object, redshift_source, cosmology=None, xp=np):
     kpc_per_arcsec
         The proper kpc per arcsecond at `redshift_object`.
     """
-    if cosmology is None:
-        from autogalaxy.cosmology.model import Planck15
-
-        cosmology = Planck15()
+    cosmology = cosmology or default_cosmology()
 
     critical_density = cosmology.critical_density(redshift_object, xp=xp)
     critical_surface_density = (
@@ -61,7 +59,7 @@ def critical_surface_density_arcsec2_from(
     redshift_source
         The redshift of the source.
     cosmology
-        The cosmology; `Planck15` if not given.
+        The cosmology; that of `default_cosmology` if not given.
     xp
         The array module (`numpy` or `jax.numpy`).
     """
@@ -75,17 +73,17 @@ def critical_surface_density_arcsec2_from(
     return critical_surface_density * kpc_per_arcsec**2
 
 
-def radius_at_200_arcsec_from(radius_at_200, redshift_object):
+def radius_at_200_arcsec_from(radius_at_200, redshift_object, cosmology=None):
     """
     Converts ``radius_at_200`` as returned by the ``kappa_s_and_scale_radius_for_*`` helpers (kpc)
-    into arcseconds, the unit of the ``scale_radius`` they return beside it, using the same
-    ``Planck15`` cosmology.
+    into arcseconds, the unit of the ``scale_radius`` they return beside it. The ``cosmology`` must be
+    the one given to the helper.
     """
-    from autogalaxy.cosmology.model import Planck15
+    cosmology = cosmology or default_cosmology()
 
-    xp = xp_from(radius_at_200, redshift_object)
+    xp = xp_from(radius_at_200, redshift_object, cosmology)
 
-    kpc_per_arcsec = Planck15().kpc_per_arcsec_from(redshift=redshift_object, xp=xp)
+    kpc_per_arcsec = cosmology.kpc_per_arcsec_from(redshift=redshift_object, xp=xp)
 
     return radius_at_200 / kpc_per_arcsec
 
@@ -281,7 +279,9 @@ def kappa_s_and_scale_radius_for_concentration(
     return kappa_s, scale_radius_kpc / kpc_per_arcsec, radius_at_200
 
 
-def kappa_s_and_scale_radius_for_duffy(mass_at_200, redshift_object, redshift_source):
+def kappa_s_and_scale_radius_for_duffy(
+    mass_at_200, redshift_object, redshift_source, cosmology=None
+):
     """
     Computes the AutoGalaxy NFW parameters (kappa_s, scale_radius) for an NFW halo of the given
     mass, enforcing the Duffy '08 mass-concentration relation.
@@ -291,34 +291,33 @@ def kappa_s_and_scale_radius_for_duffy(mass_at_200, redshift_object, redshift_so
     Returns ``(kappa_s, scale_radius, radius_at_200)`` with ``scale_radius`` in arcseconds and
     ``radius_at_200`` in kpc.
     """
-    xp = xp_from(mass_at_200, redshift_object, redshift_source)
+    xp = xp_from(mass_at_200, redshift_object, redshift_source, cosmology)
 
     return kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
         concentration=Duffy08().concentration_from(
-            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
+            mass_at_200=mass_at_200,
+            redshift_object=redshift_object,
+            xp=xp,
+            cosmology=cosmology,
         ),
         lensing_units=lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
         ),
         xp=xp,
     )
 
 
-def ludlow16_cosmology(mass_at_200, redshift_object, redshift_source, xp=np):
+def ludlow16_cosmology(
+    mass_at_200, redshift_object, redshift_source, xp=np, cosmology=None
+):
     """
     Ludlow et al. 2016 concentration plus the three cosmological quantities
     needed to convert it into AutoGalaxy NFW parameters
-    (``kappa_s``, ``scale_radius``).
-
-    The concentration is computed via ``ludlow16.ludlow16_concentration``
-    (a JAX-native port of ``colossus.halo.concentration.modelLudlow16``).
-    The cosmology quantities flow through the autogalaxy ``Planck15``
-    cosmology, which already supports both numpy and JAX via its own
-    ``xp`` parameter.
-
-    Mass is in Msun (physical) — colossus internally works in Msun/h, so
-    the conversion is applied here.
+    (``kappa_s``, ``scale_radius``), all for the same cosmology.
 
     Returns
     -------
@@ -330,36 +329,21 @@ def ludlow16_cosmology(mass_at_200, redshift_object, redshift_source, xp=np):
     kpc_per_arcsec : scalar xp array
         Angular-diameter scale at ``redshift_object``, in kpc / arcsec.
     """
-    from autogalaxy.cosmology.model import Planck15
-    from autogalaxy.profiles.mass.dark.ludlow16 import (
-        ludlow16_concentration,
-        PLANCK15_COSMOLOGY,
-    )
-
-    cosmology = Planck15()
-    h = PLANCK15_COSMOLOGY["h"]
-
-    concentration = ludlow16_concentration(
-        mass_at_200 * h,
-        redshift_object,
+    concentration = Ludlow16().concentration_from(
+        mass_at_200=mass_at_200,
+        redshift_object=redshift_object,
         xp=xp,
-        **PLANCK15_COSMOLOGY,
-    )
-
-    cosmic_average_density, critical_surface_density, kpc_per_arcsec = (
-        lensing_units_from(
-            redshift_object=redshift_object,
-            redshift_source=redshift_source,
-            cosmology=cosmology,
-            xp=xp,
-        )
+        cosmology=cosmology,
     )
 
     return (
         concentration,
-        cosmic_average_density,
-        critical_surface_density,
-        kpc_per_arcsec,
+        *lensing_units_from(
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
+        ),
     )
 
 
@@ -368,17 +352,26 @@ def kappa_s_and_scale_radius_for_ludlow(
     scatter_sigma,
     redshift_object,
     redshift_source,
+    cosmology=None,
 ):
 
-    xp = xp_from(mass_at_200, scatter_sigma, redshift_object, redshift_source)
+    xp = xp_from(
+        mass_at_200, scatter_sigma, redshift_object, redshift_source, cosmology
+    )
 
     return kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
         concentration=Ludlow16(scatter_sigma=scatter_sigma).concentration_from(
-            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
+            mass_at_200=mass_at_200,
+            redshift_object=redshift_object,
+            xp=xp,
+            cosmology=cosmology,
         ),
         lensing_units=lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
         ),
         xp=xp,
     )
@@ -390,6 +383,7 @@ def kappa_s_and_scale_radius_for_ludlow_gnfw(
     redshift_object,
     redshift_source,
     inner_slope,
+    cosmology=None,
 ):
     """
     Computes the AutoGalaxy gNFW parameters (kappa_s, scale_radius) for a gNFW halo of the given
@@ -412,16 +406,27 @@ def kappa_s_and_scale_radius_for_ludlow_gnfw(
     """
 
     xp = xp_from(
-        mass_at_200, scatter_sigma, redshift_object, redshift_source, inner_slope
+        mass_at_200,
+        scatter_sigma,
+        redshift_object,
+        redshift_source,
+        inner_slope,
+        cosmology,
     )
 
     return kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
         concentration=Ludlow16(scatter_sigma=scatter_sigma).concentration_from(
-            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
+            mass_at_200=mass_at_200,
+            redshift_object=redshift_object,
+            xp=xp,
+            cosmology=cosmology,
         ),
         lensing_units=lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
         ),
         inner_slope=inner_slope,
         xp=xp,
@@ -429,7 +434,7 @@ def kappa_s_and_scale_radius_for_ludlow_gnfw(
 
 
 def kappa_s_scale_radius_and_core_radius_for_ludlow(
-    mass_at_200, scatter_sigma, f_c, redshift_object, redshift_source
+    mass_at_200, scatter_sigma, f_c, redshift_object, redshift_source, cosmology=None
 ):
     """
     Computes the AutoGalaxy cNFW parameters (kappa_s, scale_radius, core_radius) for a cored NFW halo of
@@ -441,15 +446,23 @@ def kappa_s_scale_radius_and_core_radius_for_ludlow(
 
     f_c = core_radius / scale radius
     """
-    xp = xp_from(mass_at_200, scatter_sigma, f_c, redshift_object, redshift_source)
+    xp = xp_from(
+        mass_at_200, scatter_sigma, f_c, redshift_object, redshift_source, cosmology
+    )
 
     kappa_s, scale_radius, radius_at_200 = kappa_s_and_scale_radius_for_concentration(
         mass_at_200=mass_at_200,
         concentration=Ludlow16(scatter_sigma=scatter_sigma).concentration_from(
-            mass_at_200=mass_at_200, redshift_object=redshift_object, xp=xp
+            mass_at_200=mass_at_200,
+            redshift_object=redshift_object,
+            xp=xp,
+            cosmology=cosmology,
         ),
         lensing_units=lensing_units_from(
-            redshift_object=redshift_object, redshift_source=redshift_source, xp=xp
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+            xp=xp,
         ),
         f_c=f_c,
         xp=xp,

@@ -303,19 +303,39 @@ def test__constructor_matches_brentq_matching():
 
 
 def test__mcr_interaction_radius_matches_brentq():
-    profile = ag.mp.KaplinghatCoredNFWMCRLudlowSph(
+    from autogalaxy.profiles.mass.dark.ludlow16 import ludlow16_concentration
+
+    # The Ludlow concentration for the matter density of Planck15 rounded to 0.3089, which these values were
+    # computed with. It is now that of the cosmology, which differs by 1e-5.
+    concentration = ludlow16_concentration(
+        1.0e9 * 0.6774,
+        0.6,
+        h=0.6774,
+        Om0=0.3089,
+        Ob0=0.0486,
+        Tcmb0=2.7255,
+        sigma8=0.8159,
+        ns=0.9667,
+    )
+
+    kwargs = dict(
         mass_at_200=1.0e9,
         sigma_over_m=10.0,
         t_age=10.0,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
+    profile = ag.mp.KaplinghatCoredNFWM200Sph(c200=concentration, **kwargs)
 
     # The scipy brentq root of rate(r) * t_age = 1 before PyAutoGalaxy#778 (in arcsec), and the
     # core matched to it.
     assert profile.interaction_radius == pytest.approx(0.27023961781381534, rel=1.0e-10)
     assert profile.central_density == pytest.approx(0.13018121097355084, rel=1.0e-10)
     assert profile.isothermal_radius == pytest.approx(0.04098976100197656, rel=1.0e-10)
+
+    profile = ag.mp.KaplinghatCoredNFWMCRLudlowSph(**kwargs)
+    assert profile.interaction_radius == pytest.approx(0.27023961781381534, rel=1.0e-5)
 
 
 @requires_jax

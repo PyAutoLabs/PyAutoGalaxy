@@ -1,3 +1,4 @@
+from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.mass.dark.gnfw import gNFW
 
 from autogalaxy.profiles.mass.dark import mcr_util
@@ -8,6 +9,7 @@ def _gnfw_ludlow_native_from(
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
     inner_slope: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The gNFW `kappa_s`, `scale_radius` and `inner_slope` of a halo of mass `mass_at_200` (its 3D mass
@@ -26,6 +28,9 @@ def _gnfw_ludlow_native_from(
         The redshift of the source, used to compute the critical surface density.
     inner_slope
         The inner logarithmic density slope gamma of the gNFW profile (gamma < 3).
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     kappa_s, scale_radius, radius_at_200 = (
         mcr_util.kappa_s_and_scale_radius_for_ludlow_gnfw(
@@ -33,6 +38,7 @@ def _gnfw_ludlow_native_from(
             scatter_sigma=0.0,
             redshift_object=redshift_object,
             redshift_source=redshift_source,
+            cosmology=cosmology,
             inner_slope=inner_slope,
         )
     )

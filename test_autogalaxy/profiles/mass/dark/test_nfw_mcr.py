@@ -17,6 +17,7 @@ def test__mass_and_concentration_consistent_with_normal_nfw():
         mass_at_200=1.0e9,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     mass_at_200_via_mass = mp.mass_at_200_solar_masses(
@@ -66,6 +67,7 @@ def test__mass_and_concentration_consistent_with_normal_nfw__scatter_0():
         mass_at_200=1.0e9,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     mass_at_200_via_mass = mp.mass_at_200_solar_masses(
@@ -117,6 +119,7 @@ def test__same_as_above_but_elliptical():
         mass_at_200=1.0e9,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     mass_at_200_via_mass = mp.mass_at_200_solar_masses(
@@ -174,6 +177,7 @@ def test__same_as_above_but_generalized_elliptical():
         inner_slope=2.0,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     mass_at_200_via_mass = mp.mass_at_200_solar_masses(
@@ -231,6 +235,7 @@ def test__same_as_above_but_cored_nfw__spherical():
         f_c=0.01,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     mass_at_200_via_mass = mp.mass_at_200_solar_masses(
@@ -288,6 +293,7 @@ def test__same_as_above_but_cored_nfw__elliptical():
         f_c=0.01,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     mass_at_200_via_mass = mp.mass_at_200_solar_masses(

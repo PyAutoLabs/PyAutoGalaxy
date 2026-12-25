@@ -348,10 +348,7 @@ class AbstractgNFW(MassProfile, DarkProfile):
         """
         The Cosmic average density is defined at the redshift of the profile.
         """
-
-        from autogalaxy.cosmology.model import Planck15
-
-        cosmology = cosmology or Planck15()
+        cosmology = cosmology or self.cosmology_in_use
 
         critical_surface_density = cosmology.critical_surface_density_between_redshifts_solar_mass_per_kpc2_from(
             redshift_0=redshift_object, redshift_1=redshift_source
@@ -372,10 +369,7 @@ class AbstractgNFW(MassProfile, DarkProfile):
         redshift_of_cosmic_average_density="profile",
         cosmology: LensingCosmology = None,
     ):
-
-        from autogalaxy.cosmology.model import Planck15
-
-        cosmology = cosmology or Planck15()
+        cosmology = cosmology or self.cosmology_in_use
 
         if redshift_of_cosmic_average_density == "profile":
             redshift_calc = redshift_object
@@ -417,9 +411,7 @@ class AbstractgNFW(MassProfile, DarkProfile):
         (``cosmic_average_density_solar_mass_per_kpc3_from`` returns
         the critical density at redshift z), not the mean matter density.
         """
-        from autogalaxy.cosmology.model import Planck15
-
-        cosmology = cosmology or Planck15()
+        cosmology = cosmology or self.cosmology_in_use
 
         delta_concentration = self.delta_concentration(
             redshift_object=redshift_profile,
@@ -469,9 +461,7 @@ class AbstractgNFW(MassProfile, DarkProfile):
         Returns `r_{200c}` for this halo in **arcseconds**: the radius within which
         the mean density is 200 times the critical density.
         """
-        from autogalaxy.cosmology.model import Planck15
-
-        cosmology = cosmology or Planck15()
+        cosmology = cosmology or self.cosmology_in_use
 
         concentration = self.concentration(
             redshift_profile=redshift_object,
@@ -496,9 +486,7 @@ class AbstractgNFW(MassProfile, DarkProfile):
         the mass within the radius where the mean density is 200 times the critical
         density of the Universe (not the mean matter density).
         """
-        from autogalaxy.cosmology.model import Planck15
-
-        cosmology = cosmology or Planck15()
+        cosmology = cosmology or self.cosmology_in_use
 
         if redshift_of_cosmic_average_density == "profile":
             redshift_calc = redshift_object

@@ -1,3 +1,4 @@
+from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.mass.dark.cnfw import cNFW, cNFWSph
 
 from autogalaxy.profiles.mass.dark import mcr_util
@@ -9,6 +10,7 @@ def _cnfw_ludlow_native_from(
     f_c: float = 0.01,
     redshift_object: float = 0.5,
     redshift_source: float = 1.0,
+    cosmology: LensingCosmology = None,
 ):
     """
     The cored NFW `kappa_s`, `scale_radius` and `core_radius` of a halo of mass `mass_at_200`, with its
@@ -29,6 +31,9 @@ def _cnfw_ludlow_native_from(
         The redshift of the halo, used to convert its physical mass and radii to arc-seconds.
     redshift_source
         The redshift of the source, used to compute the critical surface density.
+    cosmology
+        The cosmology used to convert the halo's physical units to lensing units. If it is not input, that of the
+        `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
     """
     (
         kappa_s,
@@ -41,6 +46,7 @@ def _cnfw_ludlow_native_from(
         f_c=f_c,
         redshift_object=redshift_object,
         redshift_source=redshift_source,
+        cosmology=cosmology,
     )
 
     return {

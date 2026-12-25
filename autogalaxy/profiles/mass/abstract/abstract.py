@@ -18,6 +18,7 @@ from typing import Tuple
 
 import autoarray as aa
 
+from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.geometry_profiles import EllProfile
 
 
@@ -38,6 +39,16 @@ class MassProfile(EllProfile):
             The first and second ellipticity components of the elliptical coordinate system.
         """
         super().__init__(centre=centre, ell_comps=ell_comps)
+
+    @property
+    def cosmology_in_use(self) -> LensingCosmology:
+        """
+        The cosmology of this profile: the one it was given, or that of the `Tracer` it is in, or that of
+        `default_cosmology` (see `profiles.mass.abstract.cosmology`).
+        """
+        from autogalaxy.profiles.mass.abstract.cosmology import cosmology_in_use_from
+
+        return cosmology_in_use_from(self)
 
     def mge_spec(self, quantity: str, xp=np):
         """

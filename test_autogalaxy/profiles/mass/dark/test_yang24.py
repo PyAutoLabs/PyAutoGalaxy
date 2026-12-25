@@ -316,14 +316,31 @@ def test__lensing_quantities_match_references():
 
 
 def test__mcr_constructor_matches_previous_values():
-    profile = ag.mp.YangSIDMMCRLudlowSph(
+    from autogalaxy.profiles.mass.dark.ludlow16 import ludlow16_concentration
+
+    # The Ludlow concentration for the matter density of Planck15 rounded to 0.3089, which these values were
+    # computed with. It is now that of the cosmology, which differs by 1e-5.
+    concentration = ludlow16_concentration(
+        1.0e9 * 0.6774,
+        0.6,
+        h=0.6774,
+        Om0=0.3089,
+        Ob0=0.0486,
+        Tcmb0=2.7255,
+        sigma8=0.8159,
+        ns=0.9667,
+    )
+
+    kwargs = dict(
         mass_at_200=1.0e9,
         sigma_over_m=10.0,
         velocity_exponent=1.0,
         t_age=10.0,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
+    profile = ag.mp.YangSIDMM200Sph(c200=concentration, **kwargs)
 
     # The values before PyAutoGalaxy#778 made the constructor traceable.
     assert profile.nu_eff == pytest.approx(12.741327283827605, rel=1.0e-12)
@@ -332,6 +349,9 @@ def test__mcr_constructor_matches_previous_values():
     assert profile.core_radius_evolved == pytest.approx(
         0.056045156550085774, rel=1.0e-12
     )
+
+    profile = ag.mp.YangSIDMMCRLudlowSph(**kwargs)
+    assert profile.nu_eff == pytest.approx(12.741327283827605, rel=1.0e-5)
 
 
 @requires_jax

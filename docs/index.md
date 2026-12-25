@@ -134,6 +134,7 @@ howtogalaxy/howtogalaxy
 api/data
 api/light
 api/galaxy
+api/cosmology
 api/mass_budget
 api/fitting
 api/modeling

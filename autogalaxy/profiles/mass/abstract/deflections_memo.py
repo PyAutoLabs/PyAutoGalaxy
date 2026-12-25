@@ -361,7 +361,7 @@ def _profile_token(profile, skip: Tuple[str, ...] = (), xp=np) -> Optional[str]:
     tokens = [f"{cls.__module__}.{cls.__qualname__}"]
 
     for name in names:
-        if name in skip:
+        if name in skip or name == "cosmology":
             continue
         if name not in attributes:
             return None
@@ -369,6 +369,16 @@ def _profile_token(profile, skip: Tuple[str, ...] = (), xp=np) -> Optional[str]:
         if token is None:
             return None
         tokens.append(f"{name}={token}")
+
+    # The cosmology of a profile given none is that of the `Tracer` it is in, which is not a constructor argument.
+    if "cosmology" in names and "cosmology" not in skip:
+        cosmology = profile.cosmology_in_use
+        tokens.append(f"{type(cosmology).__module__}.{type(cosmology).__qualname__}")
+        for name, value in vars(cosmology).items():
+            token = _scalar_token(value, xp=xp)
+            if token is None:
+                return None
+            tokens.append(f"cosmology.{name}={token}")
 
     # Not a constructor argument, but it replaces `intensity` in the mass (see `StellarProfile`).
     mass_intensity = attributes.get("mass_intensity")

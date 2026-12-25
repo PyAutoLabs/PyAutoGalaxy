@@ -24,21 +24,6 @@ Units (matching colossus throughout):
 import numpy as np
 
 
-# Colossus' 'planck15' preset — the cosmology the previous callback used
-# internally to compute concentration. autogalaxy's own Planck15 (Om0=0.3075)
-# is used for everything else in mcr_util.ludlow16_cosmology; this constant is
-# only for the concentration call. Keeping the split is an apples-to-apples
-# swap with the previous behaviour; unifying the two is a separate decision.
-PLANCK15_COSMOLOGY = dict(
-    h=0.6774,
-    Om0=0.3089,
-    Ob0=0.0486,
-    Tcmb0=2.7255,
-    sigma8=0.8159,
-    ns=0.9667,
-)
-
-
 def _gammainc(a, x, xp):
     if xp is np:
         from scipy.special import gammainc
@@ -326,8 +311,8 @@ def ludlow16_concentration(
     z : float or scalar xp array
         Redshift.
     h, Om0, Ob0, Tcmb0, sigma8, ns : float
-        Cosmology parameters. See ``PLANCK15_COSMOLOGY`` for the values
-        matching colossus' built-in ``planck15`` preset.
+        Cosmology parameters. As in colossus, ``Om0`` includes the massive neutrinos
+        (``FlatLambdaCDM.Om0_total_from``).
     xp : module
         Numerical backend — ``numpy`` or ``jax.numpy``.
 

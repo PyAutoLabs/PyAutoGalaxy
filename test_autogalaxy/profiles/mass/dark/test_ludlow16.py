@@ -11,9 +11,11 @@ import numpy as np
 import pytest
 
 from autogalaxy.profiles.mass.dark import mcr_util
-from autogalaxy.profiles.mass.dark.ludlow16 import (
-    PLANCK15_COSMOLOGY,
-    ludlow16_concentration,
+from autogalaxy.profiles.mass.dark.ludlow16 import ludlow16_concentration
+
+# The parameters of the `planck15` cosmology of colossus.
+PLANCK15_COSMOLOGY = dict(
+    h=0.6774, Om0=0.3089, Ob0=0.0486, Tcmb0=2.7255, sigma8=0.8159, ns=0.9667
 )
 
 
@@ -99,6 +101,7 @@ def test_kappa_s_and_scale_radius_for_ludlow_matches_colossus_chain(
         scatter_sigma=0.0,
         redshift_object=redshift_object,
         redshift_source=redshift_source,
+        cosmology=cosmology,
     )
 
     assert float(kappa_s) == pytest.approx(kappa_s_ref, rel=2.0e-3)

@@ -1,5 +1,6 @@
 from typing import Tuple
 
+from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.mass.abstract.backend import xp_from
 from autogalaxy.profiles.mass.dark import mcr_util
 from autogalaxy.profiles.mass.stellar.sersic import Sersic, sersic_total_light_from
@@ -16,6 +17,7 @@ class SersicStellarMass(Sersic):
         stellar_mass: float = 1.0e11,
         redshift_object: float = 0.5,
         redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
     ):
         r"""
         Elliptical Sersic stellar mass profile set by its total stellar mass in solar masses.
@@ -28,7 +30,7 @@ class SersicStellarMass(Sersic):
 
         where :math:`L` is the total light of the profile (see `sersic_total_light_from`) and
         :math:`\Sigma_{\rm cr}` the critical surface density in solar masses per arcsec^2, for the two
-        redshifts and the Planck15 cosmology.
+        redshifts and the cosmology.
 
         The total is the integral of the convergence to infinity. The deflection angles are computed
         from an approximation to the convergence, whose total differs from it by up to 2% for a
@@ -59,6 +61,9 @@ class SersicStellarMass(Sersic):
             The redshift of the galaxy, used to convert its mass to angular units.
         redshift_source
             The redshift of the source, used to compute the critical surface density.
+        cosmology
+            The cosmology used to convert the stellar mass to lensing units. If it is not input, that of the
+            `Tracer` the profile is in is used (see `profiles.mass.abstract.cosmology`).
         """
         super().__init__(
             centre=centre,
@@ -71,6 +76,7 @@ class SersicStellarMass(Sersic):
         self.stellar_mass = stellar_mass
         self.redshift_object = redshift_object
         self.redshift_source = redshift_source
+        self.cosmology = cosmology
 
         # `stellar_mass` and `intensity` only multiply the result, so when they alone are traced the
         # light is a constant.
@@ -84,7 +90,8 @@ class SersicStellarMass(Sersic):
             mcr_util.critical_surface_density_arcsec2_from(
                 redshift_object=redshift_object,
                 redshift_source=redshift_source,
-                xp=xp_from(redshift_object, redshift_source),
+                cosmology=cosmology,
+                xp=xp_from(redshift_object, redshift_source, cosmology),
             )
             * intensity
             * light

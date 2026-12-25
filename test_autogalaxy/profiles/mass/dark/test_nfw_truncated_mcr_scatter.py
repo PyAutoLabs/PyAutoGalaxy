@@ -22,6 +22,7 @@ def test__scatter_is_nonzero(scatter_sigma, expected_scale_radius):
         scatter_sigma=scatter_sigma,
         redshift_object=0.6,
         redshift_source=2.5,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     assert mp.scale_radius == pytest.approx(expected_scale_radius, 1.0e-3)
@@ -37,10 +38,14 @@ def test__truncation_radius_is_twice_r200__tau_is_twice_concentration(scatter_si
         scatter_sigma=scatter_sigma,
         redshift_object=0.5,
         redshift_source=1.0,
+        cosmology=ag.cosmo.Planck15(),
     )
 
     concentration = ludlow16_cosmology(
-        mass_at_200=1.0e9, redshift_object=0.5, redshift_source=1.0
+        mass_at_200=1.0e9,
+        redshift_object=0.5,
+        redshift_source=1.0,
+        cosmology=ag.cosmo.Planck15(),
     )[0]
     concentration = 10.0 ** (np.log10(concentration) + scatter_sigma * 0.15)
 

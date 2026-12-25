@@ -468,7 +468,7 @@ class NFWTruncatedSph(AbstractgNFW):
             Redshift of the lensed background source.
         cosmology
             Cosmology used for distance and density calculations.  Defaults to
-            Planck15 if not supplied.
+            that of `default_cosmology`.
         truncation_factor
             Overdensity threshold defining the truncation radius.  The default
             value of 100 sets the truncation at r_100.
@@ -531,7 +531,7 @@ class NFWTruncatedSph(AbstractgNFW):
             Redshift of the background source.
         cosmology
             Cosmology used for distance and density calculations.  Defaults to
-            Planck15 if not supplied.
+            that of `default_cosmology`.
 
         Returns
         -------
@@ -646,11 +646,9 @@ class NFWTruncatedSph(AbstractgNFW):
             that defines :math:`M_{200}` is evaluated.
         cosmology
             Cosmology used for distance and density calculations.  Defaults to
-            Planck15 if not supplied.
+            that of this profile (see `cosmology_in_use`).
         """
-        from autogalaxy.cosmology.model import Planck15
-
-        cosmology = cosmology or Planck15()
+        cosmology = cosmology or self.cosmology_in_use
 
         mass_at_200 = self.mass_at_200_solar_masses(
             redshift_object=redshift_profile,
