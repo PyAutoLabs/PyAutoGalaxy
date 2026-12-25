@@ -179,6 +179,10 @@ class LightProfileLinear(LightProfile):
 
         The `intensity` value of the profile created is passed into this function and used.
 
+        For a linear light and mass profile this is the intensity of the light only. The fit computes its deflection
+        angles from the `intensity` the linear profile was given, not the one solved for, so that one is kept as the
+        `mass_intensity` of the profile created and its mass is the mass that was fitted.
+
         Parameters
         ----------
         intensity
@@ -187,9 +191,16 @@ class LightProfileLinear(LightProfile):
             per second).
         """
         intensity = linear_light_profile_intensity_dict[self]
+        from autogalaxy.profiles.mass.stellar.abstract import StellarProfile
+
         parameters_dict = self.parameters_dict_from(intensity=intensity)
 
-        return self.standard_lp_parent(**parameters_dict)
+        light_profile = self.standard_lp_parent(**parameters_dict)
+
+        if isinstance(self, StellarProfile):
+            light_profile.mass_intensity = self._mass_intensity
+
+        return light_profile
 
 
 class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):

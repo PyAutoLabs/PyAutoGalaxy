@@ -84,7 +84,7 @@ class SersicGradient(AbstractSersic):
         return (
             self.mass_to_light_ratio
             * ((grid_radius / self.effective_radius) ** -self.mass_to_light_gradient)
-            * self.image_2d_via_radii_from(grid_radius, xp=xp)
+            * AbstractSersic.image_2d_via_radii_from(self, grid_radius, xp=xp)
         )
 
     def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:

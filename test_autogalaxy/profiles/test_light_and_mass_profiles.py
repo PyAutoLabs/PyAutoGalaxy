@@ -1,7 +1,11 @@
+import json
+
 import autofit as af
 import autogalaxy as ag
 import numpy as np
 import pytest
+
+from autonerves.dictable import from_dict, to_dict
 
 grid = ag.Grid2DIrregular([[1.0, 1.0], [2.0, 2.0], [3.0, 3.0], [2.0, 4.0]])
 
@@ -562,3 +566,70 @@ def test__sersic_aperture_mass__model_has_the_free_intensity_of_the_light_profil
     assert model.intensity.upper_limit == intensity.upper_limit
     assert model.theta_ap == 1.0
     assert model.prior_count == 8
+
+
+LINEAR_NAMES = [
+    "Gaussian",
+    "GaussianGradient",
+    "Sersic",
+    "SersicSph",
+    "SersicGradient",
+    "SersicCore",
+    "Exponential",
+    "DevVaucouleurs",
+]
+
+MASS_FUNCS = ["deflections_yx_2d_from", "convergence_2d_from", "potential_2d_from"]
+
+
+@pytest.mark.parametrize("name", LINEAR_NAMES)
+@pytest.mark.parametrize("solved_intensity", [3.0, 0.0])
+def test__lmp_linear__result_keeps_the_mass_of_the_fit(name, solved_intensity):
+    """
+    A fit computes the mass from the `intensity` a linear light and mass profile is given and solves for the
+    intensity of its light. The profile made for the result used the solved intensity for both, so its mass was not
+    the mass that was fitted.
+    """
+    linear = getattr(ag.lmp_linear, name)(intensity=0.7)
+    fitted = getattr(ag.lmp, name)(intensity=0.7)
+
+    result = linear.lp_instance_from(
+        linear_light_profile_intensity_dict={linear: solved_intensity}
+    )
+    loaded = from_dict(json.loads(json.dumps(to_dict(result))))
+
+    for profile in (result, loaded):
+        assert type(profile) is getattr(ag.lmp, name)
+        assert profile.intensity == solved_intensity
+        assert profile.image_2d_from(grid=grid).array == pytest.approx(
+            fitted.image_2d_from(grid=grid).array * solved_intensity / 0.7, rel=1e-12
+        )
+
+    for func in MASS_FUNCS:
+        expected = getattr(fitted, func)(grid=grid).array
+
+        assert np.any(expected != 0.0)
+        for profile in (linear, result, loaded):
+            assert (getattr(profile, func)(grid=grid).array == expected).all()
+
+
+def test__lmp_linear__deflections_memo_separates_masses_with_the_same_solved_intensity():
+    memo_grid = ag.Grid2D.uniform(shape_native=(5, 5), pixel_scales=0.3)
+
+    deflections = []
+    for intensity in (0.7, 1.4):
+        linear = ag.lmp_linear.Gaussian(ell_comps=(0.1, 0.0), intensity=intensity)
+        profile = linear.lp_instance_from(
+            linear_light_profile_intensity_dict={linear: 3.0}
+        )
+        deflections.append(
+            ag.Galaxy(redshift=0.5, bulge=profile)
+            .deflections_yx_2d_from(grid=memo_grid)
+            .array
+        )
+
+    assert deflections[1] == pytest.approx(2.0 * deflections[0], rel=1e-12)
+
+
+def test__lmp__dict_is_unchanged_without_a_mass_intensity():
+    assert "attributes" not in to_dict(ag.lmp.Sersic())

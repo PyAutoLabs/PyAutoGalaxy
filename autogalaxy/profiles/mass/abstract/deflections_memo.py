@@ -370,6 +370,14 @@ def _profile_token(profile, skip: Tuple[str, ...] = (), xp=np) -> Optional[str]:
             return None
         tokens.append(f"{name}={token}")
 
+    # Not a constructor argument, but it replaces `intensity` in the mass (see `StellarProfile`).
+    mass_intensity = attributes.get("mass_intensity")
+    if mass_intensity is not None:
+        token = _scalar_token(mass_intensity, xp=xp)
+        if token is None:
+            return None
+        tokens.append(f"mass_intensity={token}")
+
     return "|".join(tokens)
 
 

@@ -216,7 +216,7 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
         `image_2d_via_radii_from` (that is, times `intensity`), keeping the order of its
         multiplications, so an override must be consistent with `intensity` there too.
         """
-        return self.mass_to_light_ratio * self.intensity
+        return self.mass_to_light_ratio * self._mass_intensity
 
     def deflections_yx_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
         return self.deflections_2d_via_cse_from(grid=grid, xp=xp, **kwargs)
@@ -241,8 +241,9 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
         # Mass-to-light ratio times (intensity times the Sersic function): the same amplitude as
         # `convergence_amplitude`, multiplied in this order so its values do not change in the last bits
         # (declare-once refactor, decision D1, 2026-11-30).
-        return self.mass_to_light_ratio * self.image_2d_via_radii_from(
-            grid_radius, xp=xp
+        # Named explicitly, because a light and mass profile's own `image_2d_via_radii_from` is that of its light.
+        return self.mass_to_light_ratio * AbstractSersic.image_2d_via_radii_from(
+            self, grid_radius, xp=xp
         )
 
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
@@ -261,7 +262,7 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
             radius
                 The distance from the centre of the profile.
         """
-        return self.intensity * radial.sersic(
+        return self._mass_intensity * radial.sersic(
             radii=radius,
             effective_radius=self.effective_radius,
             sersic_index=self.sersic_index,
@@ -374,7 +375,7 @@ class Sersic(AbstractSersic, MassProfileCSE):
 
         return (
             self.mass_to_light_ratio
-            * self.intensity
+            * self._mass_intensity
             * sersic_total_light_from(
                 effective_radius=self.effective_radius,
                 sersic_index=self.sersic_index,

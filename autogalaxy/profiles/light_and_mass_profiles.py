@@ -1,3 +1,7 @@
+from typing import Dict
+
+from autonerves.dictable import instance_as_dict, to_dict
+
 from autogalaxy.profiles.light import standard as lp
 from autogalaxy.profiles import mass as mp
 
@@ -7,9 +11,21 @@ class LightMassProfile:
     Mass and light profiles describe both mass distributions and light distributions with a single set of parameters. This
     means that the light and mass of these profiles are tied together. Galaxy instances interpret these
     objects as being both mass and light profiles.
+
+    The `mass_intensity` of a profile made from a linear one (see `StellarProfile`) is not a constructor argument, so
+    `dict` writes it as an attribute, which PyAutoFit sets again when the profile is loaded (for example from a
+    result's `tracer.json`).
     """
 
-    pass
+    def dict(self) -> Dict:
+        profile_dict = instance_as_dict(self)
+
+        if self.mass_intensity is not None:
+            profile_dict["attributes"] = {
+                "mass_intensity": to_dict(self.mass_intensity)
+            }
+
+        return profile_dict
 
 
 class Gaussian(
