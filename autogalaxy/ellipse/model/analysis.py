@@ -152,6 +152,10 @@ class AnalysisEllipse(af.Analysis):
         This function unpacks the `instance`, specifically the `ellipses` and (in input) the `multipoles` and uses
         them to create a list of `FitEllipse` objects that are used to fit the model to the imaging data.
 
+        If the model has a `dataset_model`, its `grid_offset`, `grid_rotation_angle` and `grid_linear_map` are applied,
+        so the ellipses are defined in the reference frame exactly as the light profiles of `AnalysisImaging` are. Its
+        `background_sky_level` has no effect, because a constant cancels in the residuals of an ellipse fit.
+
         This function is used in the `fit_from` to fit the model containing ellipses to the imaging data
         and compute the log likelihood. It is also called by `VisualizerEllipse.visualize`, which passes
         the default `use_jax=False` to get numpy-backed arrays suitable for matplotlib.
@@ -172,6 +176,8 @@ class AnalysisEllipse(af.Analysis):
         """
         fit_list = []
 
+        dataset_model = getattr(instance, "dataset_model", None)
+
         for i in range(len(instance.ellipses)):
             ellipse = instance.ellipses[i]
 
@@ -185,6 +191,7 @@ class AnalysisEllipse(af.Analysis):
                 ellipse=ellipse,
                 multipole_list=multipole_list,
                 use_jax=use_jax,
+                dataset_model=dataset_model,
             )
 
             fit_list.append(fit)
@@ -197,7 +204,7 @@ class AnalysisEllipse(af.Analysis):
         so ``jax.jit(fit_from)`` can flatten its output.
 
         ``dataset`` is per-analysis-constant — rides as aux (``no_flatten``) so JAX does not
-        recurse into it. ``ellipse``, ``multipole_list`` and their contained parameters
+        recurse into it, as does the ``has_dataset_model`` flag. ``ellipse``, ``multipole_list``, ``dataset_model`` and their contained parameters
         (``centre``, ``ell_comps``, ``major_axis``, ``multipole_comps``) are dynamic per fit.
 
         Idempotent — guarded by the module-level ``_FIT_ELLIPSE_PYTREES_REGISTERED`` flag so
@@ -241,7 +248,9 @@ class AnalysisEllipse(af.Analysis):
             if cls in _af_registered:
                 _pytree_registered_classes.add(cls)
 
-        register_instance_pytree(FitEllipse, no_flatten=("dataset",))
+        register_instance_pytree(
+            FitEllipse, no_flatten=("dataset", "has_dataset_model")
+        )
         register_instance_pytree(FitEllipseSummed, no_flatten=("dataset",))
         register_instance_pytree(DatasetModel)
         register_instance_pytree(Ellipse)
