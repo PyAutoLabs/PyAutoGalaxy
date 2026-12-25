@@ -59,8 +59,10 @@ def test_masked_shifted_zoom_keeps_effective_centre_when_capped(monkeypatch):
     uncapped, _ = capture_grid(None, grid, pixel_scale=0.03)
     set_cap(monkeypatch, 20)
     capped, spacing = capture_grid(None, grid, pixel_scale=0.03)
-    assert capped.origin == uncapped.origin == zoom.offset_scaled
-    assert capped.origin != (0.0, 0.0)
+    # The unmasked pixels are rows 1 to 5 and columns 5 to 8, which are offset by (0.3, 0.45) from the mask's centre.
+    assert zoom.offset_scaled == pytest.approx((0.3, 0.45))
+    assert capped.origin == uncapped.origin
+    assert capped.origin == pytest.approx((1.5, -0.25))
     actual = np.array(capped.geometry.shape_native_scaled)
     wanted = np.array(zoom.shape_native) * grid.pixel_scale
     assert max(capped.shape_native) == 20
@@ -125,3 +127,50 @@ def test_caustics_do_not_depend_on_where_the_mask_is_centred(monkeypatch, centre
         assert extent_from(curve_list_from(grid=masked_grid)) == pytest.approx(
             extent_from(curve_list_from(grid=grid)), abs=1.0e-3
         )
+
+
+def grid_centred_on(centre, via_extent):
+    if via_extent:
+        y, x = centre
+        return aa.Grid2D.from_extent(
+            extent=(x - 2.95, x + 2.95, y - 2.95, y + 2.95), shape_native=(60, 60)
+        )
+    return aa.Grid2D.uniform(
+        shape_native=(60, 60),
+        pixel_scales=0.1,
+        origin=centre,
+        respect_small_datasets=False,
+    )
+
+
+@pytest.mark.parametrize("via_extent", [False, True])
+def test_critical_curves_move_with_the_origin_of_the_grid(monkeypatch, via_extent):
+    """
+    A grid which is itself centred away from (0.0, 0.0), either with an origin or as a `Grid2D.from_extent` grid (whose
+    origin is recorded as (0.0, 0.0)), is evaluated around its own centre and not around (0.0, 0.0).
+    """
+    set_cap(monkeypatch, 1000)
+
+    def extent_from(centre):
+        lens_calc = LensCalc.from_mass_obj(
+            ag.mp.Isothermal(
+                centre=centre, einstein_radius=1.2, ell_comps=(0.10, 0.124)
+            )
+        )
+        (curve,) = lens_calc.tangential_critical_curve_list_from(
+            grid=grid_centred_on(centre=centre, via_extent=via_extent)
+        )
+        offsets = np.array(curve.array) - centre
+        return [*offsets.min(axis=0), *offsets.max(axis=0)]
+
+    assert extent_from((2.5, 2.5)) == pytest.approx(
+        extent_from((0.0, 0.0)), abs=1.0e-3
+    )
+
+
+def test_evaluation_grid_of_a_centred_extent_grid_has_no_rounding_shift(monkeypatch):
+    set_cap(monkeypatch, 1000)
+    result, _ = capture_grid(
+        None, grid_centred_on(centre=(0.0, 0.0), via_extent=True), pixel_scale=0.05
+    )
+    assert result.origin == (0.0, 0.0)

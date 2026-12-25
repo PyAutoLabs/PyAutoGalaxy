@@ -294,6 +294,47 @@ def grid_scaled_2d_for_marching_squares_from(
     return aa.Grid2DIrregular(values=grid_scaled_1d)
 
 
+def evaluation_grid_origin_from(grid, zoom) -> Tuple[float, float]:
+    """
+    Returns the (y,x) centre, in scaled coordinates, of the zoomed region of a grid.
+
+    ``zoom.offset_scaled`` is relative to the centre of the mask, so the mask's own origin is added to it. The
+    coordinates of a grid can also be shifted from those of its mask: ``Grid2D.from_extent`` records an origin of
+    (0.0, 0.0) wherever its extent is. A shift which is the same for every pixel is therefore added too.
+
+    Parameters
+    ----------
+    grid
+        The uniform grid, which may be masked, whose zoomed region is evaluated.
+    zoom
+        The ``Zoom2D`` of the mask of this grid.
+    """
+    mask = grid.mask
+
+    origin = tuple(
+        centre + offset for centre, offset in zip(mask.origin, zoom.offset_scaled)
+    )
+
+    if _is_jax_tracer(grid.array):
+        return origin
+
+    grid_of_mask = aa.util.grid_2d.grid_2d_slim_via_mask_from(
+        mask_2d=np.array(mask), pixel_scales=mask.pixel_scales, origin=mask.origin
+    )
+    shift = np.asarray(grid.slim.array) - grid_of_mask
+    shift_centre = 0.5 * (shift.min(axis=0) + shift.max(axis=0))
+
+    # Coordinates which are not those of a shifted uniform grid (e.g. they are ray-traced) have no such centre, and
+    # rounding errors are not a shift.
+    is_shifted = np.max(np.abs(shift_centre)) > 1.0e-6 * mask.pixel_scale
+    is_uniform = np.max(np.abs(shift - shift_centre)) < 1.0e-3 * mask.pixel_scale
+
+    if not (is_shifted and is_uniform):
+        return origin
+
+    return tuple(float(centre + value) for centre, value in zip(origin, shift_centre))
+
+
 def evaluation_grid(func):
     """Resample the effective zoom field, limiting both evaluation-grid axes.
 
@@ -339,7 +380,7 @@ def evaluation_grid(func):
         grid = aa.Grid2D.uniform(
             shape_native=shape_native,
             pixel_scales=(pixel_scale, pixel_scale),
-            origin=zoom.offset_scaled,
+            origin=evaluation_grid_origin_from(grid=grid, zoom=zoom),
             respect_small_datasets=False,
         )
 
