@@ -154,7 +154,8 @@ class dPIEPotential(MassProfile):
         )
 
     def convergence_func(self, grid_radius, xp=np):
-        return self._convergence(grid_radius, xp=xp)
+        # The MGE decomposition and `mass_integral` pass the radii in an `ArrayIrregular`, which `jnp.sqrt` rejects.
+        return self._convergence(getattr(grid_radius, "array", grid_radius), xp=xp)
 
     @aa.decorators.to_vector_yx
     @aa.decorators.transform(rotate_back=True)
@@ -248,7 +249,7 @@ class dPIEPotential(MassProfile):
 
         if quantity == "potential":
             return MGESpec(
-                radii_min=max(self.ra, 0.001) / 10.0,
+                radii_min=xp.maximum(self.ra, 0.001) / 10.0,
                 radii_max=self.rs * 20.0,
                 total_gaussians=30,
                 ellipticity_convention="major",

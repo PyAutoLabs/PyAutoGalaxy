@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 import autoarray as aa
@@ -84,8 +85,6 @@ def test__convergence_func__matches_private_helper():
     abstract NotImplementedError. The shim delegates to the existing
     `_convergence` radial helper that `convergence_2d_from` already uses."""
 
-    import numpy as np
-
     mp = ag.mp.dPIEPotential(centre=(0.0, 0.0), b0=5.2, ra=2.0, rs=3.0)
 
     assert mp.convergence_func(1.5) == pytest.approx(mp._convergence(1.5), 1e-12)
@@ -98,3 +97,36 @@ def test__convergence_func__matches_private_helper():
 
     sph = ag.mp.dPIEPotentialSph(centre=(0.0, 0.0), b0=5.2, ra=2.0, rs=3.0)
     assert sph.convergence_func(1.5) == pytest.approx(sph._convergence(1.5), 1e-12)
+
+
+def test__potential_2d_from__jax_matches_numpy_with_every_parameter_traced():
+    """
+    The potential raised a `TypeError` under JAX, because `convergence_func` passed the wrapped radii of the MGE
+    decomposition to `jnp.sqrt`, and the smallest Gaussian width was chosen with the Python `max` of a traced `ra`.
+
+    The tolerance is that of the MGE decomposition: its alternating sum has terms of order 1e10, so the potential
+    changes by a few 1e-7 for changes of the input in its last digit, in NumPy as well.
+    """
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    def potential_from(parameters, xp=np):
+        e_0, e_1, ra, rs, b0 = parameters
+
+        return (
+            ag.mp.dPIEPotential(ell_comps=(e_0, e_1), ra=ra, rs=rs, b0=b0)
+            .potential_2d_from(grid=grid, xp=xp)
+            .array
+        )
+
+    parameters = np.array([[0.1, 0.05, ra, 2.0, 1.3] for ra in (0.0, 0.0005, 0.1)])
+
+    with jax.enable_x64(True):
+        # `vmap` traces the parameters as `jit` does, without its 30 seconds of compilation.
+        potential = jax.vmap(lambda p: potential_from(p, xp=jnp))(
+            jnp.asarray(parameters)
+        )
+
+    assert np.asarray(potential) == pytest.approx(
+        np.stack([potential_from(p) for p in parameters]), rel=1.0e-5
+    )
