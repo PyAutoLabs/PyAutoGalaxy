@@ -1561,20 +1561,112 @@ class LensCalc:
 
         return grid_contour.contour_list
 
-    def _critical_curve_list_from(self, grid, eigen_values) -> List[aa.Grid2DIrregular]:
+    def _critical_curve_list_from(self, grid, sign) -> List[aa.Grid2DIrregular]:
         """
-        Returns the zero contours of an eigen value map which are critical curves (see ``is_critical_curve_from``).
+        Returns the critical curves of the regions of negative eigen value which are at least partly inside a grid.
+
+        The critical curves of such a region are only complete if the region is entirely inside the grid. If it reaches
+        the edge of the grid (e.g. because a mask cuts through the critical curve) its contours are open arcs, or
+        there are none at all, and their areas are meaningless. The calculation is then repeated on a grid of the same
+        resolution which extends two and then four times as far. Regions which are entirely outside the input grid are
+        not included, so the list has the same curves as before, but complete.
+
+        If the curves are still not complete, or the extended grid would exceed ``max_evaluation_grid_size``, a warning
+        is given and the incomplete curves of the input grid are returned.
 
         Parameters
         ----------
         grid
             The uniform evaluation grid the eigen values are computed on.
-        eigen_values
-            The tangential or radial eigen values on this grid.
+        sign
+            -1 for the tangential and +1 for the radial eigen value.
         """
+        curve_list, is_complete = self._critical_curves_of_grid_from(
+            grid=grid, sign=sign, shape_of_interest=grid.shape_native
+        )
+
+        if is_complete:
+            return curve_list
+
+        max_evaluation_grid_size = conf.instance["general"]["grid"][
+            "max_evaluation_grid_size"
+        ]
+
+        for factor in (2, 4):
+            # The same number of pixels is added to every side, so the pixels of the input grid are unchanged.
+            padding = (factor - 1) * max(grid.shape_native) // 2 + 1
+            shape_native = tuple(pixels + 2 * padding for pixels in grid.shape_native)
+
+            if max(shape_native) > max_evaluation_grid_size:
+                break
+
+            extended_grid = aa.Grid2D.uniform(
+                shape_native=shape_native,
+                pixel_scales=grid.pixel_scales,
+                origin=grid.origin,
+                respect_small_datasets=False,
+            )
+            extended_grid.is_evaluation_grid = True
+
+            extended_curve_list, is_complete = self._critical_curves_of_grid_from(
+                grid=extended_grid, sign=sign, shape_of_interest=grid.shape_native
+            )
+
+            if is_complete:
+                return extended_curve_list
+
+        kind = "tangential" if sign < 0 else "radial"
+
+        warnings.warn(
+            f"The {kind} critical curves extend beyond the grid or mask they are computed on and could not be "
+            f"completed, so they and their caustics are incomplete. Areas, Einstein radii and Einstein masses computed "
+            f"from them are wrong. Use a larger grid or mask, or a coarser `pixel_scale`."
+        )
+
+        return curve_list
+
+    def _critical_curves_of_grid_from(
+        self, grid, sign, shape_of_interest: Tuple[int, int]
+    ) -> Tuple[List[aa.Grid2DIrregular], bool]:
+        """
+        Returns the zero contours of an eigen value on a grid which are critical curves (see
+        ``is_critical_curve_from``), and whether all of them are complete.
+
+        They are complete if no region of negative eigen value which they enclose reaches the edge of the grid.
+
+        Parameters
+        ----------
+        grid
+            The uniform evaluation grid the eigen values are computed on.
+        sign
+            -1 for the tangential and +1 for the radial eigen value.
+        shape_of_interest
+            The shape in pixels of the central part of the grid. Only the contours of regions which are at least partly
+            inside it are returned.
+        """
+        from scipy.ndimage import label, map_coordinates
+        from skimage import measure
+
+        eigen_values = self._eigen_value_2d_from(grid=grid, sign=sign)
         vals = eigen_values.native
-        if vals.min() > -1e-6 or vals.max() < 1e-6:
-            return []
+
+        if vals.min() > -1e-6:
+            return [], True
+
+        # Diagonal neighbours are connected, as they are for `find_contours`.
+        labels, _ = label(vals.array < 0.0, structure=np.ones((3, 3)))
+
+        interest = tuple(
+            slice((pixels - pixels_of_interest) // 2, (pixels + pixels_of_interest) // 2)
+            for pixels, pixels_of_interest in zip(labels.shape, shape_of_interest)
+        )
+        edge = np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
+        labels_of_interest = np.setdiff1d(labels[interest], 0)
+
+        is_complete = not np.any(np.isin(labels_of_interest, edge))
+
+        if vals.max() < 1e-6:
+            return [], is_complete
 
         curve_list = self.contour_list_from(grid=grid, contour_array=eigen_values)
 
@@ -1585,23 +1677,35 @@ class LensCalc:
             mask=grid.mask,
         ).native.array
 
-        if not np.any(discriminant < 0.0):
-            return curve_list
+        is_any_complex = np.any(discriminant < 0.0)
+        is_extended = tuple(shape_of_interest) != tuple(labels.shape)
 
-        from scipy.ndimage import map_coordinates
-        from skimage import measure
+        if not is_any_complex and not is_extended:
+            return curve_list, is_complete
 
         def discriminant_from(pixels):
             return map_coordinates(discriminant, pixels.T, order=1, mode="nearest")
 
-        # The contours of `curve_list`, in the same order, in the pixel coordinates of the discriminant map.
+        def is_of_interest(pixels):
+            # Every point of a contour is between a negative and a positive pixel, and only the negative one has a label.
+            y, x = pixels[0]
+            region = max(
+                labels[int(np.floor(y)), int(np.floor(x))],
+                labels[int(np.ceil(y)), int(np.ceil(x))],
+            )
+            return region in labels_of_interest
+
+        # The contours of `curve_list`, in the same order, in pixel coordinates.
         pixels_list = measure.find_contours(np.array(vals.array), 0)
 
-        return [
+        curve_list = [
             curve
             for curve, pixels in zip(curve_list, pixels_list)
-            if is_critical_curve_from(pixels, discriminant_from)
+            if (not is_extended or is_of_interest(pixels))
+            and (not is_any_complex or is_critical_curve_from(pixels, discriminant_from))
         ]
+
+        return curve_list, is_complete
 
     @evaluation_grid
     def tangential_critical_curve_list_from(
@@ -1614,6 +1718,8 @@ class LensCalc:
         2) Find contours of all values in the tangential eigen values that are zero using a marching squares algorithm.
         3) Remove contours which are not critical curves, because the eigen values are complex there. These only occur
            for lenses with mass in more than one plane (see `is_critical_curve_from`).
+        4) If a critical curve is cut by the edge of the grid, repeat this on a grid which extends further, so that the
+           curve is complete. A warning is given if it cannot be completed (see `_critical_curve_list_from`).
 
         Due to the use of a marching squares algorithm that requires the zero values of the tangential eigen values to
         be computed, critical curves can only be calculated using the Jacobian and a uniform 2D grid.
@@ -1627,9 +1733,7 @@ class LensCalc:
             If input, the `evaluation_grid` decorator creates the 2D grid at this resolution, therefore enabling the
             critical curve to be computed more accurately using a higher resolution grid.
         """
-        return self._critical_curve_list_from(
-            grid=grid, eigen_values=self.tangential_eigen_value_from(grid=grid)
-        )
+        return self._critical_curve_list_from(grid=grid, sign=-1)
 
     @evaluation_grid
     def radial_critical_curve_list_from(
@@ -1642,6 +1746,8 @@ class LensCalc:
         2) Find contours of all values in the radial eigen values that are zero using a marching squares algorithm.
         3) Remove contours which are not critical curves, because the eigen values are complex there. These only occur
            for lenses with mass in more than one plane (see `is_critical_curve_from`).
+        4) If a critical curve is cut by the edge of the grid, repeat this on a grid which extends further, so that the
+           curve is complete. A warning is given if it cannot be completed (see `_critical_curve_list_from`).
 
         Due to the use of a marching squares algorithm that requires the zero values of the radial eigen values to
         be computed, this critical curves can only be calculated using the Jacobian and a uniform 2D grid.
@@ -1655,9 +1761,7 @@ class LensCalc:
             If input, the `evaluation_grid` decorator creates the 2D grid at this resolution, therefore enabling the
             critical curve to be computed more accurately using a higher resolution grid.
         """
-        return self._critical_curve_list_from(
-            grid=grid, eigen_values=self.radial_eigen_value_from(grid=grid)
-        )
+        return self._critical_curve_list_from(grid=grid, sign=1)
 
     @evaluation_grid
     def tangential_caustic_list_from(

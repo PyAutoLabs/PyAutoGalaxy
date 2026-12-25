@@ -174,3 +174,113 @@ def test_evaluation_grid_of_a_centred_extent_grid_has_no_rounding_shift(monkeypa
         None, grid_centred_on(centre=(0.0, 0.0), via_extent=True), pixel_scale=0.05
     )
     assert result.origin == (0.0, 0.0)
+
+
+def masked_grid_from(radius):
+    return aa.Grid2D.from_mask(
+        mask=aa.Mask2D.circular(
+            shape_native=(200, 200), pixel_scales=0.05, radius=radius
+        )
+    )
+
+
+@pytest.fixture
+def sie():
+    return ag.mp.Isothermal(
+        centre=(0.0, 0.0), einstein_radius=1.5, ell_comps=(0.1, 0.05)
+    )
+
+
+@pytest.mark.parametrize("radius", [1.8, 1.6, 1.5, 1.4, 0.6])
+def test_curves_cut_by_the_mask_are_completed(monkeypatch, sie, radius):
+    """
+    The critical curve reaches further than 1.6" from the centre, so the smaller masks cut it into open arcs, or are
+    entirely inside it. The curve, its caustic and its Einstein radius must be those of a mask which contains it.
+    """
+    set_cap(monkeypatch, 1000)
+
+    def curves_from(radius):
+        lens_calc = LensCalc.from_mass_obj(sie)
+        grid = masked_grid_from(radius=radius)
+        (curve,) = lens_calc.tangential_critical_curve_list_from(grid=grid)
+        (caustic,) = lens_calc.tangential_caustic_list_from(grid=grid)
+        return (
+            np.array(curve.array),
+            np.array(caustic.array),
+            lens_calc.einstein_radius_from(grid=grid),
+            lens_calc.einstein_mass_angular_from(grid=grid),
+        )
+
+    for value, expected in zip(curves_from(radius), curves_from(3.5)):
+        assert value == pytest.approx(expected, abs=1.0e-8)
+
+
+def test_radial_curves_cut_by_the_mask_are_completed(monkeypatch):
+    set_cap(monkeypatch, 1000)
+
+    lens_calc = LensCalc.from_mass_obj(
+        ag.mp.IsothermalCore(einstein_radius=1.5, core_radius=0.2, ell_comps=(0.1, 0.0))
+    )
+
+    def areas_from(radius):
+        grid = masked_grid_from(radius=radius)
+        return [
+            *lens_calc.radial_critical_curve_area_list_from(grid=grid, pixel_scale=0.05),
+            *lens_calc.area_within_curve_list_from(
+                lens_calc.radial_caustic_list_from(grid=grid)
+            ),
+        ]
+
+    expected = areas_from(radius=3.5)
+
+    assert len(expected) == 2
+    assert areas_from(radius=0.4) == pytest.approx(expected, rel=1.0e-8)
+
+
+def test_curves_entirely_outside_the_mask_are_not_added(monkeypatch, sie):
+    """
+    The grid extends to 2.8" when the 1.4" mask cuts the curve of the main lens, and then contains the curve of a
+    satellite 2.4" away, which the mask does not reach.
+    """
+    set_cap(monkeypatch, 1000)
+
+    satellite = ag.mp.Isothermal(centre=(2.4, 0.0), einstein_radius=0.1)
+    lens_calc = LensCalc.from_mass_obj(
+        ag.Galaxies(
+            galaxies=[ag.Galaxy(redshift=0.5, mass=sie, satellite=satellite)]
+        )
+    )
+
+    everything = lens_calc.einstein_radius_list_from(grid=masked_grid_from(radius=3.5))
+    cut = lens_calc.einstein_radius_list_from(grid=masked_grid_from(radius=1.4))
+
+    assert len(everything) == 2
+    assert cut == pytest.approx([max(everything)], rel=1.0e-8)
+
+
+def test_closed_curves_do_not_extend_the_grid(monkeypatch, sie):
+    set_cap(monkeypatch, 1000)
+
+    lens_calc = LensCalc.from_mass_obj(sie)
+    shapes = []
+    hessian_from = lens_calc.hessian_from
+
+    def recorded_hessian_from(grid, xp=np):
+        shapes.append(grid.shape_native)
+        return hessian_from(grid=grid, xp=xp)
+
+    monkeypatch.setattr(lens_calc, "hessian_from", recorded_hessian_from)
+
+    lens_calc.einstein_radius_from(grid=masked_grid_from(radius=1.8))
+    assert shapes == [(72, 72)]
+
+
+@pytest.mark.parametrize("cap, radius", [(100, 1.4), (1000, 0.2)])
+def test_curves_which_cannot_be_completed_give_a_warning(monkeypatch, sie, cap, radius):
+    """Either the extended grid would exceed the maximum size, or four times the size is not enough."""
+    set_cap(monkeypatch, cap)
+
+    with pytest.warns(UserWarning, match="tangential critical curves extend beyond"):
+        LensCalc.from_mass_obj(sie).einstein_radius_from(
+            grid=masked_grid_from(radius=radius)
+        )
