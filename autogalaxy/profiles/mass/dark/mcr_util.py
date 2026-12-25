@@ -83,12 +83,7 @@ def radius_at_200_arcsec_from(radius_at_200, redshift_object):
     """
     from autogalaxy.cosmology.model import Planck15
 
-    if isinstance(radius_at_200, (float, int, np.ndarray, np.floating)):
-        xp = np
-    else:
-        import jax.numpy as jnp
-
-        xp = jnp
+    xp = xp_from(radius_at_200, redshift_object)
 
     kpc_per_arcsec = Planck15().kpc_per_arcsec_from(redshift=redshift_object, xp=xp)
 
