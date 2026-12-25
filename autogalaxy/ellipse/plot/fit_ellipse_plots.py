@@ -202,7 +202,11 @@ def subplot_ellipse_errors(
     fit_ellipse_list = [[] for _ in range(len(fit_pdf_list[0]))]
 
     for fit_list in fit_pdf_list:
-        ellipse_centre_list.append(fit_list[0].ellipse.centre)
+        # The points are in the dataset's own frame, so the centre must be too.
+        centre = fit_list[0].native_coordinates_from(
+            np.array([fit_list[0].ellipse.centre], dtype=float)
+        )[0]
+        ellipse_centre_list.append((float(centre[0]), float(centre[1])))
         for i, fit in enumerate(fit_list):
             points = fit.points_from_major_axis_from()
             x = points[:, 1]

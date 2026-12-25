@@ -9,6 +9,7 @@ from autogalaxy.profiles.mass.dark.mcr_util import (
     kappa_s_and_scale_radius_for_duffy,
     kappa_s_and_scale_radius_for_ludlow,
     kappa_s_and_scale_radius_for_ludlow_gnfw,
+    radius_at_200_arcsec_from,
 )
 
 INNER_SLOPES = np.linspace(0.0, 2.4, 13)
@@ -93,6 +94,20 @@ def test__kappa_s_and_scale_radius_for_relation__jax_over_any_one_input_matches_
     """
     _assert_jax_over_one_input_matches_numpy(
         values_from=lambda value: function(**{**kwargs, name: value}),
+        value=kwargs[name],
+    )
+
+
+@pytest.mark.parametrize("name", ["radius_at_200", "redshift_object"])
+def test__radius_at_200_arcsec_from__jax_over_any_one_input_matches_numpy(name):
+    """
+    The backend was selected from the radius alone, so a free redshift with a fixed radius raised a
+    `ConcretizationTypeError`.
+    """
+    kwargs = dict(radius_at_200=200.0, redshift_object=0.5)
+
+    _assert_jax_over_one_input_matches_numpy(
+        values_from=lambda value: radius_at_200_arcsec_from(**{**kwargs, name: value}),
         value=kwargs[name],
     )
 

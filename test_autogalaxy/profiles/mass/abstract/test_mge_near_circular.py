@@ -50,6 +50,10 @@ def _gaussian(e):
     return ag.mp.Gaussian(ell_comps=e, intensity=1.0, sigma=0.8)
 
 
+def _dpie_potential(e):
+    return ag.mp.dPIEPotential(ell_comps=e, ra=0.1, rs=2.0, b0=1.3)
+
+
 PROFILES = [
     pytest.param(_gnfw(0.5), id="gNFW_0.5"),
     pytest.param(_gnfw(1.0), id="gNFW_1.0"),
@@ -183,6 +187,9 @@ def test__deflections__reverse_mode_ell_comps_gradient_at_and_near_zero(profile_
         pytest.param(_gaussian, "convergence_2d_from", id="Gaussian_convergence"),
         pytest.param(_gaussian, "potential_2d_from", id="Gaussian_potential"),
         pytest.param(_gnfw(1.4), "potential_2d_from", id="gNFW_potential"),
+        pytest.param(
+            _dpie_potential, "potential_2d_from", id="dPIEPotential_potential"
+        ),
     ],
 )
 def test__convergence_and_potential__ell_comps_gradient_at_and_near_zero(

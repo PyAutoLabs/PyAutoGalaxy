@@ -35,6 +35,7 @@ class FitEllipse(aa.FitDataset):
         ellipse: Ellipse,
         multipole_list: Optional[List[EllipseMultipole]] = None,
         use_jax: bool = False,
+        dataset_model: Optional[aa.DatasetModel] = None,
     ):
         """
         A fit to a `DatasetInterp` dataset, using a model image to represent the observed data and noise-map.
@@ -52,9 +53,16 @@ class FitEllipse(aa.FitDataset):
             reductions return raw JAX arrays. The algorithm is identical to
             the NumPy path — both use a single perimeter-sampling pass with
             NaN-marking for masked positions.
-
+        dataset_model
+            The grid transform (`grid_offset`, `grid_rotation_angle`, `grid_linear_map`) which maps the dataset's
+            own (y,x) coordinates to the reference frame. As for `FitImaging`, the model (here the ellipse and its
+            multipoles) is defined in the reference frame. Its `background_sky_level` has no effect, because the
+            residuals are the data minus their mean around the ellipse, which removes any constant.
         """
-        super().__init__(dataset=dataset)
+        super().__init__(dataset=dataset, dataset_model=dataset_model)
+
+        # Without a `dataset_model` the ellipse is sampled where it is, with no transform evaluated.
+        self.has_dataset_model = dataset_model is not None
 
         self.ellipse = ellipse
         self.multipole_list = multipole_list
@@ -76,6 +84,31 @@ class FitEllipse(aa.FitDataset):
         """
         return DatasetInterp(dataset=self.dataset)
 
+    def native_coordinates_from(self, coordinates) -> "np.ndarray | jax.Array":
+        """
+        Map ``(N, 2)`` (y, x) coordinates of the reference frame, in which the ellipse is defined, to the
+        dataset's own frame, in which its data, noise-map and mask are interpolated.
+
+        ``FitImaging`` moves the dataset's grid to the reference frame with ``DatasetModel.transformed_grid_from``,
+        ``p_ref = A p + b``. An ellipse fit has points in the reference frame instead, so it uses the inverse,
+        ``p = A^-1 (p_ref - b)``, with ``A`` and ``b`` read from that one transform so the two cannot disagree.
+
+        The coordinates are returned unchanged if the fit has no ``dataset_model``.
+        """
+        if not self.has_dataset_model:
+            return coordinates
+
+        xp = self._xp
+
+        transformed = self.dataset_model.transformed_grid_from(
+            aa.Grid2DIrregular([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]), xp=xp
+        ).array
+
+        shift = transformed[0]
+        matrix = xp.stack((transformed[1] - shift, transformed[2] - shift), axis=-1)
+
+        return (coordinates - shift) @ xp.linalg.inv(matrix).T
+
     def points_from_major_axis_from(self) -> "np.ndarray | jax.Array":
         """
         Return the ``(N, 2)`` (y, x) coordinates on the ellipse perimeter where
@@ -86,7 +119,9 @@ class FitEllipse(aa.FitDataset):
         1. ``N = Ellipse.total_points_from(pixel_scale)`` perimeter angles are
            generated.
         2. Multipole perturbations (if any) are applied in-place.
-        3. The mask interpolator is evaluated at every point; positions that
+        3. The points are mapped to the dataset's own frame, if the fit has a
+           ``dataset_model`` (see ``native_coordinates_from``).
+        4. The mask interpolator is evaluated at every point; positions that
            sit on (or partly on) masked pixels are marked as NaN via
            ``xp.where(keep, points, nan)``.
 
@@ -118,6 +153,12 @@ class FitEllipse(aa.FitDataset):
                     ellipse=self.ellipse,
                     xp=xp,
                 )
+
+        if self.has_dataset_model:
+            # The perimeter points have the sign of y reversed (`Ellipse.y_from_major_axis_from`), to match the
+            # upwards y-axis of `DatasetInterp`, so it is restored while the transform is applied.
+            y_sign = xp.array([-1.0, 1.0])
+            points = self.native_coordinates_from(points * y_sign) * y_sign
 
         mask_values = self.interp.mask_interp(points, xp=xp)
         keep = mask_values == 0

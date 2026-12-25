@@ -294,6 +294,80 @@ def grid_scaled_2d_for_marching_squares_from(
     return aa.Grid2DIrregular(values=grid_scaled_1d)
 
 
+def evaluation_grid_origin_from(grid, zoom) -> Tuple[float, float]:
+    """
+    Returns the (y,x) centre, in scaled coordinates, of the zoomed region of a grid.
+
+    ``zoom.offset_scaled`` is relative to the centre of the mask, so the mask's own origin is added to it. The
+    coordinates of a grid can also be shifted from those of its mask: ``Grid2D.from_extent`` records an origin of
+    (0.0, 0.0) wherever its extent is. A shift which is the same for every pixel is therefore added too.
+
+    Parameters
+    ----------
+    grid
+        The uniform grid, which may be masked, whose zoomed region is evaluated.
+    zoom
+        The ``Zoom2D`` of the mask of this grid.
+    """
+    mask = grid.mask
+
+    origin = tuple(
+        centre + offset for centre, offset in zip(mask.origin, zoom.offset_scaled)
+    )
+
+    if _is_jax_tracer(grid.array):
+        return origin
+
+    grid_of_mask = aa.util.grid_2d.grid_2d_slim_via_mask_from(
+        mask_2d=np.array(mask), pixel_scales=mask.pixel_scales, origin=mask.origin
+    )
+    shift = np.asarray(grid.slim.array) - grid_of_mask
+    shift_centre = 0.5 * (shift.min(axis=0) + shift.max(axis=0))
+
+    # Coordinates which are not those of a shifted uniform grid (e.g. they are ray-traced) have no such centre, and
+    # rounding errors are not a shift.
+    is_shifted = np.max(np.abs(shift_centre)) > 1.0e-6 * mask.pixel_scale
+    is_uniform = np.max(np.abs(shift - shift_centre)) < 1.0e-3 * mask.pixel_scale
+
+    if not (is_shifted and is_uniform):
+        return origin
+
+    return tuple(float(centre + value) for centre, value in zip(origin, shift_centre))
+
+
+def evaluation_grid_is_unmasked_from(mask, zoom, shape_native, pixel_scale):
+    """
+    Returns a 2D bool array which is ``True`` at the pixels of an evaluation grid that are inside an unmasked pixel of
+    the original mask.
+
+    The evaluation grid is the square around the unmasked pixels, so for example the corners around a circular mask are
+    masked. It has no mask itself, because the eigen values are needed at all of its pixels to find contours.
+
+    Parameters
+    ----------
+    mask
+        The mask of the grid which is evaluated.
+    zoom
+        The ``Zoom2D`` of this mask, whose centre is the centre of the evaluation grid.
+    shape_native
+        The shape of the evaluation grid in pixels.
+    pixel_scale
+        The pixel scale of the evaluation grid.
+    """
+    index_list, is_inside_list = [], []
+
+    for axis in range(2):
+        offset = np.arange(shape_native[axis]) - (shape_native[axis] - 1) / 2.0
+        index = zoom.centre[axis] + offset * pixel_scale / mask.pixel_scales[axis]
+        index = np.rint(index).astype(int)
+        is_inside_list.append((index >= 0) & (index < mask.shape_native[axis]))
+        index_list.append(np.clip(index, 0, mask.shape_native[axis] - 1))
+
+    return ~np.array(mask, dtype=bool)[np.ix_(*index_list)] & np.logical_and.outer(
+        *is_inside_list
+    )
+
+
 def evaluation_grid(func):
     """Resample the effective zoom field, limiting both evaluation-grid axes.
 
@@ -336,14 +410,22 @@ def evaluation_grid(func):
                 for pixels in zoom_shape_native
             )
 
+        is_unmasked = evaluation_grid_is_unmasked_from(
+            mask=grid.mask,
+            zoom=zoom,
+            shape_native=shape_native,
+            pixel_scale=pixel_scale,
+        )
+
         grid = aa.Grid2D.uniform(
             shape_native=shape_native,
             pixel_scales=(pixel_scale, pixel_scale),
-            origin=zoom.offset_scaled,
+            origin=evaluation_grid_origin_from(grid=grid, zoom=zoom),
             respect_small_datasets=False,
         )
 
         grid.is_evaluation_grid = True
+        grid.is_unmasked = is_unmasked
 
         return func(lensing_obj, grid, pixel_scale)
 
@@ -488,6 +570,47 @@ def largest_region_boundary_from(is_region, xp=np):
     outer_side = exterior * neighbour_max(largest, edge=0)
 
     return (inner_side + outer_side) > 0
+
+
+def area_within_padded_paths_from(paths, delta):
+    """
+    Returns the area within each closed path of an array of paths which are padded with NaNs, using JAX.
+
+    ``ZeroSolver`` stops a path within about one step of where it began, without repeating its first point, so the
+    segment which closes the path is included here. The function can be traced by ``jax.jit`` and differentiated.
+
+    The straight segments between the points cut inside the curve. A segment of length c on a curve of curvature k
+    misses an area of c^3 k / 12, and the sum of c k around any closed curve is 2 pi, so for steps of equal length the
+    missing area is pi c^2 / 6 whatever the shape of the curve. This is added.
+
+    Parameters
+    ----------
+    paths
+        The points of every path in order, of shape (total_paths, total_points, 2). Points which are NaN are skipped.
+        The area of a path with no finite points is zero.
+    delta
+        The length of the steps between the points.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    is_valid = jnp.isfinite(paths).all(axis=-1)
+
+    # Every NaN point is replaced by the last valid point before it (or by the first valid point of the path), which
+    # adds segments of zero length.
+    index = jnp.where(is_valid, jnp.arange(paths.shape[1]), -1)
+    index = jax.lax.cummax(index, axis=1)
+    index = jnp.where(index < 0, jnp.argmax(is_valid, axis=1)[:, None], index)
+
+    points = jnp.take_along_axis(paths, index[..., None], axis=1)
+    points = jnp.where(is_valid.any(axis=1)[:, None, None], points, 0.0)
+
+    y, x = points[..., 0], points[..., 1]
+    y_next, x_next = jnp.roll(y, -1, axis=1), jnp.roll(x, -1, axis=1)
+
+    area = 0.5 * jnp.abs(jnp.sum(x * y_next - x_next * y, axis=1))
+
+    return jnp.where(area > 0.0, area + jnp.pi * delta**2 / 6.0, area)
 
 
 class LensCalc:
@@ -1520,20 +1643,137 @@ class LensCalc:
 
         return grid_contour.contour_list
 
-    def _critical_curve_list_from(self, grid, eigen_values) -> List[aa.Grid2DIrregular]:
+    def _critical_curve_list_from(self, grid, sign) -> List[aa.Grid2DIrregular]:
         """
-        Returns the zero contours of an eigen value map which are critical curves (see ``is_critical_curve_from``).
+        Returns the critical curves of the regions of negative eigen value which are at least partly inside a grid and,
+        if they reach its edge, at least partly inside the mask it was made from.
+
+        The critical curves of such a region are only complete if the region is entirely inside the grid. If it reaches
+        the edge of the grid (e.g. because a mask cuts through the critical curve) its contours are open arcs, or
+        there are none at all, and their areas are meaningless. The calculation is then repeated on a grid of the same
+        resolution which extends two and then four times as far.
+
+        A region which reaches the edge without overlapping an unmasked pixel (e.g. of a neighbouring galaxy which is
+        only in the corner of the square around a circular mask) is not part of the lens which is studied, and its
+        curves are not returned. A region with any unmasked pixel is, however small the overlap.
+
+        If the curves are still not complete, or the extended grid would exceed ``max_evaluation_grid_size``, a warning
+        is given and the incomplete curves of the input grid are returned.
 
         Parameters
         ----------
         grid
             The uniform evaluation grid the eigen values are computed on.
-        eigen_values
-            The tangential or radial eigen values on this grid.
+        sign
+            -1 for the tangential and +1 for the radial eigen value.
         """
+        is_unmasked = getattr(grid, "is_unmasked", None)
+        if is_unmasked is None:
+            is_unmasked = np.ones(grid.shape_native, dtype=bool)
+
+        curve_list, is_complete, is_of_interest = self._critical_curves_of_grid_from(
+            grid=grid, sign=sign, is_unmasked=is_unmasked
+        )
+
+        if is_complete:
+            return curve_list
+
+        max_evaluation_grid_size = conf.instance["general"]["grid"][
+            "max_evaluation_grid_size"
+        ]
+
+        for factor in (2, 4):
+            # The same number of pixels is added to every side, so the pixels of the input grid are unchanged.
+            padding = (factor - 1) * max(grid.shape_native) // 2 + 1
+            shape_native = tuple(pixels + 2 * padding for pixels in grid.shape_native)
+
+            if max(shape_native) > max_evaluation_grid_size:
+                break
+
+            extended_grid = aa.Grid2D.uniform(
+                shape_native=shape_native,
+                pixel_scales=grid.pixel_scales,
+                origin=grid.origin,
+                respect_small_datasets=False,
+            )
+            extended_grid.is_evaluation_grid = True
+
+            extended_curve_list, is_complete, _ = self._critical_curves_of_grid_from(
+                grid=extended_grid,
+                sign=sign,
+                is_of_interest=np.pad(is_of_interest, padding),
+            )
+
+            if is_complete:
+                return extended_curve_list
+
+        kind = "tangential" if sign < 0 else "radial"
+
+        warnings.warn(
+            f"The {kind} critical curves extend beyond the grid or mask they are computed on and could not be "
+            f"completed, so they and their caustics are incomplete. Areas, Einstein radii and Einstein masses computed "
+            f"from them are wrong. Use a larger grid or mask, or a coarser `pixel_scale`."
+        )
+
+        return curve_list
+
+    def _critical_curves_of_grid_from(
+        self, grid, sign, is_unmasked=None, is_of_interest=None
+    ) -> Tuple[List[aa.Grid2DIrregular], bool, np.ndarray]:
+        """
+        Returns the zero contours of an eigen value on a grid which are critical curves (see
+        ``is_critical_curve_from``), whether all of them are complete, and a 2D bool array of the pixels in the regions
+        of negative eigen value which they belong to.
+
+        They are complete if none of these regions reaches the edge of the grid.
+
+        Parameters
+        ----------
+        grid
+            The uniform evaluation grid the eigen values are computed on.
+        sign
+            -1 for the tangential and +1 for the radial eigen value.
+        is_unmasked
+            If input, the regions which are used are those which do not reach the edge of the grid and those which
+            overlap a ``True`` pixel of this 2D array.
+        is_of_interest
+            If input instead, the regions which are used are only those which overlap a ``True`` pixel of this 2D array.
+        """
+        from scipy.ndimage import label, map_coordinates
+        from skimage import measure
+
+        if sign < 0:
+            eigen_values = self.tangential_eigen_value_from(grid=grid)
+        else:
+            eigen_values = self.radial_eigen_value_from(grid=grid)
+
         vals = eigen_values.native
-        if vals.min() > -1e-6 or vals.max() < 1e-6:
-            return []
+
+        if vals.min() > -1e-6:
+            return [], True, np.zeros(vals.shape, dtype=bool)
+
+        # Diagonal neighbours are connected, as they are for `find_contours`.
+        labels, _ = label(vals.array < 0.0, structure=np.ones((3, 3)))
+
+        labels_of_edge = np.unique(
+            np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
+        )
+
+        if is_of_interest is None:
+            labels_of_interest = np.union1d(
+                np.setdiff1d(labels, labels_of_edge), labels[is_unmasked]
+            )
+        else:
+            labels_of_interest = labels[is_of_interest]
+
+        labels_of_interest = np.setdiff1d(labels_of_interest, 0)
+        is_of_interest = np.isin(labels, labels_of_interest)
+
+        is_complete = not np.any(np.isin(labels_of_interest, labels_of_edge))
+        is_any_ignored = np.any((labels > 0) & ~is_of_interest)
+
+        if vals.max() < 1e-6:
+            return [], is_complete, is_of_interest
 
         curve_list = self.contour_list_from(grid=grid, contour_array=eigen_values)
 
@@ -1544,23 +1784,33 @@ class LensCalc:
             mask=grid.mask,
         ).native.array
 
-        if not np.any(discriminant < 0.0):
-            return curve_list
+        is_any_complex = np.any(discriminant < 0.0)
 
-        from scipy.ndimage import map_coordinates
-        from skimage import measure
+        if not is_any_complex and not is_any_ignored:
+            return curve_list, is_complete, is_of_interest
 
         def discriminant_from(pixels):
             return map_coordinates(discriminant, pixels.T, order=1, mode="nearest")
 
-        # The contours of `curve_list`, in the same order, in the pixel coordinates of the discriminant map.
+        def is_used(pixels):
+            # Every point of a contour is on the line between a negative and a positive pixel, or on a pixel which is
+            # exactly zero, which is in no region. All points are therefore checked.
+            lower, upper = np.floor(pixels).astype(int), np.ceil(pixels).astype(int)
+            return np.any(is_of_interest[tuple(lower.T)]) or np.any(
+                is_of_interest[tuple(upper.T)]
+            )
+
+        # The contours of `curve_list`, in the same order, in pixel coordinates.
         pixels_list = measure.find_contours(np.array(vals.array), 0)
 
-        return [
+        curve_list = [
             curve
             for curve, pixels in zip(curve_list, pixels_list)
-            if is_critical_curve_from(pixels, discriminant_from)
+            if (not is_any_ignored or is_used(pixels))
+            and (not is_any_complex or is_critical_curve_from(pixels, discriminant_from))
         ]
+
+        return curve_list, is_complete, is_of_interest
 
     @evaluation_grid
     def tangential_critical_curve_list_from(
@@ -1573,6 +1823,8 @@ class LensCalc:
         2) Find contours of all values in the tangential eigen values that are zero using a marching squares algorithm.
         3) Remove contours which are not critical curves, because the eigen values are complex there. These only occur
            for lenses with mass in more than one plane (see `is_critical_curve_from`).
+        4) If a critical curve is cut by the edge of the grid, repeat this on a grid which extends further, so that the
+           curve is complete. A warning is given if it cannot be completed (see `_critical_curve_list_from`).
 
         Due to the use of a marching squares algorithm that requires the zero values of the tangential eigen values to
         be computed, critical curves can only be calculated using the Jacobian and a uniform 2D grid.
@@ -1586,9 +1838,7 @@ class LensCalc:
             If input, the `evaluation_grid` decorator creates the 2D grid at this resolution, therefore enabling the
             critical curve to be computed more accurately using a higher resolution grid.
         """
-        return self._critical_curve_list_from(
-            grid=grid, eigen_values=self.tangential_eigen_value_from(grid=grid)
-        )
+        return self._critical_curve_list_from(grid=grid, sign=-1)
 
     @evaluation_grid
     def radial_critical_curve_list_from(
@@ -1601,6 +1851,8 @@ class LensCalc:
         2) Find contours of all values in the radial eigen values that are zero using a marching squares algorithm.
         3) Remove contours which are not critical curves, because the eigen values are complex there. These only occur
            for lenses with mass in more than one plane (see `is_critical_curve_from`).
+        4) If a critical curve is cut by the edge of the grid, repeat this on a grid which extends further, so that the
+           curve is complete. A warning is given if it cannot be completed (see `_critical_curve_list_from`).
 
         Due to the use of a marching squares algorithm that requires the zero values of the radial eigen values to
         be computed, this critical curves can only be calculated using the Jacobian and a uniform 2D grid.
@@ -1614,9 +1866,7 @@ class LensCalc:
             If input, the `evaluation_grid` decorator creates the 2D grid at this resolution, therefore enabling the
             critical curve to be computed more accurately using a higher resolution grid.
         """
-        return self._critical_curve_list_from(
-            grid=grid, eigen_values=self.radial_eigen_value_from(grid=grid)
-        )
+        return self._critical_curve_list_from(grid=grid, sign=1)
 
     @evaluation_grid
     def tangential_caustic_list_from(
@@ -1836,6 +2086,9 @@ class LensCalc:
         Where two curves merge into one as the lens model changes, the largest area, and therefore this Einstein
         radius, jumps.
 
+        A curve which is only partly inside the mask is completed, so it can be the largest one even if most of it is
+        outside the mask. A warning is given if it is and there are other curves, because it may be that of a neighbour.
+
         The calculation of the tangential critical curves and their areas is described in the functions
          `tangential_critical_curve_list_from()` and `tangential_critical_curve_area_list_from()`.
 
@@ -1855,6 +2108,19 @@ class LensCalc:
         einstein_radii_list = self.einstein_radius_list_from(grid=grid)
 
         if len(einstein_radii_list) > 1:
+            curve_list = self.tangential_critical_curve_list_from(grid=grid)
+            largest = np.array(curve_list[int(np.argmax(einstein_radii_list))])
+            grid_values = np.array(grid.array)
+
+            if np.any(largest.min(axis=0) < grid_values.min(axis=0) - 1.0e-6) or np.any(
+                largest.max(axis=0) > grid_values.max(axis=0) + 1.0e-6
+            ):
+                warnings.warn(
+                    "The Einstein radius is that of the largest tangential critical curve, which extends beyond the "
+                    "grid or mask and may be that of a neighbouring galaxy. Use the `einstein_radius_list_from` "
+                    "function for the Einstein radius of every curve."
+                )
+
             logger.info(
                 """
                 There are multiple tangential critical curves, and the computed Einstein radius is that of the
@@ -2604,7 +2870,9 @@ class LensCalc:
           evaluations (625 by default), negligible next to the contour trace.
         - Skips ``ZeroSolver.path_reduce`` (variable-length output, not jit-able).
         - Computes the enclosed area directly from the raw NaN-padded paths
-          array via a JAX-vectorised shoelace formula.
+          array via a JAX-vectorised shoelace formula
+          (``area_within_padded_paths_from``).
+        - Can be differentiated with ``jax.grad``, with or without ``init_guess``.
         - Returns a single scalar ``jax.Array`` (not a Python ``float``).
 
         Do NOT combine this with ``jax.vmap`` — the underlying
@@ -2658,6 +2926,7 @@ class LensCalc:
         ):
             return float("nan")
         from autogalaxy.operate._zero_contour import zero_solver_type
+        import jax
         import jax.numpy as jnp
 
         ZeroSolver = zero_solver_type()
@@ -2671,7 +2940,9 @@ class LensCalc:
                 xp=jnp,
             )
 
-        init_guess = jnp.atleast_2d(jnp.asarray(init_guess))
+        # The curve does not depend on where its trace starts, and the coarse grid of the automatic seed has points
+        # with no finite gradient (e.g. the centre of an isothermal profile).
+        init_guess = jax.lax.stop_gradient(jnp.atleast_2d(jnp.asarray(init_guess)))
 
         # Reuse the (f, ZeroSolver) pair from PR #434's cache so the warm
         # call inside a jit-cached `compute_latent_variables` reuses JAX's
@@ -2685,17 +2956,9 @@ class LensCalc:
         f, solver = self._zero_contour_cache[cache_key]
 
         # `paths["path"]` has shape (n_seeds, max_steps, 2) — NaN-padded for
-        # invalid / post-termination steps. We compute the shoelace area
-        # directly on the raw array, masking NaN-padded terms to zero.
+        # invalid / post-termination steps.
         paths, _ = solver.zero_contour_finder(f, init_guess, delta=delta, N=N)
-        paths_arr = paths["path"]
-        y = paths_arr[..., 0]
-        x = paths_arr[..., 1]
-        y_next = jnp.roll(y, -1, axis=-1)
-        x_next = jnp.roll(x, -1, axis=-1)
-        terms = x * y_next - x_next * y
-        valid_terms = jnp.where(jnp.isfinite(terms), terms, 0.0)
-        area_per_seed = 0.5 * jnp.abs(jnp.sum(valid_terms, axis=-1))
+        area_per_seed = area_within_padded_paths_from(paths["path"], delta=delta)
         # If multiple seeds landed on the same curve, each computes the same
         # area; take the max so we don't double-count nor under-count when
         # some seeds diverged.

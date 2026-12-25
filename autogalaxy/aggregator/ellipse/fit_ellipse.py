@@ -68,6 +68,11 @@ def _fit_ellipse_from(
 
     ellipse_list_list = _ellipses_from(fit=fit, instance=instance)
 
+    # Every dataset has the one model, as in `_ellipses_from`.
+    dataset_model = getattr(
+        instance if instance is not None else fit.instance, "dataset_model", None
+    )
+
     try:
         multipole_list_list = _multipoles_from(fit=fit, instance=instance)
     except AttributeError:
@@ -84,6 +89,7 @@ def _fit_ellipse_from(
                     dataset=dataset,
                     ellipse=ellipse,
                     multipole_list=multipole_list,
+                    dataset_model=dataset_model,
                 )
             )
 
