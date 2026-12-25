@@ -26,7 +26,7 @@ def test__convergence_2d_from__returns_array2d_not_vector():
     [
         (ag.mp.dPIEPotentialSph, dict(centre=(-0.7, 0.5), b0=5.2, ra=2.0, rs=3.0), [0.1875, 0.1625], 1.033080741, -0.39286169026, 1e-4),
         (ag.mp.dPIEPotentialSph, dict(centre=(-0.1, 0.1), b0=20.0, ra=2.0, rs=3.0), [0.1875, 0.1625], 1.4212977207, 0.308977765378, 1e-4),
-        (ag.mp.dPIEPotential, dict(centre=(0, 0), ell_comps=(0.0, 0.333333), b0=4.0, ra=2.0, rs=3.0), [0.1625, 0.1625], 0.186341843, 0.13176363087, 1e-3),
+        (ag.mp.dPIEPotential, dict(centre=(0, 0), ell_comps=(0.0, 0.333333), b0=4.0, ra=2.0, rs=3.0), [0.1625, 0.1625], 0.215169000609, 0.107584580993, 1e-10),
     ],
     ids=["sph_config_1", "sph_config_2", "elliptical"],
 )
@@ -101,11 +101,7 @@ def test__convergence_func__matches_private_helper():
 
 def test__potential_2d_from__jax_matches_numpy_with_every_parameter_traced():
     """
-    The potential raised a `TypeError` under JAX, because `convergence_func` passed the wrapped radii of the MGE
-    decomposition to `jnp.sqrt`, and the smallest Gaussian width was chosen with the Python `max` of a traced `ra`.
-
-    The tolerance is that of the MGE decomposition: its alternating sum has terms of order 1e10, so the potential
-    changes by a few 1e-7 for changes of the input in its last digit, in NumPy as well.
+    The potential raised a `TypeError` under JAX when `ra` was traced.
     """
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp
@@ -128,5 +124,45 @@ def test__potential_2d_from__jax_matches_numpy_with_every_parameter_traced():
         )
 
     assert np.asarray(potential) == pytest.approx(
-        np.stack([potential_from(p) for p in parameters]), rel=1.0e-5
+        np.stack([potential_from(p) for p in parameters]), rel=1.0e-12
     )
+
+
+@pytest.mark.parametrize("ra", [0.0, 0.1])
+@pytest.mark.parametrize("ell_comps", [(0.0, 0.0), (0.0, 0.1), (0.3, -0.2)])
+def test__deflections_potential_and_convergence__are_derivatives_of_one_potential(
+    ell_comps, ra
+):
+    """
+    The elliptical deflections used to have one factor of `sqrt(1 +- ellip)` where the gradient of the potential has
+    two, so they had a curl and disagreed with the potential and the convergence.
+    """
+    mp = ag.mp.dPIEPotential(
+        centre=(0.1, -0.2), ell_comps=ell_comps, ra=ra, rs=2.0, b0=1.3
+    )
+    points = np.array([[1.0, 0.7], [-0.4, 1.9], [0.3, -0.6], [-2.5, -1.1]])
+    step = 1.0e-5
+
+    def difference_from(func, axis):
+        shift = np.zeros(2)
+        shift[axis] = step
+
+        upper, lower = (
+            np.asarray(func(grid=ag.Grid2DIrregular(points + sign * shift)).array)
+            for sign in (1.0, -1.0)
+        )
+        return (upper - lower) / (2.0 * step)
+
+    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular(points)).array
+    convergence = mp.convergence_2d_from(grid=ag.Grid2DIrregular(points)).array
+
+    for axis in (0, 1):
+        assert difference_from(mp.potential_2d_from, axis) == pytest.approx(
+            deflections[:, axis], abs=1.0e-9
+        )
+
+    d_dy = difference_from(mp.deflections_yx_2d_from, 0)
+    d_dx = difference_from(mp.deflections_yx_2d_from, 1)
+
+    assert d_dy[:, 1] == pytest.approx(d_dx[:, 0], abs=1.0e-9)
+    assert 0.5 * (d_dy[:, 0] + d_dx[:, 1]) == pytest.approx(convergence, abs=1.0e-9)

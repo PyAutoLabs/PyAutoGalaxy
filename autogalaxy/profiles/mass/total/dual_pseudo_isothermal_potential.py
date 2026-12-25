@@ -22,7 +22,7 @@ class dPIEPotential(MassProfile):
         \right)
 
     but ellipticity enters through a pseudo-elliptical radius
-    :math:`R^2 = x^2(1-\epsilon) + y^2(1+\epsilon)` in the deflection, rather
+    :math:`R^2 = x^2(1-\epsilon) + y^2(1+\epsilon)` in the potential, rather
     than through a purely elliptical mass distribution.
 
     Parameters
@@ -169,9 +169,13 @@ class dPIEPotential(MassProfile):
             The grid of (y,x) arc-second coordinates the deflection angles are computed on.
 
         The deflection is :math:`\alpha(R) / R` of the circular profile (``_deflection_over_radius``, a function
-        of :math:`R^2` only) times :math:`(\sqrt{1 + \epsilon} \, y, \sqrt{1 - \epsilon} \, x)`, with
+        of :math:`R^2` only) times :math:`((1 + \epsilon) \, y, (1 - \epsilon) \, x)`, with
         :math:`R^2 = x^2 (1 - \epsilon) + y^2 (1 + \epsilon)`. There is no 0/0 and no clamp on the radius, so
         the deflection goes continuously to 0 at the centre (PyAutoGalaxy#769).
+
+        This is the gradient of the potential :math:`\psi(R)`, by the chain rule: one factor of
+        :math:`\sqrt{1 \pm \epsilon}` comes from the pseudo-elliptical coordinate and one from its derivative
+       .
         """
         ellip = self._ellip(xp)
         grid_radii_squared = grid.array[:, 1] ** 2 * (1 - ellip) + grid.array[
@@ -182,8 +186,8 @@ class dPIEPotential(MassProfile):
         alpha_over_radius = self._deflection_over_radius(grid_radii_squared, xp)
 
         # This is in axes aligned to the major/minor axis
-        deflection_y = alpha_over_radius * xp.sqrt(1 + ellip) * grid.array[:, 0]
-        deflection_x = alpha_over_radius * xp.sqrt(1 - ellip) * grid.array[:, 1]
+        deflection_y = alpha_over_radius * (1 + ellip) * grid.array[:, 0]
+        deflection_x = alpha_over_radius * (1 - ellip) * grid.array[:, 1]
 
         return xp.vstack((deflection_y, deflection_x)).T
 
@@ -238,25 +242,63 @@ class dPIEPotential(MassProfile):
     @aa.decorators.to_array
     @aa.decorators.transform
     def potential_2d_from(self, grid: aa.type.Grid2DLike, xp=np, **kwargs):
-        return self._potential_2d_via_mge_from(grid=grid, xp=xp)
+        r"""
+        Calculate the lensing potential on a grid of (y,x) arc-second coordinates.
 
-    def mge_spec(self, quantity: str, xp=np):
-        """
-        The potential is computed via an MGE of the projected convergence, with 30
-        Gaussians from `max(ra, 0.001) / 10` to `20 * rs`.
-        """
-        from autogalaxy.profiles.mass.abstract.mge import MGESpec
+        The potential is the closed form of the circular profile, whose gradient is ``_deflection_over_radius``
+        times the radius, at the pseudo-elliptical radius :math:`R`:
 
-        if quantity == "potential":
-            return MGESpec(
-                radii_min=xp.maximum(self.ra, 0.001) / 10.0,
-                radii_max=self.rs * 20.0,
-                total_gaussians=30,
-                ellipticity_convention="major",
-                three_D=False,
+        .. math::
+
+            \psi(R) = b_0 \frac{s}{s - a} \left[ F_a(R) - F_s(R) \right], \quad
+            F_t(R) = \sqrt{t^2 + R^2} - t - t \ln \frac{t + \sqrt{t^2 + R^2}}{2t}.
+
+        It is zero at the centre.
+
+        Parameters
+        ----------
+        grid
+            The grid of (y,x) arc-second coordinates the potential is computed on.
+        """
+        ellip = self._ellip(xp)
+        radii_squared = grid.array[:, 1] ** 2 * (1 - ellip) + grid.array[:, 0] ** 2 * (
+            1 + ellip
+        )
+
+        a, s = self.ra, self.rs
+
+        return (
+            self.b0
+            * s
+            / (s - a)
+            * (
+                self._potential_term(radii_squared, a, xp=xp)
+                - self._potential_term(radii_squared, s, xp=xp)
             )
+        )
 
-        return super().mge_spec(quantity=quantity, xp=xp)
+    @staticmethod
+    def _potential_term(radii_squared, scale_radius, xp=np):
+        r"""
+        The function :math:`F_t(R)` of ``potential_2d_from`` for a scale radius :math:`t`.
+
+        With :math:`u = \sqrt{t^2 + R^2} - t = R^2 / (t + \sqrt{t^2 + R^2})` it is
+        :math:`u - t \ln(1 + u / 2t)`, which has no cancellation at small radii. With no core (t = 0) it is
+        :math:`R`. The points where a square root or a division by zero would be evaluated are swapped for safe
+        values first (a double-`where`), so the value and the JAX gradient are finite there.
+        """
+        is_singular_centre = (radii_squared + scale_radius * scale_radius) == 0.0
+        radii_squared_safe = xp.where(is_singular_centre, 1.0, radii_squared)
+        u = radii_squared_safe / (
+            scale_radius + xp.sqrt(scale_radius * scale_radius + radii_squared_safe)
+        )
+        u = xp.where(is_singular_centre, 0.0, u)
+
+        is_coreless = scale_radius == 0.0
+        scale_radius_safe = xp.where(is_coreless, 1.0, scale_radius)
+        log_term = scale_radius * xp.log1p(u / (2.0 * scale_radius_safe))
+
+        return u - log_term
 
 
 class dPIEPotentialSph(dPIEPotential, fixed={"ell_comps": (0.0, 0.0)}):
