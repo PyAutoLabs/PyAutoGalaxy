@@ -284,3 +284,81 @@ def test_curves_which_cannot_be_completed_give_a_warning(monkeypatch, sie, cap, 
         LensCalc.from_mass_obj(sie).einstein_radius_from(
             grid=masked_grid_from(radius=radius)
         )
+
+
+def lens_calc_with_neighbour_from(einstein_radius, neighbour_centre):
+    return LensCalc.from_mass_obj(
+        ag.Galaxies(
+            galaxies=[
+                ag.Galaxy(
+                    redshift=0.5,
+                    mass=ag.mp.IsothermalSph(einstein_radius=einstein_radius),
+                    neighbour=ag.mp.IsothermalSph(
+                        centre=neighbour_centre, einstein_radius=1.5
+                    ),
+                )
+            ]
+        )
+    )
+
+
+def test_neighbour_in_the_corner_outside_a_circular_mask_is_ignored(monkeypatch):
+    """
+    The curve of the neighbour is cut by the corner of the square around the mask, but does not reach the mask. The
+    Einstein radius is that of the lens and not that of the larger neighbour.
+    """
+    set_cap(monkeypatch, 1000)
+
+    lens_calc = lens_calc_with_neighbour_from(
+        einstein_radius=0.8, neighbour_centre=(3.8, 3.8)
+    )
+    grid = masked_grid_from(radius=3.0)
+
+    assert lens_calc.einstein_radius_list_from(grid=grid) == pytest.approx(
+        [0.97], abs=1.0e-3
+    )
+    assert lens_calc.einstein_radius_from(grid=grid) == pytest.approx(0.97, abs=1.0e-3)
+
+
+def test_neighbour_partly_inside_the_mask_is_used_with_a_warning(monkeypatch):
+    set_cap(monkeypatch, 1000)
+
+    lens_calc = lens_calc_with_neighbour_from(
+        einstein_radius=0.8, neighbour_centre=(0.0, 4.6)
+    )
+
+    expected = lens_calc.einstein_radius_from(
+        grid=aa.Grid2D.uniform(shape_native=(300, 300), pixel_scales=0.05)
+    )
+
+    with pytest.warns(UserWarning, match="may be that of a neighbouring galaxy"):
+        einstein_radius = lens_calc.einstein_radius_from(grid=masked_grid_from(3.0))
+
+    assert einstein_radius == pytest.approx(expected, rel=1.0e-8)
+
+
+def test_completed_curve_which_starts_at_a_pixel_of_zero_is_kept(monkeypatch, sie):
+    """The first point of the contour is then on this pixel, which is in no region of negative eigen value."""
+    from skimage import measure
+
+    set_cap(monkeypatch, 1000)
+
+    lens_calc = LensCalc.from_mass_obj(sie)
+    eigen_value_from = lens_calc.tangential_eigen_value_from
+
+    def eigen_value_with_zero_from(grid, xp=np):
+        values = np.array(eigen_value_from(grid=grid).native.array)
+        if values.shape[0] > 60:
+            y, x = np.rint(measure.find_contours(values, 0)[0][0]).astype(int)
+            values[y, x] = 0.0
+            start = measure.find_contours(values, 0)[0][0]
+            assert np.array_equal(start, np.rint(start))
+        return aa.Array2D(values=values, mask=grid.mask)
+
+    monkeypatch.setattr(
+        lens_calc, "tangential_eigen_value_from", eigen_value_with_zero_from
+    )
+
+    assert lens_calc.einstein_radius_from(
+        grid=masked_grid_from(radius=1.4)
+    ) == pytest.approx(1.4906, abs=1.0e-2)

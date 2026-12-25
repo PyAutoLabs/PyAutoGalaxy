@@ -335,6 +335,39 @@ def evaluation_grid_origin_from(grid, zoom) -> Tuple[float, float]:
     return tuple(float(centre + value) for centre, value in zip(origin, shift_centre))
 
 
+def evaluation_grid_is_unmasked_from(mask, zoom, shape_native, pixel_scale):
+    """
+    Returns a 2D bool array which is ``True`` at the pixels of an evaluation grid that are inside an unmasked pixel of
+    the original mask.
+
+    The evaluation grid is the square around the unmasked pixels, so for example the corners around a circular mask are
+    masked. It has no mask itself, because the eigen values are needed at all of its pixels to find contours.
+
+    Parameters
+    ----------
+    mask
+        The mask of the grid which is evaluated.
+    zoom
+        The ``Zoom2D`` of this mask, whose centre is the centre of the evaluation grid.
+    shape_native
+        The shape of the evaluation grid in pixels.
+    pixel_scale
+        The pixel scale of the evaluation grid.
+    """
+    index_list, is_inside_list = [], []
+
+    for axis in range(2):
+        offset = np.arange(shape_native[axis]) - (shape_native[axis] - 1) / 2.0
+        index = zoom.centre[axis] + offset * pixel_scale / mask.pixel_scales[axis]
+        index = np.rint(index).astype(int)
+        is_inside_list.append((index >= 0) & (index < mask.shape_native[axis]))
+        index_list.append(np.clip(index, 0, mask.shape_native[axis] - 1))
+
+    return ~np.array(mask, dtype=bool)[np.ix_(*index_list)] & np.logical_and.outer(
+        *is_inside_list
+    )
+
+
 def evaluation_grid(func):
     """Resample the effective zoom field, limiting both evaluation-grid axes.
 
@@ -377,6 +410,13 @@ def evaluation_grid(func):
                 for pixels in zoom_shape_native
             )
 
+        is_unmasked = evaluation_grid_is_unmasked_from(
+            mask=grid.mask,
+            zoom=zoom,
+            shape_native=shape_native,
+            pixel_scale=pixel_scale,
+        )
+
         grid = aa.Grid2D.uniform(
             shape_native=shape_native,
             pixel_scales=(pixel_scale, pixel_scale),
@@ -385,6 +425,7 @@ def evaluation_grid(func):
         )
 
         grid.is_evaluation_grid = True
+        grid.is_unmasked = is_unmasked
 
         return func(lensing_obj, grid, pixel_scale)
 
@@ -1604,13 +1645,17 @@ class LensCalc:
 
     def _critical_curve_list_from(self, grid, sign) -> List[aa.Grid2DIrregular]:
         """
-        Returns the critical curves of the regions of negative eigen value which are at least partly inside a grid.
+        Returns the critical curves of the regions of negative eigen value which are at least partly inside a grid and,
+        if they reach its edge, at least partly inside the mask it was made from.
 
         The critical curves of such a region are only complete if the region is entirely inside the grid. If it reaches
         the edge of the grid (e.g. because a mask cuts through the critical curve) its contours are open arcs, or
         there are none at all, and their areas are meaningless. The calculation is then repeated on a grid of the same
-        resolution which extends two and then four times as far. Regions which are entirely outside the input grid are
-        not included, so the list has the same curves as before, but complete.
+        resolution which extends two and then four times as far.
+
+        A region which reaches the edge without overlapping an unmasked pixel (e.g. of a neighbouring galaxy which is
+        only in the corner of the square around a circular mask) is not part of the lens which is studied, and its
+        curves are not returned. A region with any unmasked pixel is, however small the overlap.
 
         If the curves are still not complete, or the extended grid would exceed ``max_evaluation_grid_size``, a warning
         is given and the incomplete curves of the input grid are returned.
@@ -1622,8 +1667,12 @@ class LensCalc:
         sign
             -1 for the tangential and +1 for the radial eigen value.
         """
-        curve_list, is_complete = self._critical_curves_of_grid_from(
-            grid=grid, sign=sign, shape_of_interest=grid.shape_native
+        is_unmasked = getattr(grid, "is_unmasked", None)
+        if is_unmasked is None:
+            is_unmasked = np.ones(grid.shape_native, dtype=bool)
+
+        curve_list, is_complete, is_of_interest = self._critical_curves_of_grid_from(
+            grid=grid, sign=sign, is_unmasked=is_unmasked
         )
 
         if is_complete:
@@ -1649,8 +1698,10 @@ class LensCalc:
             )
             extended_grid.is_evaluation_grid = True
 
-            extended_curve_list, is_complete = self._critical_curves_of_grid_from(
-                grid=extended_grid, sign=sign, shape_of_interest=grid.shape_native
+            extended_curve_list, is_complete, _ = self._critical_curves_of_grid_from(
+                grid=extended_grid,
+                sign=sign,
+                is_of_interest=np.pad(is_of_interest, padding),
             )
 
             if is_complete:
@@ -1667,13 +1718,14 @@ class LensCalc:
         return curve_list
 
     def _critical_curves_of_grid_from(
-        self, grid, sign, shape_of_interest: Tuple[int, int]
-    ) -> Tuple[List[aa.Grid2DIrregular], bool]:
+        self, grid, sign, is_unmasked=None, is_of_interest=None
+    ) -> Tuple[List[aa.Grid2DIrregular], bool, np.ndarray]:
         """
         Returns the zero contours of an eigen value on a grid which are critical curves (see
-        ``is_critical_curve_from``), and whether all of them are complete.
+        ``is_critical_curve_from``), whether all of them are complete, and a 2D bool array of the pixels in the regions
+        of negative eigen value which they belong to.
 
-        They are complete if no region of negative eigen value which they enclose reaches the edge of the grid.
+        They are complete if none of these regions reaches the edge of the grid.
 
         Parameters
         ----------
@@ -1681,9 +1733,11 @@ class LensCalc:
             The uniform evaluation grid the eigen values are computed on.
         sign
             -1 for the tangential and +1 for the radial eigen value.
-        shape_of_interest
-            The shape in pixels of the central part of the grid. Only the contours of regions which are at least partly
-            inside it are returned.
+        is_unmasked
+            If input, the regions which are used are those which do not reach the edge of the grid and those which
+            overlap a ``True`` pixel of this 2D array.
+        is_of_interest
+            If input instead, the regions which are used are only those which overlap a ``True`` pixel of this 2D array.
         """
         from scipy.ndimage import label, map_coordinates
         from skimage import measure
@@ -1696,22 +1750,30 @@ class LensCalc:
         vals = eigen_values.native
 
         if vals.min() > -1e-6:
-            return [], True
+            return [], True, np.zeros(vals.shape, dtype=bool)
 
         # Diagonal neighbours are connected, as they are for `find_contours`.
         labels, _ = label(vals.array < 0.0, structure=np.ones((3, 3)))
 
-        interest = tuple(
-            slice((pixels - pixels_of_interest) // 2, (pixels + pixels_of_interest) // 2)
-            for pixels, pixels_of_interest in zip(labels.shape, shape_of_interest)
+        labels_of_edge = np.unique(
+            np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
         )
-        edge = np.concatenate((labels[0], labels[-1], labels[:, 0], labels[:, -1]))
-        labels_of_interest = np.setdiff1d(labels[interest], 0)
 
-        is_complete = not np.any(np.isin(labels_of_interest, edge))
+        if is_of_interest is None:
+            labels_of_interest = np.union1d(
+                np.setdiff1d(labels, labels_of_edge), labels[is_unmasked]
+            )
+        else:
+            labels_of_interest = labels[is_of_interest]
+
+        labels_of_interest = np.setdiff1d(labels_of_interest, 0)
+        is_of_interest = np.isin(labels, labels_of_interest)
+
+        is_complete = not np.any(np.isin(labels_of_interest, labels_of_edge))
+        is_any_ignored = np.any((labels > 0) & ~is_of_interest)
 
         if vals.max() < 1e-6:
-            return [], is_complete
+            return [], is_complete, is_of_interest
 
         curve_list = self.contour_list_from(grid=grid, contour_array=eigen_values)
 
@@ -1723,22 +1785,20 @@ class LensCalc:
         ).native.array
 
         is_any_complex = np.any(discriminant < 0.0)
-        is_extended = tuple(shape_of_interest) != tuple(labels.shape)
 
-        if not is_any_complex and not is_extended:
-            return curve_list, is_complete
+        if not is_any_complex and not is_any_ignored:
+            return curve_list, is_complete, is_of_interest
 
         def discriminant_from(pixels):
             return map_coordinates(discriminant, pixels.T, order=1, mode="nearest")
 
-        def is_of_interest(pixels):
-            # Every point of a contour is between a negative and a positive pixel, and only the negative one has a label.
-            y, x = pixels[0]
-            region = max(
-                labels[int(np.floor(y)), int(np.floor(x))],
-                labels[int(np.ceil(y)), int(np.ceil(x))],
+        def is_used(pixels):
+            # Every point of a contour is on the line between a negative and a positive pixel, or on a pixel which is
+            # exactly zero, which is in no region. All points are therefore checked.
+            lower, upper = np.floor(pixels).astype(int), np.ceil(pixels).astype(int)
+            return np.any(is_of_interest[tuple(lower.T)]) or np.any(
+                is_of_interest[tuple(upper.T)]
             )
-            return region in labels_of_interest
 
         # The contours of `curve_list`, in the same order, in pixel coordinates.
         pixels_list = measure.find_contours(np.array(vals.array), 0)
@@ -1746,11 +1806,11 @@ class LensCalc:
         curve_list = [
             curve
             for curve, pixels in zip(curve_list, pixels_list)
-            if (not is_extended or is_of_interest(pixels))
+            if (not is_any_ignored or is_used(pixels))
             and (not is_any_complex or is_critical_curve_from(pixels, discriminant_from))
         ]
 
-        return curve_list, is_complete
+        return curve_list, is_complete, is_of_interest
 
     @evaluation_grid
     def tangential_critical_curve_list_from(
@@ -2026,6 +2086,9 @@ class LensCalc:
         Where two curves merge into one as the lens model changes, the largest area, and therefore this Einstein
         radius, jumps.
 
+        A curve which is only partly inside the mask is completed, so it can be the largest one even if most of it is
+        outside the mask. A warning is given if it is and there are other curves, because it may be that of a neighbour.
+
         The calculation of the tangential critical curves and their areas is described in the functions
          `tangential_critical_curve_list_from()` and `tangential_critical_curve_area_list_from()`.
 
@@ -2045,6 +2108,19 @@ class LensCalc:
         einstein_radii_list = self.einstein_radius_list_from(grid=grid)
 
         if len(einstein_radii_list) > 1:
+            curve_list = self.tangential_critical_curve_list_from(grid=grid)
+            largest = np.array(curve_list[int(np.argmax(einstein_radii_list))])
+            grid_values = np.array(grid.array)
+
+            if np.any(largest.min(axis=0) < grid_values.min(axis=0) - 1.0e-6) or np.any(
+                largest.max(axis=0) > grid_values.max(axis=0) + 1.0e-6
+            ):
+                warnings.warn(
+                    "The Einstein radius is that of the largest tangential critical curve, which extends beyond the "
+                    "grid or mask and may be that of a neighbouring galaxy. Use the `einstein_radius_list_from` "
+                    "function for the Einstein radius of every curve."
+                )
+
             logger.info(
                 """
                 There are multiple tangential critical curves, and the computed Einstein radius is that of the
