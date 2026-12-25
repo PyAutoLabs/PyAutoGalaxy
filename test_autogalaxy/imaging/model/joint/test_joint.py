@@ -680,6 +680,34 @@ def test__r5_2__basis_and_fixed_galaxy_of_one_dataset_pass():
     ag.imaging.model.joint.joint_model_check(model=model)
 
 
+def test__r5_2__fixed_standard_profiles_may_differ_within_a_band():
+    """
+    Each dataset evaluates its own standard (not linear) profiles, so fixed ones may differ, e.g. a different
+    neighbour in each exposure's footprint, which have the same path because both are the first `extra_galaxies`.
+    """
+    model = _joint_model(_base_model(), total=2)
+
+    for dataset_model, centre, intensity in zip(
+        model.datasets, [(1.0, 1.0), (-1.0, 1.0)], [1.0, 2.0]
+    ):
+        dataset_model.extra_galaxies = af.Collection(
+            ag.Galaxy(
+                redshift=0.5, light=ag.lp.Sersic(centre=centre, intensity=intensity)
+            )
+        )
+
+    ag.imaging.model.joint.joint_model_check(model=model)
+
+    # Linear profiles share one intensity in a band, so they must be the same profile.
+    for dataset_model, centre in zip(model.datasets, [(1.0, 1.0), (-1.0, 1.0)]):
+        dataset_model.extra_galaxies = af.Collection(
+            ag.Galaxy(redshift=0.5, light=ag.lp_linear.Sersic(centre=centre))
+        )
+
+    with pytest.raises(ag.exc.AnalysisException, match="extra_galaxies.0.light.centre"):
+        ag.imaging.model.joint.joint_model_check(model=model)
+
+
 def test__r5_2__unshared_light_prior_raises_naming_the_path():
     base = _base_model()
     model = _joint_model(base, total=2)

@@ -17,9 +17,10 @@ The rules which make such a model a valid joint model are checked here, before t
   source reconstruction), whose regularization and mesh come from the band's reference dataset. Every light,
   pixelization (mesh, image-mesh, regularization) and other galaxy prior must therefore be the same prior object in
   every dataset of a band. The pixelization mesh is built once, from the reference dataset, so mesh priors must also
-  be the same object across bands. A fixed value must likewise be the same value: the regularization and mesh
-  of only one dataset are used, so a different one would be ignored, and light profiles which share an intensity
-  must have one shape.
+  be the same object across bands. A fixed value of a mesh, image-mesh, regularization or linear light profile must
+  likewise be the same value: the regularization and mesh of only one dataset are used, so a different one would be
+  ignored, and linear light profiles which share an intensity must have one shape. The fixed values of other profiles
+  may differ, because each dataset evaluates its own (e.g. a different neighbour in each exposure's footprint).
 
 `joint_solve_plan_from` builds the `aa.JointSolvePlan` of the joint inversion from the model: one key per linear
 object of every dataset, `(band, galaxy_path, local_index)`, in the order of each dataset's inversion. Keys of one
@@ -55,6 +56,14 @@ DATASET_MODEL_TRANSFORM_NAMES = (
     "grid_offset",
     "grid_rotation_angle",
     "grid_linear_map",
+)
+
+# The objects whose fixed values the datasets of a band share: they set up or solve the band's one linear system.
+SHARED_FIXED_CLASSES = (
+    LightProfileLinear,
+    aa.AbstractMesh,
+    aa.AbstractImageMesh,
+    aa.AbstractRegularization,
 )
 
 # The attributes of a dataset's model holding galaxies (see `Analysis.galaxies_via_instance_from`).
@@ -148,8 +157,10 @@ def _galaxy_path_prior_dict_from(dataset_model) -> Dict[Tuple, af.Prior]:
 
 def _galaxy_path_value_dict_from(dataset_instance) -> Dict[Tuple, Any]:
     """
-    Every constructor parameter of every object under the galaxy collections of one dataset's instance, and the class
-    of the object, by path.
+    Every constructor parameter of every mesh, image-mesh, regularization and linear light profile under the galaxy
+    collections of one dataset's instance, and the class of the object, by path.
+
+    Other profiles are left out: each dataset evaluates its own, so fixed values which differ are fitted correctly.
 
     Only the parameters an object's constructor takes are read, not its other attributes, because some tell objects
     apart rather than describe them (e.g. an `id`) and so differ between copies of one model.
@@ -162,20 +173,14 @@ def _galaxy_path_value_dict_from(dataset_instance) -> Dict[Tuple, Any]:
         if (
             len(path) < 2
             or path[0] not in GALAXY_COLLECTION_NAMES
-            or isinstance(obj, af.ModelInstance)
-            or not hasattr(obj, "__dict__")
+            or not isinstance(obj, SHARED_FIXED_CLASSES)
         ):
             continue
 
         path = tuple(path)
         path_value_dict[path] = type(obj)
 
-        try:
-            names = inspect.signature(type(obj)).parameters
-        except ValueError:  # A builtin class without a signature.
-            continue
-
-        for name in names:
+        for name in inspect.signature(type(obj)).parameters:
             if name in vars(obj):
                 path_value_dict.setdefault((*path, name), vars(obj)[name])
 
@@ -246,9 +251,9 @@ def joint_model_check(
     - R5.1: the reference dataset's `dataset_model` grid transform (offset, rotation, linear map) is fixed.
     - R5.2: within a band, every galaxy prior (light, mesh, image-mesh, regularization, ...) is the same prior
       in every dataset, compared by prior identity (the prior `id`, which `base.copy()` keeps); mesh and image-mesh
-      priors are the same prior in every dataset of every band. Every fixed value there is compared by value, so
-      e.g. a regularization coefficient fixed at different values in two datasets of a band raises too, as do
-      profiles, meshes or regularizations of different classes.
+      priors are the same prior in every dataset of every band. The fixed values of meshes, image-meshes,
+      regularizations and linear light profiles are compared by value, so e.g. a regularization coefficient fixed at
+      different values in two datasets of a band raises too, as do two of these of different classes.
 
     Each error names the parameter's path, the datasets which differ and both priors or values.
 
@@ -369,6 +374,8 @@ def _check_shared(
             ("fixed value", "value") if fixed else ("prior", "prior object")
         )
 
+        light = "linear light" if fixed else "light"
+
         if only == "mesh":
             reason = (
                 f"The mesh is built once, from the reference dataset {index_0}, so mesh and image-mesh {kind}s must "
@@ -377,7 +384,7 @@ def _check_shared(
         else:
             reason = (
                 f"Datasets of one band (band {band_1!r}) share their linear parameters and their band reference "
-                f"dataset's regularization and mesh, so every light, mesh, image-mesh and regularization {kind} must "
+                f"dataset's regularization and mesh, so every {light}, mesh, image-mesh and regularization {kind} must "
                 f"be the same {same} in every dataset of the band"
             )
 
