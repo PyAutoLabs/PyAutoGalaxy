@@ -58,12 +58,8 @@ def test__blurred_image_2d_from__galaxy_with_operated_and_non_operated_profiles_
         blurring_image=blurring_image_2d_not_operated,
     )
 
-    assert (
-        blurred_image_2d
-        == pytest.approx(
-            blurred_image_2d_manual_not_operated.array + image_2d_operated.array
-        ),
-        1.0e-4,
+    assert blurred_image_2d.array == pytest.approx(
+        blurred_image_2d_manual_not_operated.array + image_2d_operated.array, 1.0e-4
     )
 
 

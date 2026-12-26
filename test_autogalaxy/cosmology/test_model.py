@@ -155,6 +155,20 @@ def test__default_cosmology_is_planck18():
     assert ag.cosmo.default_cosmology().H0 == 67.66
 
 
+def angular_diameter_distance_z1z2_from(reference, z1, z2):
+    """
+    The angular diameter distance in Mpc between two redshifts of a flat astropy cosmology.
+
+    Astropy 8 deprecated `angular_diameter_distance_z1z2` for a two-redshift call of `angular_diameter_distance` which
+    earlier versions do not have, so it is formed from the comoving distances, which every version has.
+    """
+    assert reference.Ok0 == 0.0
+
+    return (
+        reference.comoving_distance(z2).value - reference.comoving_distance(z1).value
+    ) / (1.0 + z2)
+
+
 @pytest.mark.parametrize("name", ["Planck15", "Planck18"])
 def test__planck_cosmologies_match_astropy(name):
     astropy_cosmology = pytest.importorskip("astropy.cosmology")
@@ -164,7 +178,7 @@ def test__planck_cosmologies_match_astropy(name):
 
     for z1, z2 in [(0.0, 0.5), (0.5, 2.0), (1.0, 6.0)]:
         assert cosmology.angular_diameter_distance_kpc_z1z2(z1, z2) == pytest.approx(
-            1.0e3 * reference.angular_diameter_distance_z1z2(z1, z2).value, rel=5.0e-5
+            1.0e3 * angular_diameter_distance_z1z2_from(reference, z1, z2), rel=5.0e-5
         )
 
     assert cosmology.Om0_total_from() == pytest.approx(
@@ -184,7 +198,7 @@ def test__flat_wcdm_matches_astropy():
     reference = astropy_cosmology.FlatwCDM(**kwargs)
 
     assert cosmology.angular_diameter_distance_kpc_z1z2(0.5, 2.0) == pytest.approx(
-        1.0e3 * reference.angular_diameter_distance_z1z2(0.5, 2.0).value, rel=1.0e-5
+        1.0e3 * angular_diameter_distance_z1z2_from(reference, 0.5, 2.0), rel=1.0e-5
     )
     assert ag.cosmo.is_same_cosmology(ag.cosmo.FlatwCDM(), ag.cosmo.FlatLambdaCDM())
 

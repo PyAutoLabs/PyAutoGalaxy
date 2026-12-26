@@ -270,3 +270,40 @@ def test__deflections_yx_2d_from__jax_grad_ell_comps_near_circular_matches_finit
 
         assert np.all(np.isfinite(grad))
         assert grad == pytest.approx(fd, abs=1.0e-6)
+
+
+@pytest.mark.parametrize("ell_comps", [(0.0, 0.0), (1.0e-6, 0.0), (0.0, 1.0e-6)])
+def test__deflections_yx_2d_from__near_circular_on_the_y_axis_raises_no_warning(ell_comps):
+    """
+    On the y-axis |y / Psi| = 1, so near the circular limit, where the closed form is evaluated but not used, a safe
+    s of 1 made it arctanh(1): a divide-by-zero warning, and in JAX a NaN reverse-mode gradient.
+    """
+    mass = ag.mp.Isothermal(centre=(0.0, 0.0), ell_comps=ell_comps, einstein_radius=1.3)
+    y_axis_grid = ag.Grid2DIrregular([(1.0, 0.0), (-2.0, 0.0)])
+
+    with np.errstate(all="raise"):
+        deflections = mass.deflections_yx_2d_from(grid=y_axis_grid)
+
+    assert deflections.array == pytest.approx(
+        np.array([[1.3, 0.0], [-1.3, 0.0]]), abs=1.0e-5
+    )
+
+
+def test__deflections_yx_2d_from__jax_reverse_gradient_near_circular_on_the_y_axis_is_finite():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    with jax.enable_x64(True):
+        y_axis_grid = ag.Grid2DIrregular([(1.0, 0.0), (-2.0, 0.0)])
+
+        def f(e):
+            mass = ag.mp.Isothermal(
+                centre=(0.0, 0.0), ell_comps=(e[0], e[1]), einstein_radius=1.3
+            )
+            return mass.deflections_yx_2d_from(grid=y_axis_grid, xp=jnp).array[0, 0]
+
+        e = jnp.array([0.0, 1.0e-6])
+        reverse = np.asarray(jax.grad(f)(e))
+
+        assert np.all(np.isfinite(reverse))
+        assert reverse == pytest.approx(np.asarray(jax.jacfwd(f)(e)), abs=1.0e-10)
