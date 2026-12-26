@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 import numpy as np
-from typing import Callable, List, Tuple
+from typing import Callable, List, Optional, Tuple
 
 import autoarray as aa
 
@@ -9,11 +9,12 @@ class CSESpec:
     def __init__(
         self,
         func: Callable,
-        radii_min: float,
-        radii_max: float,
+        core_radii_from: Callable,
+        sample_radii_from: Callable,
         total_cses: int,
         sample_points: int,
         amplitude: float = 1.0,
+        fit_floor_from: Optional[Callable] = None,
     ):
         """
         How a mass profile's convergence is decomposed into cored steep ellipsoids (CSEs).
@@ -25,10 +26,10 @@ class CSESpec:
         ----------
         func
             The radial convergence function the CSEs are fitted to.
-        radii_min
-            The smallest radius of the fit.
-        radii_max
-            The largest radius of the fit.
+        core_radii_from
+            The function of a number of CSEs which returns their core radii.
+        sample_radii_from
+            The function of a number of radii which returns the radii `func` is fitted at.
         total_cses
             The number of CSEs.
         sample_points
@@ -37,13 +38,18 @@ class CSESpec:
             A factor the fitted CSE amplitudes are multiplied by. The fit is relative to
             `func`, so `func` cannot be zero; a profile whose normalisation can be zero
             gives `func` with unit normalisation and its normalisation here.
+        fit_floor_from
+            A function of radius which is added to `func` in the denominator of the relative
+            error the fit minimises, so that radii where `func` is well below it are fitted
+            to an absolute error. If `None`, every radius is fitted to its relative error.
         """
         self.func = func
-        self.radii_min = radii_min
-        self.radii_max = radii_max
+        self.core_radii_from = core_radii_from
+        self.sample_radii_from = sample_radii_from
         self.total_cses = total_cses
         self.sample_points = sample_points
         self.amplitude = amplitude
+        self.fit_floor_from = fit_floor_from
 
 
 class MassProfileCSE(ABC):
@@ -154,13 +160,17 @@ class MassProfileCSE(ABC):
             The core radius :math:`s`.
         """
         phi = xp.sqrt(axis_ratio**2.0 * core_radius**2.0 + term1)
-        Psi = (phi + core_radius) ** 2.0 + term2
 
-        return (
-            axis_ratio
-            / (2.0 * core_radius)
-            * xp.log(Psi / ((1.0 + axis_ratio) * core_radius) ** 2.0)
-        )
+        # The argument of the logarithm minus one, written without the difference of nearly
+        # equal numbers it is at radii well inside the core. The amplitudes of the CSEs
+        # cancel, which would make that rounding error visible.
+        excess = (
+            term1
+            + term2
+            + 2.0 * core_radius * term1 / (phi + axis_ratio * core_radius)
+        ) / ((1.0 + axis_ratio) * core_radius) ** 2.0
+
+        return axis_ratio / (2.0 * core_radius) * xp.log1p(excess)
 
     @staticmethod
     def sum_over_cses_from(
@@ -239,10 +249,9 @@ class MassProfileCSE(ABC):
 
         amplitude_list, core_radius_list = self._decompose_convergence_via_cse_from(
             func=spec.func,
-            radii_min=spec.radii_min,
-            radii_max=spec.radii_max,
-            total_cses=spec.total_cses,
-            sample_points=spec.sample_points,
+            core_radius_list=spec.core_radii_from(spec.total_cses),
+            r_samples=spec.sample_radii_from(spec.sample_points),
+            fit_floor_from=spec.fit_floor_from,
             xp=xp,
         )
 
@@ -251,10 +260,9 @@ class MassProfileCSE(ABC):
     def _decompose_convergence_via_cse_from(
         self,
         func: Callable,
-        radii_min: float,
-        radii_max: float,
-        total_cses: int = 25,
-        sample_points: int = 100,
+        core_radius_list: np.ndarray,
+        r_samples: np.ndarray,
+        fit_floor_from: Optional[Callable] = None,
         xp=np,
     ) -> Tuple[List, List]:
         """
@@ -267,14 +275,13 @@ class MassProfileCSE(ABC):
         ----------
         func
             The function representing the profile that is decomposed into CSEs.
-        radii_min:
-            The minimum radius to fit
-        radii_max:
-            The maximum radius to fit
-        total_cses
-            The number of CSEs used to approximate the input func.
-        sample_points: int (should be larger than 'total_cses')
-            The number of data points to fit
+        core_radius_list
+            The core radius of every CSE used to approximate the input func.
+        r_samples
+            The radii the input func is fitted at (there should be more of them than CSEs).
+        fit_floor_from
+            A function of radius added to `func` in the denominator of the relative error the
+            fit minimises (see `CSESpec`).
 
         Returns
         -------
@@ -284,15 +291,13 @@ class MassProfileCSE(ABC):
         """
         error_sigma = 0.1  # error spread. Could be any value.
 
-        r_samples = xp.logspace(
-            xp.log10(radii_min), xp.log10(radii_max), sample_points
-        )
         y_samples = xp.ones_like(r_samples) / error_sigma
         y_samples_func = func(r_samples)
 
-        core_radius_list = xp.logspace(
-            xp.log10(radii_min), xp.log10(radii_max), total_cses
-        )
+        if fit_floor_from is not None:
+            scale = y_samples_func + fit_floor_from(r_samples)
+            y_samples = y_samples * (y_samples_func / scale)
+            y_samples_func = scale
 
         # Different from Masamune's (2106.11464) method, I set S to a series fixed values. So that
         # the decomposition can be solved linearly.
