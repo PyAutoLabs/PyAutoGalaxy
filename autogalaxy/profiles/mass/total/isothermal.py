@@ -104,8 +104,9 @@ class Isothermal(PowerLaw, fixed={"slope": 2.0}):
         small = one_minus_q2 < 1.0e-4
 
         # Double-where: the closed form is evaluated at a safe s^2 wherever the series is used, so its unused branch
-        # never produces an inf / NaN value or gradient at q = 1.
-        sqrt_one_minus_q2 = xp.sqrt(xp.where(small, 1.0, one_minus_q2))
+        # never produces an inf / NaN value or gradient at q = 1. The safe value is below 1, because |t_y| = 1 on the
+        # y-axis, where s = 1 would make the unused branch arctanh(1) = inf and its reverse-mode gradient NaN.
+        sqrt_one_minus_q2 = xp.sqrt(xp.where(small, 0.25, one_minus_q2))
 
         factor = (
             2.0 * self.einstein_radius_rescaled(xp) * axis_ratio / sqrt_one_minus_q2
