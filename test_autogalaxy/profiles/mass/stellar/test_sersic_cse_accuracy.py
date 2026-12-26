@@ -212,6 +212,13 @@ def test__cse_amplitudes__numpy_matches_jax(profile, amplitude_tolerance):
         np.abs(convergence_np - convergence_jax) < 1.0e-6 * (convergence_jax + floor)
     )
 
+    # The floor is large near the centre, so where most of the light is the convergence is
+    # also compared without it.
+    bright = (sample_radii > 2.0e-3 * profile.effective_radius) & (
+        sample_radii < 3.0 * profile.effective_radius
+    )
+    assert convergence_np[bright] == pytest.approx(convergence_jax[bright], rel=1.0e-6)
+
 
 @pytest.mark.parametrize(
     "profile",

@@ -48,6 +48,12 @@ def sersic_cse_spec_from(
       the radius. That sum is of the order of the mean convergence inside the radius, which is
       what the deflections depend on.
 
+    The split set keeps the deflections within 1e-3 of the integral for gradients of 0 to
+    about 1.6 (3e-3 at an index of 8). The error then grows: it is 4e-3 at 1.7 and 0.18 at 1.9,
+    for an index of 4. With a negative gradient the convergence falls to zero at the centre,
+    where the deflections are tiny and their relative error is large (at most 1e-6 of the
+    peak deflection).
+
     The set is selected with ``xp.where``, so the profile traces inside ``jax.jit`` when
     ``sersic_index``, ``effective_radius`` or ``mass_to_light_gradient`` are tracers: Python
     ``if`` statements cannot branch on a tracer value. ``jax.jit`` also requires static array
