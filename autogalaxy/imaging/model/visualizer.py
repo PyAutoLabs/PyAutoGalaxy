@@ -93,7 +93,9 @@ class VisualizerImaging(af.Visualizer):
 
         galaxies = fit.galaxies_linear_light_profiles_to_light_profiles
 
-        plotter.galaxies(galaxies=galaxies, grid=fit.grids.lp)
+        plotter.galaxies(
+            galaxies=galaxies, grid=fit.grids.lp, dataset_model=fit.dataset_model
+        )
 
         if fit.inversion is not None:
             try:
