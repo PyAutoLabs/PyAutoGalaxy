@@ -62,11 +62,13 @@ def plot_ellipse_residuals(array, fit_list, colors, output, for_subplot: bool = 
             markersize=2.5,
             color=color_plot,
         )
-        plt.axhline(
-            np.nanmean(fit.data_interp),
-            linestyle=":",
-            color=color_plot,
-        )
+        # An ellipse whose points are all masked has only NaN data and so no mean to draw.
+        if np.any(np.isfinite(fit.data_interp)):
+            plt.axhline(
+                np.nanmean(fit.data_interp),
+                linestyle=":",
+                color=color_plot,
+            )
 
     ax.set_xticks([0, 90, 180, 270, 360])
 
