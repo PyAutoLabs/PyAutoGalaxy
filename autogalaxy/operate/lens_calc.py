@@ -299,8 +299,8 @@ def evaluation_grid_origin_from(grid, zoom) -> Tuple[float, float]:
     Returns the (y,x) centre, in scaled coordinates, of the zoomed region of a grid.
 
     ``zoom.offset_scaled`` is relative to the centre of the mask, so the mask's own origin is added to it. The
-    coordinates of a grid can also be shifted from those of its mask: ``Grid2D.from_extent`` records an origin of
-    (0.0, 0.0) wherever its extent is. A shift which is the same for every pixel is therefore added too.
+    coordinates of a grid can also be shifted from those of its mask, and a shift which is the same for every pixel is
+    therefore added too.
 
     Parameters
     ----------
