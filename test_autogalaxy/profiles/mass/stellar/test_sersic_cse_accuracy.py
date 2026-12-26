@@ -39,7 +39,13 @@ amplitudes to round-off: on this conditioning the amplitudes are only fixed to
 about 1e-6 of the largest one, even for an identical matrix. The amplitude test
 therefore compares the difference relative to the largest amplitude (measured
 up to 4e-7, tolerance 1e-5; the old solver gave 0.3 to 1.0) and the fitted
-convergence (measured up to 1e-7, tolerance 1e-6). NumPy and JAX deflections
+convergence (measured up to 1e-7, tolerance 1e-6).
+
+A Sersic index of 0.9 or below has a fit whose errors are relative to the
+convergence plus a floor (see `sersic_cse_spec_from`), because the convergence
+is negligible at the largest radii. Its convergence is compared on that scale.
+Its amplitudes are larger and cancel more, so they agree to 3e-5 (tolerance
+1e-4), while its convergence agrees to 1e-9. NumPy and JAX deflections
 agree to 1e-5 (measured up to 4.2e-6, at r = 1e-4 for the elliptical
 SersicGradient; below 3e-8 at r >= 1e-3).
 """
@@ -163,11 +169,11 @@ amplitude_profiles = [
 
 
 @pytest.mark.parametrize(
-    "profile",
-    amplitude_profiles,
+    "profile, amplitude_tolerance",
+    list(zip(amplitude_profiles, [1.0e-4, 1.0e-5, 1.0e-5, 1.0e-4])),
     ids=["sersic_sph_n0.6", "sersic_sph_n1", "sersic_sph_n4", "sersic_ell_n0.6"],
 )
-def test__cse_amplitudes__numpy_matches_jax(profile):
+def test__cse_amplitudes__numpy_matches_jax(profile, amplitude_tolerance):
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp
 
@@ -185,7 +191,10 @@ def test__cse_amplitudes__numpy_matches_jax(profile):
     assert core_radii_np == pytest.approx(core_radii_jax, rel=1.0e-12)
 
     largest_amplitude = np.max(np.abs(amplitudes_jax))
-    assert np.max(np.abs(amplitudes_np - amplitudes_jax)) < 1.0e-5 * largest_amplitude
+    assert (
+        np.max(np.abs(amplitudes_np - amplitudes_jax))
+        < amplitude_tolerance * largest_amplitude
+    )
 
     sample_radii = np.logspace(
         np.log10(core_radii_np[0]), np.log10(core_radii_np[-1]), 200
@@ -196,7 +205,19 @@ def test__cse_amplitudes__numpy_matches_jax(profile):
     convergence_np = cse_matrix @ amplitudes_np
     convergence_jax = cse_matrix @ amplitudes_jax
 
-    assert convergence_np == pytest.approx(convergence_jax, rel=1.0e-6)
+    # The floor is zero for an index above 0.9.
+    floor = profile.cse_spec(grid_radii=np.array([0.5])).fit_floor_from(sample_radii)
+
+    assert np.all(
+        np.abs(convergence_np - convergence_jax) < 1.0e-6 * (convergence_jax + floor)
+    )
+
+    # The floor is large near the centre, so where most of the light is the convergence is
+    # also compared without it.
+    bright = (sample_radii > 2.0e-3 * profile.effective_radius) & (
+        sample_radii < 3.0 * profile.effective_radius
+    )
+    assert convergence_np[bright] == pytest.approx(convergence_jax[bright], rel=1.0e-6)
 
 
 @pytest.mark.parametrize(

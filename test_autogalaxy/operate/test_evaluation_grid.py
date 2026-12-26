@@ -146,8 +146,8 @@ def grid_centred_on(centre, via_extent):
 @pytest.mark.parametrize("via_extent", [False, True])
 def test_critical_curves_move_with_the_origin_of_the_grid(monkeypatch, via_extent):
     """
-    A grid which is itself centred away from (0.0, 0.0), either with an origin or as a `Grid2D.from_extent` grid (whose
-    origin is recorded as (0.0, 0.0)), is evaluated around its own centre and not around (0.0, 0.0).
+    A grid which is itself centred away from (0.0, 0.0), either with an origin or as a `Grid2D.from_extent` grid, is
+    evaluated around its own centre and not around (0.0, 0.0).
     """
     set_cap(monkeypatch, 1000)
 

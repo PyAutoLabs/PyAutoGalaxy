@@ -17,88 +17,130 @@ from autogalaxy.profiles import validate
 from autogalaxy.profiles import radial
 
 
-def cse_settings_from(
-    effective_radius, sersic_index, sersic_constant, mass_to_light_gradient, xp=np
-):
+def sersic_cse_spec_from(
+    func,
+    effective_radius,
+    axis_ratio,
+    sersic_index,
+    sersic_constant,
+    mass_to_light_gradient=0.0,
+    amplitude=1.0,
+    xp=np,
+) -> CSESpec:
     """
-    Return the radial fitting range (``upper_dex`` / ``lower_dex``) and the CSE
-    decomposition resolution (``total_cses`` / ``sample_points``) used to decompose
-    a Sersic convergence profile into cored steep ellipsoids.
+    Return how the convergence of a Sersic profile, or of one of its variants, is decomposed
+    into cored steep ellipsoids (CSEs): their core radii, the radii the convergence is fitted
+    at and the weights of the fit.
 
-    Both the standard (``mass_to_light_gradient <= 0.5``) ranges and the steep-gradient
-    (``mass_to_light_gradient > 0.5``, radial-gradient Sersic profiles) ranges are written
-    branch-free using ``xp`` (``jnp.where`` / ``jnp.log10`` under JAX), and the two are
-    selected with ``xp.where`` on the gradient. This lets the profile trace inside
-    ``jax.jit`` when ``sersic_index``, ``effective_radius`` or ``mass_to_light_gradient``
-    are tracers: Python ``if`` statements cannot branch on a tracer value. ``jax.jit``
-    also requires static array shapes, so ``total_cses`` / ``sample_points`` are frozen
-    to the conservative maximum previously used on either path (50 / 80) rather than
-    tuned per Sersic index.
+    There are two sets of radii:
 
-    The deflections beyond the fitted range are an extrapolation, so the standard range
-    ends where the convergence is negligible, at a multiple of the effective radius and
-    not at a fixed radius in arcseconds.
+    - The standard set, for a Sersic index above 0.9 and a gradient up to 0.5. The core radii
+      and the fitted radii have the same range and are evenly spaced in log radius, and the
+      fit is to the relative error of the convergence.
+
+    - The split set, for every other profile. Below an index of 0.9 the convergence is a flat
+      core and then a sharp cut-off, whose relative error no sum of CSEs can keep small. The
+      total mass, which sets the deflections beyond the cut-off, was then wrong by up to 40
+      per cent. A steep gradient puts much of the mass at very small radii. So half of the
+      CSEs are near and beyond the effective radius, and half cover the centre, down to a
+      radius set by the gradient. The fit extends beyond the largest core radius, and its
+      errors are relative to the convergence plus a term that falls as the inverse square of
+      the radius. That sum is of the order of the mean convergence inside the radius, which is
+      what the deflections depend on.
+
+    The split set keeps the deflections within 1e-3 of the integral for gradients of 0 to
+    about 1.6 (3e-3 at an index of 8). The error then grows: it is 4e-3 at 1.7 and 0.18 at 1.9,
+    for an index of 4. With a negative gradient the convergence falls to zero at the centre,
+    where the deflections are tiny and their relative error is large (at most 1e-6 of the
+    peak deflection).
+
+    The set is selected with ``xp.where``, so the profile traces inside ``jax.jit`` when
+    ``sersic_index``, ``effective_radius`` or ``mass_to_light_gradient`` are tracers: Python
+    ``if`` statements cannot branch on a tracer value. ``jax.jit`` also requires static array
+    shapes, so the numbers of CSEs and of fitted radii are the same for every profile.
+
+    Parameters
+    ----------
+    func
+        The convergence as a function of the major-axis radius.
+    effective_radius
+        The effective radius in arcseconds, which is that of a circle.
+    axis_ratio
+        The axis ratio.
+    sersic_index
+        The Sersic index.
+    sersic_constant
+        The constant of the Sersic profile (see `radial.sersic_constant`).
+    mass_to_light_gradient
+        The power-law gradient of the mass-to-light ratio. The mass is only finite below 2.0.
+    amplitude
+        A factor the fitted CSE amplitudes are multiplied by (see `CSESpec`).
+    xp
+        The array module (`numpy` or `jax.numpy`).
     """
-    # Static shapes for jax.jit: frozen to the former per-index maximum. More CSEs make the
-    # fit worse conditioned: at 60, NumPy and JAX deflections differ by up to 7e-4.
+    # More CSEs make the standard fit worse conditioned: at 60, NumPy and JAX deflections
+    # differ by up to 7e-4.
     total_cses = 50
     sample_points = 80
 
-    # Standard ranges (mass_to_light_gradient <= 0.5).
-    log_effective_radius = xp.log10(effective_radius)
+    scaled_effective_radius = effective_radius / xp.sqrt(axis_ratio)
 
-    # The convergence at the end of the range is exp(-21) of its central value or exp(-15)
+    is_standard = xp.logical_and(sersic_index > 0.9, mass_to_light_gradient <= 0.5)
+
+    # The deflections beyond the fitted range are an extrapolation, so the range ends where
+    # the convergence is negligible, at a multiple of the effective radius and not at a fixed
+    # radius in arcseconds. The convergence there is exp(-21) of its central value or exp(-15)
     # of its value at the effective radius, whichever is further out. The second applies
     # above an index of 3.2, where exp(-21) of the steep centre leaves too much of the
     # mass outside (10 per cent at an index of 8).
     upper_exponent = xp.maximum(21.0, sersic_constant + 15.0)
-    base_upper_dex = xp.log10((upper_exponent / sersic_constant) ** sersic_index)
+    upper_dex = xp.log10((upper_exponent / sersic_constant) ** sersic_index)
 
-    # upper_dex / lower_dex select the per-index ranges branch-free, so a tracer
-    # sersic_index traces.
-    standard_upper_dex = xp.where(
-        sersic_index <= 0.8,
-        xp.log10((16.0 / sersic_constant) ** sersic_index),
-        xp.where(
-            sersic_index <= 0.9,
-            xp.log10((18.0 / sersic_constant) ** sersic_index),
-            base_upper_dex,
-        ),
+    log_effective_radius = xp.log10(effective_radius)
+    lower_dex = xp.where(
+        sersic_index > 3.8, 4.7 + log_effective_radius, 3.7 + log_effective_radius
     )
-    standard_lower_dex = xp.where(
-        sersic_index <= 0.8,
-        4.0 + log_effective_radius,
-        xp.where(
-            sersic_index <= 0.9,
-            4.3 + log_effective_radius,
-            xp.where(
-                sersic_index > 3.8,
-                4.7 + log_effective_radius,
-                3.7 + log_effective_radius,
-            ),
-        ),
+    radii_min = scaled_effective_radius / 10.0**lower_dex
+    radii_max = scaled_effective_radius * 10.0**upper_dex
+
+    # The split set, in dex from the effective radius. The mass inside a radius goes as the
+    # radius to the power (2 - gradient), so that is what sets the smallest core radius. It
+    # stops at 11 dex (a gradient of 1.5), where the CSEs become too sparse.
+    split_lower_dex = -(3.0 + 4.0 / (2.0 - xp.minimum(mass_to_light_gradient, 1.5)))
+    split_break_dex = -0.2
+    split_upper_dex = xp.maximum(upper_dex, 1.2)
+
+    def radii_from(total, lower_dex_extra, upper_dex_extra):
+        standard = xp.logspace(xp.log10(radii_min), xp.log10(radii_max), total)
+
+        inner = xp.linspace(
+            split_lower_dex - lower_dex_extra,
+            split_break_dex,
+            total // 2,
+            endpoint=False,
+        )
+        outer = xp.linspace(
+            split_break_dex, split_upper_dex + upper_dex_extra, total - total // 2
+        )
+        split = scaled_effective_radius * 10.0 ** xp.concatenate([inner, outer])
+
+        return xp.where(is_standard, standard, split)
+
+    def fit_floor_from(r):
+        mean_convergence = (
+            0.3 * func(scaled_effective_radius) * (scaled_effective_radius / r) ** 2.0
+        )
+        return xp.where(is_standard, 0.0, mean_convergence)
+
+    return CSESpec(
+        func=func,
+        core_radii_from=lambda total: radii_from(total, 0.0, 0.0),
+        sample_radii_from=lambda total: radii_from(total, 1.0, 1.5),
+        total_cses=total_cses,
+        sample_points=sample_points,
+        amplitude=amplitude,
+        fit_floor_from=fit_floor_from,
     )
-
-    # Steep-gradient ranges (mass_to_light_gradient > 0.5), the same values as the
-    # former nested if/else on effective_radius > 0.2 and the Sersic index.
-    large_upper_dex = xp.minimum(
-        xp.log10((18.0 / sersic_constant) ** sersic_index), 1.1
-    )
-    large_lower_dex = xp.where(sersic_index > 3.8, 6.5, 6.0)
-    small_upper_dex = xp.where(
-        sersic_index <= 1.2, 1.0, xp.where(sersic_index > 3.8, 1.5, 1.1)
-    )
-    small_lower_dex = xp.where(sersic_index <= 1.2, 4.5, 6.0)
-
-    is_large = effective_radius > 0.2
-    gradient_upper_dex = xp.where(is_large, large_upper_dex, small_upper_dex)
-    gradient_lower_dex = xp.where(is_large, large_lower_dex, small_lower_dex)
-
-    is_steep_gradient = mass_to_light_gradient > 0.5
-    upper_dex = xp.where(is_steep_gradient, gradient_upper_dex, standard_upper_dex)
-    lower_dex = xp.where(is_steep_gradient, gradient_lower_dex, standard_lower_dex)
-
-    return upper_dex, lower_dex, total_cses, sample_points
 
 
 def sersic_total_light_from(effective_radius, sersic_index, xp=np):
@@ -273,20 +315,11 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
     def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:
         """
         The convergence is decomposed into CSEs fitted to the Sersic function of the
-        axis-ratio-scaled effective radius, over the range and with the numbers of CSEs and
-        sample points that `cse_settings_from` gives for this Sersic index.
+        axis-ratio-scaled effective radius, at the radii `sersic_cse_spec_from` gives for this
+        Sersic index.
         """
-        upper_dex, lower_dex, total_cses, sample_points = cse_settings_from(
-            effective_radius=self.effective_radius,
-            sersic_index=self.sersic_index,
-            sersic_constant=self.sersic_constant,
-            mass_to_light_gradient=0.0,
-            xp=xp,
-        )
-
-        scaled_effective_radius = self.effective_radius / xp.sqrt(self.axis_ratio(xp))
-        radii_min = scaled_effective_radius / 10.0**lower_dex
-        radii_max = scaled_effective_radius * 10.0**upper_dex
+        axis_ratio = self.axis_ratio(xp)
+        scaled_effective_radius = self.effective_radius / xp.sqrt(axis_ratio)
 
         def sersic_2d(r):
             return self.convergence_amplitude() * radial.sersic(
@@ -297,12 +330,13 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
                 xp=xp,
             )
 
-        return CSESpec(
+        return sersic_cse_spec_from(
             func=sersic_2d,
-            radii_min=radii_min,
-            radii_max=radii_max,
-            total_cses=total_cses,
-            sample_points=sample_points,
+            effective_radius=self.effective_radius,
+            axis_ratio=axis_ratio,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
+            xp=xp,
         )
 
     @property

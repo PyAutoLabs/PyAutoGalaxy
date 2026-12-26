@@ -191,6 +191,95 @@ def test__deflections_and_potential__match_direct_integral_at_large_radii(mp):
     )
 
 
+@pytest.mark.parametrize("effective_radius", [0.1, 1.0, 20.0])
+@pytest.mark.parametrize(
+    "profile_fn",
+    [
+        pytest.param(
+            lambda n=n, **kwargs: ag.mp.Sersic(sersic_index=n, **kwargs),
+            id=f"sersic_n{n}",
+        )
+        for n in [0.5, 0.6, 0.8, 0.9]
+    ]
+    + [
+        pytest.param(
+            lambda n=n, g=g, **kwargs: ag.mp.SersicGradient(
+                sersic_index=n, mass_to_light_gradient=g, **kwargs
+            ),
+            id=f"gradient_{g}_n{n}",
+        )
+        for n, g in [
+            (0.5, 0.2),
+            (0.5, 0.6),
+            (4.0, 0.6),
+            (0.6, 1.0),
+            (4.0, 1.0),
+            (0.6, 1.5),
+            (1.0, 1.5),
+            (4.0, 1.5),
+        ]
+    ]
+    + [
+        pytest.param(
+            lambda **kwargs: ag.mp.SersicCore(sersic_index=0.6, **kwargs),
+            id="core_n0.6",
+        )
+    ],
+)
+def test__deflections_and_potential__match_direct_integral__low_index_or_steep_gradient(
+    profile_fn, effective_radius
+):
+    """
+    These profiles were wrong by up to 0.4 (a Sersic index of 0.5) and 3e-2 (a gradient of
+    1.5). The low index was worst at large radii and the steep gradient at small radii.
+    """
+    mp = profile_fn(ell_comps=ell_comps, effective_radius=effective_radius)
+
+    all_radii = np.repeat([0.01, 0.05, 0.3, 1.0, 3.0, 7.0, 15.0, 40.0], 3)
+    all_angles = np.tile([0.1, 0.8, 1.4], 8)
+    all_points = np.stack(
+        [all_radii * np.sin(all_angles), all_radii * np.cos(all_angles)], axis=-1
+    )
+
+    reference = _deflections_via_integral_from(mp=mp, points=all_points)
+
+    assert _max_relative_error(_deflections_from(mp, all_points), reference) < 1.0e-3
+    assert (
+        _max_relative_error(_potential_gradient_from(mp, all_points), reference)
+        < 1.0e-3
+    )
+
+
+@pytest.mark.parametrize("n, gradient", [(0.5, 0.0), (0.6, 0.6), (1.0, 1.5)])
+def test__jax__matches_numpy__low_index_or_steep_gradient(n, gradient):
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    grid = ag.Grid2DIrregular(points)
+
+    def deflections(params, xp=np):
+        mp = ag.mp.SersicGradient(
+            ell_comps=ell_comps,
+            effective_radius=params[0],
+            sersic_index=params[1],
+            mass_to_light_gradient=params[2],
+        )
+        return mp.deflections_yx_2d_from(grid=grid, xp=xp).array
+
+    params = np.array([1.0, n, gradient])
+
+    with jax.enable_x64(True):
+        values = np.asarray(
+            jax.jit(lambda p: deflections(p, xp=jnp))(jnp.asarray(params))
+        )
+        jacobian = np.asarray(
+            jax.jacfwd(lambda p: deflections(p, xp=jnp))(jnp.asarray(params))
+        )
+
+    assert _max_relative_error(values, np.asarray(deflections(params))) < 1.0e-5
+    assert np.isfinite(jacobian).all()
+
+
 @pytest.mark.parametrize("mp", [_sersic(4.0), _core()], ids=["sersic", "core"])
 def test__potential_2d_from__is_zero_at_the_centre(mp):
     potential = mp.potential_2d_from(grid=ag.Grid2DIrregular([(0.0, 0.0)]))

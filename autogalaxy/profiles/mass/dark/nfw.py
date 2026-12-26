@@ -156,10 +156,13 @@ class NFW(gNFW, MassProfileCSE, fixed={"inner_slope": 1.0}):
                 2.0 * self.kappa_s * self.coord_func_g(grid_radius=grid_radius, xp=xp)
             )
 
+        def radii_from(total):
+            return xp.logspace(xp.log10(radii_min), xp.log10(radii_max), total)
+
         return CSESpec(
             func=nfw_2d,
-            radii_min=radii_min,
-            radii_max=radii_max,
+            core_radii_from=radii_from,
+            sample_radii_from=radii_from,
             total_cses=30,
             sample_points=60,
         )

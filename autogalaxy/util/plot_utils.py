@@ -457,6 +457,63 @@ def plot_grid(
     )
 
 
+def lines_in_dataset_frame_from(lines, dataset_model, array, origin):
+    """
+    Map lines from the reference frame, in which galaxies are defined, to the frame of a
+    dataset, so that they can be drawn over one of its images.
+
+    Critical curves are computed in the reference frame. A fit with a `dataset_model` maps the
+    coordinates of the dataset to that frame with an offset, a rotation or a linear map, so
+    the curves must have the inverse transform to be drawn over an image of the dataset.
+    Caustics are in the source plane, which has no such transform.
+
+    The transform is read off `DatasetModel.transformed_grid_from`, which is the one the fit
+    applies, by mapping three points: it is affine, so they define it.
+
+    The images of a fit do not all have the same origin. One computed on a transformed grid
+    has the pixels of the dataset, but the origin of its mask, and so the axes it is plotted
+    on, are shifted by the offset. The lines are shifted by the same amount.
+
+    Parameters
+    ----------
+    lines
+        A list of lines, each of (y,x) coordinates of shape (N, 2), or `None`.
+    dataset_model
+        The `DatasetModel` of the fit, or `None`.
+    array
+        The image the lines are drawn over.
+    origin
+        The (y,x) origin of the mask of the dataset.
+
+    Returns
+    -------
+    list or None
+        The lines in the frame of the dataset. If there is no transform the input is returned.
+    """
+    if not lines or dataset_model is None:
+        return lines
+
+    from autoarray import Grid2DIrregular
+
+    basis = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
+    mapped = np.array(
+        dataset_model.transformed_grid_from(grid=Grid2DIrregular(basis)).array
+    )
+
+    if np.array_equal(mapped, basis):
+        return lines
+
+    # The transform is p_ref = p @ matrix + mapped[0], for (y,x) coordinates p in rows.
+    inverse = np.linalg.inv(mapped[1:] - mapped[0])
+    shift = np.array(array.mask.origin) - np.array(origin)
+
+    return [
+        (np.array(line.array if hasattr(line, "array") else line) - mapped[0]) @ inverse
+        + shift
+        for line in lines
+    ]
+
+
 def _critical_curves_method():
     """Read ``general.critical_curves_method`` from the visualize config.
 
