@@ -131,15 +131,19 @@ def _compare(profile_list_from, params, points):
                     )
                 )
 
-            args = (jnp.asarray(params), jnp.asarray(points))
-            out[name] = (
-                jax.jit(deflections)(*args),
-                jax.jit(hessian)(args[0]),
-                jax.jit(jax.jacfwd(deflections))(*args),
-                jax.jit(jax.grad(lambda p, x: jnp.sum(jnp.sin(deflections(p, x)))))(
-                    *args
-                ),
-            )
+            # One program for the four results: each traces and compiles the same deflections again on its own.
+            @jax.jit
+            def evaluate(params, points):
+                return (
+                    deflections(params, points),
+                    hessian(params),
+                    jax.jacfwd(deflections)(params, points),
+                    jax.grad(lambda p, x: jnp.sum(jnp.sin(deflections(p, x))))(
+                        params, points
+                    ),
+                )
+
+            out[name] = evaluate(jnp.asarray(params), jnp.asarray(points))
 
         for stacked, loop in zip(out["stacked"], out["loop"]):
             _assert_close(stacked, loop)
