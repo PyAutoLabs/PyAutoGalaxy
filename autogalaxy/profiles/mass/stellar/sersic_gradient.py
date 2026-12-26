@@ -6,7 +6,7 @@ import autoarray as aa
 from autogalaxy.profiles.mass.stellar.sersic import AbstractSersic
 from autogalaxy.profiles import radial
 
-from autogalaxy.profiles.mass.stellar.sersic import cse_settings_from
+from autogalaxy.profiles.mass.stellar.sersic import sersic_cse_spec_from
 from autogalaxy.profiles.mass.abstract.cse import CSESpec
 
 
@@ -90,22 +90,11 @@ class SersicGradient(AbstractSersic):
     def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:
         """
         The convergence is decomposed into CSEs fitted to the Sersic function times the
-        power-law gradient of the mass-to-light ratio, with the settings `cse_settings_from`
+        power-law gradient of the mass-to-light ratio, at the radii `sersic_cse_spec_from`
         gives for this Sersic index and gradient.
         """
-        upper_dex, lower_dex, total_cses, sample_points = cse_settings_from(
-            effective_radius=self.effective_radius,
-            sersic_index=self.sersic_index,
-            sersic_constant=self.sersic_constant,
-            mass_to_light_gradient=self.mass_to_light_gradient,
-            xp=xp,
-        )
-
-        scaled_effective_radius = self.effective_radius / xp.sqrt(
-            self.axis_ratio(xp)
-        )
-        radii_min = scaled_effective_radius / 10.0**lower_dex
-        radii_max = scaled_effective_radius * 10.0**upper_dex
+        axis_ratio = self.axis_ratio(xp)
+        scaled_effective_radius = self.effective_radius / xp.sqrt(axis_ratio)
 
         def sersic_gradient_2D(r):
             return (
@@ -120,12 +109,14 @@ class SersicGradient(AbstractSersic):
                 )
             )
 
-        return CSESpec(
+        return sersic_cse_spec_from(
             func=sersic_gradient_2D,
-            radii_min=radii_min,
-            radii_max=radii_max,
-            total_cses=total_cses,
-            sample_points=sample_points,
+            effective_radius=self.effective_radius,
+            axis_ratio=axis_ratio,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
+            mass_to_light_gradient=self.mass_to_light_gradient,
+            xp=xp,
         )
 
 

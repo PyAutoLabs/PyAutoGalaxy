@@ -252,6 +252,7 @@ def subplot_fit_real_space(
             use_log10=use_log10,
             auto_filename="fit_real_space",
             title_prefix=title_prefix,
+            dataset_model=fit.dataset_model,
         )
     else:
         _pf = (lambda t: f"{title_prefix.rstrip()} {t}") if title_prefix else (lambda t: t)

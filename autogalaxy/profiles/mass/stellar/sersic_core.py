@@ -4,7 +4,7 @@ from typing import Tuple
 import autoarray as aa
 
 from autogalaxy.profiles.mass.abstract.cse import CSESpec
-from autogalaxy.profiles.mass.stellar.sersic import Sersic, cse_settings_from
+from autogalaxy.profiles.mass.stellar.sersic import Sersic, sersic_cse_spec_from
 from autogalaxy.profiles import radial
 
 
@@ -63,24 +63,16 @@ class SersicCore(Sersic):
 
     def cse_spec(self, grid_radii: np.ndarray, xp=np) -> CSESpec:
         """
-        The convergence is decomposed into CSEs fitted to the core-Sersic function, over the
-        range and with the numbers of CSEs and sample points of the Sersic profile.
+        The convergence is decomposed into CSEs fitted to the core-Sersic function, at the
+        radii `sersic_cse_spec_from` gives the Sersic profile.
 
         The function is fitted with unit normalisation, so a mass-to-light ratio or
         intensity of zero gives zero deflections.
         """
-        upper_dex, lower_dex, total_cses, sample_points = cse_settings_from(
-            effective_radius=self.effective_radius,
-            sersic_index=self.sersic_index,
-            sersic_constant=self.sersic_constant,
-            mass_to_light_gradient=0.0,
-            xp=xp,
-        )
-
         # The CSEs are functions of the major-axis radius r, the convergence of the
         # eccentric radius sqrt(q) r.
-        sqrt_axis_ratio = xp.sqrt(self.axis_ratio(xp))
-        scaled_effective_radius = self.effective_radius / sqrt_axis_ratio
+        axis_ratio = self.axis_ratio(xp)
+        sqrt_axis_ratio = xp.sqrt(axis_ratio)
 
         def sersic_core_2d(r):
             return radial.sersic_core(
@@ -95,13 +87,14 @@ class SersicCore(Sersic):
                 xp=xp,
             )
 
-        return CSESpec(
+        return sersic_cse_spec_from(
             func=sersic_core_2d,
-            radii_min=scaled_effective_radius / 10.0**lower_dex,
-            radii_max=scaled_effective_radius * 10.0**upper_dex,
-            total_cses=total_cses,
-            sample_points=sample_points,
+            effective_radius=self.effective_radius,
+            axis_ratio=axis_ratio,
+            sersic_index=self.sersic_index,
+            sersic_constant=self.sersic_constant,
             amplitude=self.mass_to_light_ratio * SersicCore.intensity_prime(self, xp),
+            xp=xp,
         )
 
     def image_2d_via_radii_from(self, grid_radii: np.ndarray, xp=np):

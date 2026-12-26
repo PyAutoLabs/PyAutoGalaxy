@@ -1,6 +1,6 @@
 from __future__ import annotations
 import os
-from typing import List, Union, TYPE_CHECKING
+from typing import List, Optional, Union, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -78,6 +78,7 @@ class Plotter:
         self,
         galaxies: List[Galaxy],
         grid: aa.type.Grid2DLike,
+        dataset_model: Optional[aa.DatasetModel] = None,
     ):
         """
         Output visualization of a list of galaxies.
@@ -93,6 +94,9 @@ class Plotter:
         grid
             A 2D grid of (y, x) arc-second coordinates used to evaluate each galaxy
             image.
+        dataset_model
+            The dataset model of the fit whose transformed grid is passed, if there is one, so
+            that the critical curves are drawn in the frame of the dataset.
         """
         galaxies = Galaxies(galaxies=galaxies)
 
@@ -115,6 +119,7 @@ class Plotter:
                 output_path=self.image_path,
                 output_format=self.fmt,
                 title_prefix=self.title_prefix,
+                dataset_model=dataset_model,
             )
 
         if should_plot("fits_galaxy_images"):

@@ -3,7 +3,7 @@ import numpy as np
 import autoarray as aa
 
 from autogalaxy.galaxy.galaxies import Galaxies
-from autogalaxy.util.plot_utils import _to_lines, _to_positions, plot_array, plot_grid, _save_subplot, _critical_curves_from, _caustics_from
+from autogalaxy.util.plot_utils import _to_lines, _to_positions, plot_array, plot_grid, _save_subplot, _critical_curves_from, _caustics_from, lines_in_dataset_frame_from
 from autoarray.plot.utils import subplots, hide_unused_axes, conf_subplot_figsize, tight_layout
 from autogalaxy import exc
 
@@ -74,6 +74,7 @@ def subplot_galaxies(
     radial_critical_curves=None,
     auto_filename="galaxies",
     title_prefix: str = None,
+    dataset_model=None,
 ):
     """Create a standard five-panel summary subplot for a collection of galaxies.
 
@@ -112,6 +113,10 @@ def subplot_galaxies(
         computation.
     auto_filename : str
         Output filename stem (default ``"subplot_galaxies"``).
+    dataset_model : aa.DatasetModel or None
+        The dataset model of the fit whose transformed ``grid`` is passed, if there is one.
+        The panels are then in the frame of the dataset, so the critical curves are mapped to
+        it from the frame of the galaxies.
     """
     _check_no_linear(galaxies)
     gs = Galaxies(galaxies=galaxies)
@@ -138,6 +143,14 @@ def subplot_galaxies(
         ("deflections_y", _defl_y(), _pf("Deflections Y"), pos, lines),
         ("deflections_x", _defl_x(), _pf("Deflections X"), pos, lines),
     ]
+
+    if dataset_model is not None:
+        # The mask of the transformed grid has the dataset's origin minus the offset.
+        origin = np.array(grid.mask.origin) + np.array(dataset_model.grid_offset)
+        panels = [
+            (name, array, title, p, lines_in_dataset_frame_from(l, dataset_model, array, origin))
+            for name, array, title, p, l in panels
+        ]
 
     n = len(panels)
     cols = min(n, 3)

@@ -487,6 +487,67 @@ def test__galaxy_model_visibilities_dict__linear_and_pixelization__sum_matches_i
     )
 
 
+@pytest.mark.parametrize("linear_component", ["linear_light_profile", "pixelization"])
+def test__galaxy_model_visibilities_dict__adds_ordinary_and_linear_light(
+    interferometer_7, linear_component
+):
+    """
+    A galaxy with ordinary light as well as linear light (or a pixelization) keeps both in its model
+    visibilities, so the galaxies sum to `model_data`.
+    """
+    if linear_component == "linear_light_profile":
+        linear = {"disk": ag.lp_linear.Gaussian(sigma=1.0)}
+    else:
+        linear = {
+            "pixelization": ag.Pixelization(
+                mesh=ag.mesh.RectangularUniform(shape=(3, 3)),
+                regularization=ag.reg.Constant(coefficient=1.0),
+            )
+        }
+
+    mixed = ag.Galaxy(redshift=0.5, bulge=ag.lp.Sersic(intensity=0.1), **linear)
+    other = ag.Galaxy(redshift=0.5, bulge=ag.lp.Sersic(intensity=0.2))
+
+    fit = ag.FitInterferometer(
+        dataset=interferometer_7, galaxies=[other, mixed]
+    )
+
+    # Both contributions of the mixed galaxy are non-zero, so omitting either is detectable.
+    ordinary = mixed.bulge.visibilities_from(
+        grid=fit.grids.lp,
+        transformer=interferometer_7.transformer,
+    )
+    reconstructed = fit.inversion.mapped_reconstructed_operated_data
+    assert np.abs(ordinary.array).max() > 1.0e-4
+    assert np.abs(reconstructed.array).max() > 1.0e-4
+
+    visibilities_dict = fit.galaxy_model_visibilities_dict
+
+    np.testing.assert_allclose(
+        visibilities_dict[mixed].array,
+        ordinary.array + reconstructed.array,
+        rtol=1.0e-8,
+    )
+    np.testing.assert_allclose(
+        sum(visibilities.array for visibilities in visibilities_dict.values()),
+        fit.model_data.array,
+        rtol=1.0e-8,
+    )
+
+    if linear_component == "linear_light_profile":
+        # The same light written as ordinary profiles has the same signal-to-noise map.
+        mixed_ordinary = fit.galaxies_linear_light_profiles_to_light_profiles[1]
+        fit_ordinary = ag.FitInterferometer(
+            dataset=interferometer_7, galaxies=[other, mixed_ordinary]
+        )
+
+        np.testing.assert_allclose(
+            fit.galaxy_signal_to_noise_map_dict[mixed].array,
+            fit_ordinary.galaxy_signal_to_noise_map_dict[mixed_ordinary].array,
+            rtol=1.0e-6,
+        )
+
+
 def test__model_visibilities_of_galaxies_list__matches_galaxy_model_visibilities_dict(
     interferometer_7,
 ):
