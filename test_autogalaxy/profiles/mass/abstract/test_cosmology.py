@@ -165,7 +165,14 @@ def test__dpie__h0_and_om0_are_deprecated():
 
 @pytest.mark.parametrize(
     "cls",
-    [ag.mp.NFWMCRLudlowSph, ag.mp.NFWMCRDuffySph, ag.mp.dPIEMassSph, ag.mp.SMBH],
+    [
+        ag.mp.NFWMCRLudlowSph,
+        ag.mp.NFWMCRDuffySph,
+        ag.mp.dPIEMassSph,
+        ag.mp.dPIEMassSigma0,
+        ag.mp.dPIEMassSigma0Sph,
+        ag.mp.SMBH,
+    ],
 )
 def test__free_cosmology__jax_gradient_matches_finite_differences(cls):
     jax = pytest.importorskip("jax")

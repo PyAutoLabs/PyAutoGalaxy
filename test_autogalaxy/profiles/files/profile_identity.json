@@ -8737,6 +8737,103 @@
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ra: float = 0.1, rs: float = 2.0, b0: float = 1.0)"
  },
+ "mp.dPIEMassSigma0": {
+  "class_path": "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassSigma0",
+  "identifier": "0f1a8b5c1660a157235a09b13cda32c4",
+  "mro": [
+   "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassSigma0",
+   "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMass",
+   "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassB0",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "builtins.object"
+  ],
+  "prior_count": 7,
+  "priors": {
+   "angle_pos": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 180.0
+   },
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "ellipticity": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 0.9
+   },
+   "r_core": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 10.0
+   },
+   "r_cut": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 100.0
+   },
+   "sigma_0": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 1000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ellipticity: float = 0.0, angle_pos: float = 0.0, sigma_0: float = 200.0, r_core: float = 0.1, r_cut: float = 20.0, redshift_object: float = 0.5, redshift_source: float = 1.0, cosmology: autogalaxy.cosmology.model.LensingCosmology = None)"
+ },
+ "mp.dPIEMassSigma0Sph": {
+  "class_path": "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassSigma0Sph",
+  "identifier": "7f6116e5a83b3a0f85b130e8057a57de",
+  "mro": [
+   "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassSigma0Sph",
+   "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassSph",
+   "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassB0Sph",
+   "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassB0",
+   "autogalaxy.profiles.mass.abstract.abstract.MassProfile",
+   "autogalaxy.profiles.geometry_profiles.EllProfile",
+   "autogalaxy.profiles.geometry_profiles.SphProfile",
+   "autogalaxy.profiles.geometry_profiles.GeometryProfile",
+   "builtins.object"
+  ],
+  "prior_count": 5,
+  "priors": {
+   "centre.centre_0": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "centre.centre_1": {
+    "mean": 0.0,
+    "sigma": 0.1,
+    "type": "Gaussian"
+   },
+   "r_core": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 10.0
+   },
+   "r_cut": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 100.0
+   },
+   "sigma_0": {
+    "lower_limit": 0.0,
+    "type": "Uniform",
+    "upper_limit": 1000.0
+   }
+  },
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), sigma_0: float = 200.0, r_core: float = 0.1, r_cut: float = 20.0, redshift_object: float = 0.5, redshift_source: float = 1.0, cosmology: autogalaxy.cosmology.model.LensingCosmology = None)"
+ },
  "mp.dPIEMassSph": {
   "class_path": "autogalaxy.profiles.mass.total.dual_pseudo_isothermal_mass.dPIEMassSph",
   "identifier": "51343dc0911b5beb3972bef82e313aa8",

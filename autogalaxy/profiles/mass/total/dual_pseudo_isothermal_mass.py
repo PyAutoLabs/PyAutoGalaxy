@@ -1418,7 +1418,8 @@ class dPIEMass(dPIEMassB0):
       input sigma must be read through the L05 parameterization (see the
       contributed derivation note "On the definitions of b0 and velocity
       dispersion in Lenstool / dPIE", H. Ding 2026). Quoting a measured
-      stellar dispersion here overestimates the mass by 50%.
+      stellar dispersion here overestimates the mass by 50%; use
+      :class:`dPIEMassSigma0`, whose parameter is sigma_0.
     - ``r_core`` / ``r_cut`` — Lenstool ``core_radius`` / ``cut_radius`` in
       arcseconds (the internal ``ra`` / ``rs``). For ``.par`` files using the kpc
       variants, pre-convert with
@@ -1564,7 +1565,8 @@ class dPIEMassSph(dPIEMassB0Sph):
     default spherical dPIE profile** — supporting model-fitting with priors placed
     directly on the Lenstool parameters (``sigma``, ``r_core``, ``r_cut``). See
     :class:`dPIEMass` for the full conventions; the internal non-standard variant
-    is :class:`dPIEMassB0Sph` / :meth:`from_b0`.
+    is :class:`dPIEMassB0Sph` / :meth:`from_b0`, and that with the central velocity
+    dispersion as its parameter is :class:`dPIEMassSigma0Sph`.
 
     Parameters
     ----------
@@ -1646,3 +1648,128 @@ class dPIEMassSph(dPIEMassB0Sph):
             The lens strength in arcseconds.
         """
         return dPIEMassB0Sph(centre=centre, ra=ra, rs=rs, b0=b0)
+
+
+def _sigma_lenstool_from(sigma_0: float) -> float:
+    """
+    Lenstool's fiducial velocity dispersion ``sigma_LT = sqrt(2/3) * sigma_0`` of a dPIE whose
+    central velocity dispersion is ``sigma_0`` (see :class:`dPIEMass`).
+    """
+    return sigma_0 * (2.0 / 3.0) ** 0.5
+
+
+class dPIEMassSigma0(dPIEMass):
+    r"""The dPIE mass profile parameterized by its central velocity dispersion ``sigma_0``.
+
+    This is the :class:`dPIEMass` with one parameter changed: ``sigma_0`` is the central velocity
+    dispersion, and not the fiducial dispersion ``sigma`` (sigma_LT) of Lenstool. They describe the
+    same mass distribution for
+
+        sigma_0 = sqrt(3/2) * sigma_LT,    b0 = 4 * 648000 * (sigma_0 / c)^2 * (D_LS / D_S) arcsec,
+
+    so ``b0`` is that of an isothermal profile whose velocity dispersion is ``sigma_0``, in the limit
+    of no core and no truncation.
+
+    Use it to compare a fitted dispersion with measured stellar kinematics, or to put a prior from
+    them on it. Use :class:`dPIEMass` to compare to, or reproduce, a Lenstool model. The derivation of
+    the two conventions is described there. The attribute ``sigma`` of this profile is sigma_LT.
+
+    Parameters
+    ----------
+    centre : (float, float)
+        (y, x) arc-second coordinates of the profile centre.
+    ellipticity : float
+        Lenstool mass ellipticity ``ellipticite`` = (a^2 - b^2) / (a^2 + b^2).
+    angle_pos : float
+        Position angle in degrees, counter-clockwise from the positive x-axis.
+    sigma_0 : float
+        Central velocity dispersion in km/s, which is sqrt(3/2) times Lenstool's ``v_disp``.
+    r_core : float
+        Lenstool ``core_radius`` in arcseconds (the dPIE ``ra``).
+    r_cut : float
+        Lenstool ``cut_radius`` in arcseconds (the dPIE ``rs``).
+    redshift_object : float
+        The redshift of the lens, used for the D_LS / D_S normalization of ``b0``.
+    redshift_source : float
+        The redshift of the source used to normalize ``b0`` (see :class:`dPIEMass`).
+    cosmology
+        The cosmology of the distance ratio (see :class:`dPIEMass`).
+
+    References
+    ----------
+    Ding, H. (2026), "On the definitions of b0 and velocity dispersion in Lenstool / dPIE",
+    contributed derivation note (PyAutoLens Slack, 2026-07).
+    """
+
+    def __init__(
+        self,
+        centre: Tuple[float, float] = (0.0, 0.0),
+        ellipticity: float = 0.0,
+        angle_pos: float = 0.0,
+        sigma_0: float = 200.0,
+        r_core: float = 0.1,
+        r_cut: float = 20.0,
+        redshift_object: float = 0.5,
+        redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
+    ):
+        super().__init__(
+            centre=centre,
+            ellipticity=ellipticity,
+            angle_pos=angle_pos,
+            sigma=_sigma_lenstool_from(sigma_0=sigma_0),
+            r_core=r_core,
+            r_cut=r_cut,
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+        )
+
+        self.sigma_0 = sigma_0
+
+
+class dPIEMassSigma0Sph(dPIEMassSph):
+    """
+    The spherical dPIE mass profile parameterized by its central velocity dispersion ``sigma_0``,
+    where :class:`dPIEMassSph` uses the fiducial dispersion of Lenstool, which is
+    ``sigma = sqrt(2/3) * sigma_0``. See :class:`dPIEMassSigma0`.
+
+    Parameters
+    ----------
+    centre : (float, float)
+        (y, x) arc-second coordinates of the profile centre.
+    sigma_0 : float
+        Central velocity dispersion in km/s, which is sqrt(3/2) times Lenstool's ``v_disp``.
+    r_core : float
+        Lenstool ``core_radius`` in arcseconds (the dPIE ``ra``).
+    r_cut : float
+        Lenstool ``cut_radius`` in arcseconds (the dPIE ``rs``).
+    redshift_object : float
+        The redshift of the lens, used for the D_LS / D_S normalization of ``b0``.
+    redshift_source : float
+        The redshift of the source used to normalize ``b0``.
+    cosmology
+        The cosmology of the distance ratio (see :class:`dPIEMass`).
+    """
+
+    def __init__(
+        self,
+        centre: Tuple[float, float] = (0.0, 0.0),
+        sigma_0: float = 200.0,
+        r_core: float = 0.1,
+        r_cut: float = 20.0,
+        redshift_object: float = 0.5,
+        redshift_source: float = 1.0,
+        cosmology: LensingCosmology = None,
+    ):
+        super().__init__(
+            centre=centre,
+            sigma=_sigma_lenstool_from(sigma_0=sigma_0),
+            r_core=r_core,
+            r_cut=r_cut,
+            redshift_object=redshift_object,
+            redshift_source=redshift_source,
+            cosmology=cosmology,
+        )
+
+        self.sigma_0 = sigma_0

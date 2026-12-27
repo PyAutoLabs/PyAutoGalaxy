@@ -62,6 +62,7 @@ label:
     shape_0: y_{\rm pix}
     shape_1: x_{\rm pix}
     sigma: \sigma
+    sigma_0: \sigma_{\rm 0}
     signal_scale: V
     sky_scale: \sigma_{\rm 0}
     slope: \gamma

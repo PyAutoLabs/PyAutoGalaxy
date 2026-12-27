@@ -4,6 +4,8 @@ from .point import PointMass, SMBH, SMBHBinary
 from .total import (
     dPIEMass,
     dPIEMassSph,
+    dPIEMassSigma0,
+    dPIEMassSigma0Sph,
     dPIEMassB0,
     dPIEMassB0Sph,
     PIEMass,

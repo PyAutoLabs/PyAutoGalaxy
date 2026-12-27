@@ -26,7 +26,14 @@ pytestmark = pytest.mark.skipif(
 # the same terms in a different order, so a component which cancels to near zero carries the round-off of its terms.
 RTOL = 1.0e-12
 
-CLASSES = [ag.mp.dPIEMassB0, ag.mp.dPIEMassB0Sph, ag.mp.dPIEMass, ag.mp.dPIEMassSph]
+CLASSES = [
+    ag.mp.dPIEMassB0,
+    ag.mp.dPIEMassB0Sph,
+    ag.mp.dPIEMass,
+    ag.mp.dPIEMassSph,
+    ag.mp.dPIEMassSigma0,
+    ag.mp.dPIEMassSigma0Sph,
+]
 
 # The column of the core radius in `_parameters`.
 CORE = {
@@ -34,6 +41,8 @@ CORE = {
     ag.mp.dPIEMassB0Sph: 2,
     ag.mp.dPIEMass: 5,
     ag.mp.dPIEMassSph: 3,
+    ag.mp.dPIEMassSigma0: 5,
+    ag.mp.dPIEMassSigma0Sph: 3,
 }
 
 
@@ -43,16 +52,17 @@ def _profile_from(cls, p):
         return cls(centre=centre, ell_comps=(p[2], p[3]), ra=p[4], rs=p[5], b0=p[6])
     if cls is ag.mp.dPIEMassB0Sph:
         return cls(centre=centre, ra=p[2], rs=p[3], b0=p[4])
-    if cls is ag.mp.dPIEMass:
+    sigma_name = "sigma_0" if "Sigma0" in cls.__name__ else "sigma"
+    if cls in (ag.mp.dPIEMass, ag.mp.dPIEMassSigma0):
         return cls(
             centre=centre,
             ellipticity=p[2],
             angle_pos=p[3],
-            sigma=p[4],
             r_core=p[5],
             r_cut=p[6],
+            **{sigma_name: p[4]},
         )
-    return cls(centre=centre, sigma=p[2], r_core=p[3], r_cut=p[4])
+    return cls(centre=centre, r_core=p[3], r_cut=p[4], **{sigma_name: p[2]})
 
 
 def _parameters(cls, n, seed=0):
@@ -64,7 +74,7 @@ def _parameters(cls, n, seed=0):
         columns = [rng.uniform(-0.3, 0.3, (n, 2)), core, cut, rng.uniform(0.2, 3.0, (n, 1))]
     elif cls is ag.mp.dPIEMassB0Sph:
         columns = [core, cut, rng.uniform(0.2, 3.0, (n, 1))]
-    elif cls is ag.mp.dPIEMass:
+    elif cls in (ag.mp.dPIEMass, ag.mp.dPIEMassSigma0):
         columns = [
             rng.uniform(0.05, 0.6, (n, 1)),
             rng.uniform(0.0, 180.0, (n, 1)),
