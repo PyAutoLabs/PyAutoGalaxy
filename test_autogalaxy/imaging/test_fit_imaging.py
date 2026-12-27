@@ -631,6 +631,39 @@ def test__subtracted_images_of_galaxies_dict__three_galaxies__correct_first_pixe
     )
 
 
+def test__subtracted_signal_to_noise_maps_of_galaxies_dict__matches_direct_calculation(
+    masked_imaging_7x7,
+):
+    g0 = ag.Galaxy(redshift=0.5, bulge=ag.lp.Sersic(intensity=1.0))
+    g1 = ag.Galaxy(redshift=0.5, bulge=ag.lp_linear.Sersic(centre=(0.5, 0.5)))
+    g2 = ag.Galaxy(redshift=0.5)
+
+    fit = ag.FitImaging(
+        dataset=masked_imaging_7x7,
+        galaxies=[g0, g1, g2],
+        dataset_model=ag.DatasetModel(background_sky_level=0.2),
+    )
+
+    data = masked_imaging_7x7.data.array - 0.2
+    noise_map = masked_imaging_7x7.noise_map.array
+
+    image_0 = g0.blurred_image_2d_from(
+        grid=masked_imaging_7x7.grids.lp,
+        psf=masked_imaging_7x7.psf,
+        blurring_grid=masked_imaging_7x7.grids.blurring,
+    ).array
+    image_1 = fit.inversion.mapped_reconstructed_operated_data.array
+
+    snr_map_dict = fit.subtracted_signal_to_noise_maps_of_galaxies_dict
+
+    assert list(snr_map_dict) == [g0, g1, g2]
+    assert snr_map_dict[g0].array == pytest.approx((data - image_1) / noise_map, 1.0e-8)
+    assert snr_map_dict[g1].array == pytest.approx((data - image_0) / noise_map, 1.0e-8)
+    assert snr_map_dict[g2].array == pytest.approx(
+        (data - image_0 - image_1) / noise_map, 1.0e-8
+    )
+
+
 def test__subtracted_images_of_galaxies_list__three_galaxies__correct_first_pixel_values(
     masked_imaging_7x7_no_blur,
 ):

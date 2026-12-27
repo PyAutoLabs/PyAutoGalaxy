@@ -291,6 +291,21 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         return subtracted_images_of_galaxies_dict
 
     @functools.cached_property
+    def subtracted_signal_to_noise_maps_of_galaxies_dict(
+        self,
+    ) -> Dict[Galaxy, aa.Array2D]:
+        """
+        A dictionary associating every galaxy with its subtracted signal-to-noise map: its subtracted image (the data
+        minus the model images of all other galaxies) divided by the noise-map.
+
+        These are the default adapt images of the next model-fit of a pipeline (see `AdaptImages.from_result`).
+        """
+        return {
+            galaxy: subtracted_image / self.noise_map
+            for galaxy, subtracted_image in self.subtracted_images_of_galaxies_dict.items()
+        }
+
+    @functools.cached_property
     def model_images_of_galaxies_list(self) -> List:
         """
         A list of the model images of each galaxy.
