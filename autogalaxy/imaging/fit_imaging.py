@@ -162,6 +162,7 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
             grids=self.grids,
             psf=self.dataset.psf,
             sparse_operator=self.sparse_operator,
+            dataset_model=self.dataset_model,
         )
 
         return GalaxiesToInversion(

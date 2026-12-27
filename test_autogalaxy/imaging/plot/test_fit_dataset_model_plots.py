@@ -255,3 +255,121 @@ def test__no_offset_or_rotation__same_file(monkeypatch, tmp_path):
         contents.append([file.read_bytes() for file in files])
 
     assert contents[0] == contents[1]
+
+
+@pytest.mark.parametrize("roll", [30.0, -65.0])
+@pytest.mark.parametrize("rows_flipped", [False, True])
+@pytest.mark.parametrize("grid_rotation_angle", [0.0, 10.0])
+def test__from_wcs__marks_show_the_roll(
+    roll, rows_flipped, grid_rotation_angle, monkeypatch, tmp_path
+):
+    """
+    `DatasetModel.from_wcs` puts the roll in the `grid_linear_map`, with a flip if the FITS rows were not reversed.
+    A fit without a `dataset_model`, whose galaxies are moved the way the marks say, has the same image.
+    """
+    cos, sin = np.cos(np.deg2rad(roll)), np.sin(np.deg2rad(roll))
+    dataset_model = ag.DatasetModel.from_wcs(
+        jacobian_arcsec_per_px=PIXEL_SCALE * np.array([[-cos, sin], [sin, cos]]),
+        target_pixel=(33.5, 26.0),
+        shape_native=SHAPE,
+        pixel_scales=PIXEL_SCALE,
+        rows_flipped=rows_flipped,
+    )
+    dataset_model.grid_rotation_angle = grid_rotation_angle
+
+    def galaxies_from(centre, angle):
+        # Two galaxies, because a flip cannot be seen in the image of one.
+        return [
+            ag.Galaxy(
+                redshift=0.5,
+                bulge=ag.lp.Exponential(
+                    centre=centre(*yx),
+                    ell_comps=ag.convert.ell_comps_from(axis_ratio=0.5, angle=angle(value)),
+                    effective_radius=0.3,
+                ),
+            )
+            for yx, value in (((0.0, 0.0), 20.0), ((0.9, 0.5), 75.0))
+        ]
+
+    dataset = _imaging()
+    fit = ag.FitImaging(
+        dataset=dataset,
+        galaxies=galaxies_from(lambda y, x: (y, x), lambda angle: angle),
+        dataset_model=dataset_model,
+    )
+
+    figures = []
+    monkeypatch.setattr(
+        fit_imaging_plots, "_save_subplot", lambda fig, *args, **kwargs: figures.append(fig)
+    )
+    fit_imaging_plots.subplot_fit(fit, output_path=tmp_path, output_format="png")
+    ax = next(ax for ax in figures[0].axes if ax.get_title() == "Model Image")
+
+    shift, turn = _marks_from(ax)
+    labels = " ".join(text.get_text() for text in ax.texts)
+    flip = [-1.0 if "up-down" in labels else 1.0, -1.0 if "left-right" in labels else 1.0]
+    assert np.prod(flip) == (1.0 if rows_flipped else -1.0)
+    assert "scaled" not in labels and "stretched" not in labels
+
+    cos, sin = np.cos(np.deg2rad(turn)), np.sin(np.deg2rad(turn))
+
+    def moved_centre(y, x):
+        y, x = y * flip[0], x * flip[1]
+        return shift[0] + y * cos + x * sin, shift[1] + x * cos - y * sin
+
+    moved = ag.FitImaging(
+        dataset=dataset,
+        galaxies=galaxies_from(
+            moved_centre, lambda angle: turn + np.prod(flip) * angle
+        ),
+    )
+    assert fit.model_data.array == pytest.approx(moved.model_data.array, abs=1.0e-6)
+
+
+@pytest.mark.parametrize("dataset_model", dataset_models)
+@pytest.mark.parametrize("is_interferometer", [False, True])
+def test__inversion__image_plane_mesh_on_axes_of_dataset(dataset_model, is_interferometer):
+    """The mesh is put in the frame of the model by a fit, and is at its pixels again in the figure of the inversion."""
+    from autoarray.inversion.plot import inversion_plots
+
+    dataset = _interferometer() if is_interferometer else _imaging()
+    mesh_grid = ag.Grid2DIrregular(dataset.mask.derive_grid.unmasked.array[::20])
+    galaxy = ag.Galaxy(
+        redshift=0.5,
+        pixelization=ag.Pixelization(
+            mesh=ag.mesh.Delaunay(pixels=len(mesh_grid)),
+            regularization=ag.reg.Constant(coefficient=1.0),
+        ),
+    )
+    cls = ag.FitInterferometer if is_interferometer else ag.FitImaging
+    fit = cls(
+        dataset=dataset,
+        galaxies=[galaxy],
+        dataset_model=dataset_model,
+        adapt_images=ag.AdaptImages(
+            galaxy_image_plane_mesh_grid_dict={
+                galaxy: dataset_model.transformed_grid_from(mesh_grid)
+            }
+        ),
+    )
+
+    panels = {}
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(
+            inversion_plots,
+            "plot_array",
+            lambda array, title, grid=None, **kwargs: panels.update({title: (array, grid)}),
+        )
+        monkeypatch.setattr(inversion_plots, "plot_mapper", lambda *args, **kwargs: None)
+        monkeypatch.setattr(inversion_plots, "subplot_save", lambda *args, **kwargs: None)
+        inversion_plots.subplot_of_mapper(getattr(fit, "inversion_with_data", fit.inversion))
+
+    assert np.array(panels["Mesh Pixel Grid Overlaid"][1]) == pytest.approx(mesh_grid.array)
+
+    count = np.zeros(dataset.mask.pixels_in_mask)
+    count[::20] = 1.0
+    assert np.array_equal(panels["Mesh Pixels Per Image Pixels"][0].array, count)
+
+    assert len(panels) == 6
+    for array, _ in panels.values():
+        assert array.mask.origin == (0.0, 0.0)
