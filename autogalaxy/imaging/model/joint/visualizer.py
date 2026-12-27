@@ -345,6 +345,12 @@ def _plot_rows(axes, row_list, title_func):
                 title=title_func(title),
                 ax=ax,
                 north_arrow=ax is row_axes[0],
+                # A stack has no `dataset_model`: the offsets and rotations of its datasets are undone.
+                dataset_model=(
+                    getattr(row_fit, "dataset_model", None)
+                    if title in ("Model Image", "Lens Model Image")
+                    else None
+                ),
             )
 
         _legend(row_axes[0], [label], [color], fontsize=16)

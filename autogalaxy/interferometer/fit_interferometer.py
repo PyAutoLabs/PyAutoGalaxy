@@ -476,7 +476,9 @@ class FitInterferometer(aa.FitInterferometer, AbstractFitInversion):
         Returns the summed image of every ordinary (non-linear) light profile of every galaxy, which is Fourier
         transformed to the `profile_visibilities`.
         """
-        return self.galaxies.image_2d_from(grid=self.grids.lp, xp=self._xp)
+        return self.image_in_dataset_frame_from(
+            self.galaxies.image_2d_from(grid=self.grids.lp, xp=self._xp)
+        )
 
     @functools.cached_property
     def profile_visibilities(self) -> Optional[aa.Visibilities]:

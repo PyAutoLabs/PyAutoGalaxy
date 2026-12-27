@@ -206,6 +206,7 @@ def plot_array(
     region_colors=None,
     region_alpha=0.25,
     region_labels=None,
+    dataset_model=None,
 ):
     """Plot an autoarray ``Array2D`` to file or onto an existing ``Axes``.
 
@@ -280,6 +281,10 @@ def plot_array(
     region_labels : list or None
         A text label for each region, e.g. ``["1", "2"]``, drawn once on every separate piece of
         the region (every multiple image of a lensed source is labelled).
+    dataset_model : aa.DatasetModel or None
+        The dataset model of a fit, for a panel of its model image. If it has a grid offset or rotation, how
+        far the model is shifted and turned on the image is drawn in its top corners (see
+        ``autoarray.plot.utils.draw_grid_transform``).
     """
     from autoarray.plot import plot_array as _aa_plot_array
 
@@ -325,6 +330,7 @@ def plot_array(
         region_colors=region_colors,
         region_alpha=region_alpha,
         region_labels=region_labels,
+        dataset_model=dataset_model,
         output_path=_output_path,
         output_filename=output_filename,
         output_format=output_format,
@@ -470,9 +476,10 @@ def lines_in_dataset_frame_from(lines, dataset_model, array, origin):
     The transform is read off `DatasetModel.transformed_grid_from`, which is the one the fit
     applies, by mapping three points: it is affine, so they define it.
 
-    The images of a fit do not all have the same origin. One computed on a transformed grid
-    has the pixels of the dataset, but the origin of its mask, and so the axes it is plotted
-    on, are shifted by the offset. The lines are shifted by the same amount.
+    An image computed on a transformed grid has the pixels of the dataset, but the origin of its
+    mask, and so the axes it is plotted on, are shifted by the offset. The images of a fit are
+    put back on the mask of the dataset (`FitDataset.image_in_dataset_frame_from`). If one which
+    is not is passed, the lines are shifted by the same amount as its axes.
 
     Parameters
     ----------
