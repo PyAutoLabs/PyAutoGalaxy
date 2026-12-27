@@ -30,15 +30,25 @@ def _galaxy_images_cache_path(result, use_model_images: bool):
     The on-disk cache file for the raw per-galaxy images of a result, inside the
     result's own ``files/`` folder, or ``None`` when the result has no on-disk
     output (e.g. ``NullPaths``) and therefore cannot cache.
+
+    For one dataset of a multi-dataset (``FactorGraphModel``) fit the folder is that dataset's own,
+    ``analyses/analysis_<i>/files`` (``af.Result.cache_files_path``). Every dataset's result has the same
+    ``paths``, so a cache in the fit's ``files/`` gave every dataset the images of whichever was cached first. A
+    file left there by an earlier version is not read by any dataset.
     """
     from pathlib import Path
 
-    paths = getattr(result, "paths", None)
-    files_path = getattr(paths, "_files_path", None)
-    if files_path is None or not Path(files_path).is_dir():
+    # Looked up on the class, so an error inside the property is raised, not taken for its absence.
+    if hasattr(type(result), "cache_files_path"):
+        files_path = result.cache_files_path
+    else:
+        paths = getattr(result, "paths", None)
+        files_path = getattr(paths, "_files_path", None)
+    if files_path is None:
         return None
+    files_path = Path(files_path)
     name = "galaxy_images_model" if use_model_images else "galaxy_images_snr"
-    return Path(files_path) / f"{name}.fits"
+    return files_path / f"{name}.fits"
 
 
 def _masks_are_equal(mask_0, mask_1) -> bool:
@@ -86,6 +96,21 @@ def _result_sky_frame(result) -> str:
     dataset = getattr(analysis, "dataset", None)
 
     return getattr(dataset, "sky_frame", SKY_FRAME_UNKNOWN)
+
+
+def _on_result_mask(image: aa.Array2D, mask) -> aa.Array2D:
+    """
+    ``image`` on the mask of the dataset it is of, when it differs from that mask only in its origin.
+
+    The model images of an exposure fitted with a ``DatasetModel.grid_offset`` are evaluated at that dataset's pixels,
+    in its pixel order, but carry the offset grid's mask, whose origin is shifted. Kept there, the images are not on
+    the grid of the dataset they adapt, and their cache is a miss on every call.
+    """
+    if mask is None or np.allclose(image.mask.origin, mask.origin):
+        return image
+    if not np.array_equal(np.asarray(image.mask), np.asarray(mask)):
+        return image
+    return aa.Array2D(values=np.array(image.array), mask=mask)
 
 
 def _with_rows_native(
@@ -290,6 +315,7 @@ def _galaxy_image_dict_to_cache(
         hdu_list, [first_image.mask.sky_frame] + [sky_frame] * len(image_list)
     )
     hdu_list[0].header[_GALAXY_IMAGES_CACHE_VERSION_KEY] = _GALAXY_IMAGES_CACHE_VERSION
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
     hdu_list.writeto(cache_path, overwrite=True)
     paths.preserve_in_zip(cache_path)
 
@@ -325,7 +351,8 @@ def galaxy_name_image_dict_via_result_from(
     changes.
 
     The raw per-galaxy images are cached to the result's own ``files/`` folder on first computation
-    (``galaxy_images_model.fits`` / ``galaxy_images_snr.fits``) and loaded from there on every later call —
+    (``galaxy_images_model.fits`` / ``galaxy_images_snr.fits``; each dataset of a multi-dataset fit has its own
+    folder, ``analyses/analysis_<i>/files``) and loaded from there on every later call —
     computing them rebuilds the result's maximum log likelihood fit, which on a resumed pipeline pays a fresh
     JIT compile plus (for pixelized fits) an inversion, and dominates SLaM resume overhead
     (autolens_profiling#70). Results with no on-disk output (e.g. ``NullPaths``) always compute.
@@ -372,9 +399,10 @@ def galaxy_name_image_dict_via_result_from(
     cache_path = _galaxy_images_cache_path(result, use_model_images=use_model_images)
     rows_native = _result_rows_native(result)
     sky_frame = _result_sky_frame(result)
+    mask = getattr(result, "mask", None)
     raw_image_dict = _galaxy_image_dict_from_cache(
         cache_path,
-        mask=getattr(result, "mask", None),
+        mask=mask,
         result=result,
         rows_native=rows_native,
         sky_frame=sky_frame,
@@ -391,7 +419,9 @@ def galaxy_name_image_dict_via_result_from(
 
             # The images are on the data's grid, so they carry the data's row provenance.
             raw_image_dict[path] = _with_rows_native(
-                image=image, rows_native=rows_native, sky_frame=sky_frame
+                image=_on_result_mask(image, mask),
+                rows_native=rows_native,
+                sky_frame=sky_frame,
             )
 
         if cache_path is not None:
