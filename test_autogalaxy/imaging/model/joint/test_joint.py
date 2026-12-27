@@ -1560,6 +1560,29 @@ def test__save_attributes__dataset_without_psf(tmp_path):
             assert hdu_list[3].name == "PSF"
 
 
+@pytest.mark.parametrize("kind", ["pixelized", "linear", "parametric"])
+def test__modify_before_fit__dataset_without_psf__linear_model_raises(kind):
+    dataset = _imaging()
+    without_psf = aa.Imaging(data=dataset.data, noise_map=dataset.noise_map)
+    model = _joint_model(_base_model(kind=kind), total=2)
+
+    def analysis_from(dataset_list):
+        return ag.AnalysisImagingJoint(
+            dataset_list=dataset_list, settings=SETTINGS, use_jax=False
+        )
+
+    analysis_from([dataset, dataset]).modify_before_fit(paths=None, model=model)
+
+    analysis = analysis_from([dataset, without_psf])
+
+    if kind == "parametric":
+        analysis.modify_before_fit(paths=None, model=model)
+        return
+
+    with pytest.raises(ag.exc.AnalysisException, match="dataset 1.*without a PSF"):
+        analysis.modify_before_fit(paths=None, model=model)
+
+
 def test__result__lists_and_reconstruction_by_band():
     model = _joint_model(_base_model(), total=2)
 

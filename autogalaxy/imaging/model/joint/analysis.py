@@ -22,6 +22,7 @@ from autogalaxy.analysis.analysis.analysis import Analysis
 from autogalaxy.analysis.analysis.dataset import (
     AnalysisDataset,
     check_adapt_images_sky_frame_for,
+    check_psf_for,
 )
 from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.imaging.model.analysis import AnalysisImaging
@@ -159,6 +160,17 @@ class AnalysisImagingJoint(AnalysisDataset):
         for dataset, adapt_images in zip(self.dataset_list, self.adapt_images_list):
             check_adapt_images_sky_frame_for(dataset=dataset, adapt_images=adapt_images)
 
+    def check_psf(self, model: af.Collection):
+        """
+        Raise if the model of any dataset needs a PSF which that dataset does not have.
+        """
+        for index, (dataset, dataset_model) in enumerate(
+            zip(self.dataset_list, getattr(model, "datasets", []))
+        ):
+            check_psf_for(
+                dataset=dataset, model=dataset_model, name=f"dataset {index}"
+            )
+
     def setup_key_and_note_from(self, model: af.Collection):
         """
         The rule key of `aa.Setup.auto`: `("multi_dataset", <mesh variant>)` when a rule exists for it, otherwise
@@ -230,6 +242,7 @@ class AnalysisImagingJoint(AnalysisDataset):
         model
             The joint model, `af.Collection(datasets=af.Collection(*per_dataset_models))`.
         """
+        self.check_psf(model=model)
         self.check_adapt_images_sky_frame()
 
         self.resolve_setup(model=model, log_banner=False)

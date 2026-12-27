@@ -434,3 +434,148 @@ def test__check_setup_consistency__numba_operator_under_jax_raises(masked_imagin
 
     with pytest.raises(aa.exc.InversionException, match="mismatch"):
         setup_util.check_setup_consistency(dataset=dataset, use_jax=True)
+
+
+# --- a dataset without a PSF ---------------------------------------------------------------
+
+
+def _linear_basis(profile_cls=ag.lp_linear.Gaussian):
+    return af.Model(
+        ag.lp_basis.Basis,
+        profile_list=[af.Model(profile_cls, sigma=sigma) for sigma in (0.5, 1.0)],
+    )
+
+
+def _pixelization():
+    return ag.Pixelization(
+        mesh=ag.mesh.RectangularUniform(shape=(3, 3)),
+        regularization=ag.reg.Constant(coefficient=1.0),
+    )
+
+
+@pytest.mark.parametrize("use_jax", [False, True])
+@pytest.mark.parametrize(
+    "galaxy, name",
+    [
+        (lambda: af.Model(ag.Galaxy, redshift=0.5, a=ag.lp_linear.Sersic), "Sersic"),
+        (lambda: ag.Galaxy(redshift=0.5, a=ag.lp_linear.Sersic()), "Sersic"),
+        (lambda: af.Model(ag.Galaxy, redshift=0.5, a=_linear_basis()), "Gaussian"),
+        (
+            lambda: ag.Galaxy(
+                redshift=0.5,
+                a=ag.lp_basis.Basis(profile_list=[ag.lp_linear.Gaussian()]),
+            ),
+            "Gaussian",
+        ),
+        (
+            lambda: af.Model(
+                ag.Galaxy,
+                redshift=0.5,
+                a=af.Model(
+                    ag.Pixelization,
+                    mesh=ag.mesh.RectangularUniform(shape=(3, 3)),
+                    regularization=ag.reg.Constant,
+                ),
+            ),
+            "Pixelization",
+        ),
+        (lambda: ag.Galaxy(redshift=0.5, a=_pixelization()), "Pixelization"),
+    ],
+)
+def test__modify_before_fit__no_psf__linear_model_raises(
+    imaging_7x7, galaxy, name, use_jax
+):
+    if use_jax:
+        pytest.importorskip("jax")
+
+    analysis = ag.AnalysisImaging(
+        dataset=_masked_imaging_without_psf(imaging_7x7), use_jax=use_jax
+    )
+    model = af.Collection(galaxies=af.Collection(galaxy=galaxy()))
+
+    with pytest.raises(ag.exc.AnalysisException, match="without a PSF") as error:
+        analysis.modify_before_fit(paths=af.DirectoryPaths(), model=model)
+
+    assert name in str(error.value)
+
+    # An exception a search does not resample.
+    assert not isinstance(error.value, af.exc.FitException)
+
+
+def test__modify_before_fit__no_psf__standard_and_operated_profiles_are_logged(
+    imaging_7x7, masked_imaging_7x7, caplog
+):
+    model = af.Collection(
+        galaxies=af.Collection(
+            galaxy=af.Model(
+                ag.Galaxy,
+                redshift=0.5,
+                bulge=ag.lp.Sersic,
+                operated=ag.lp_operated.Gaussian,
+                basis=_linear_basis(profile_cls=ag.lp.Gaussian),
+            )
+        )
+    )
+
+    messages = {}
+
+    with caplog.at_level(logging.INFO):
+        for name, dataset in (
+            ("without", _masked_imaging_without_psf(imaging_7x7)),
+            ("with", masked_imaging_7x7),
+        ):
+            caplog.clear()
+            ag.AnalysisImaging(dataset=dataset, use_jax=False).modify_before_fit(
+                paths=af.DirectoryPaths(), model=model
+            )
+            messages[name] = [
+                message for message in caplog.messages if "not convolved" in message
+            ]
+
+    assert len(messages["without"]) == 1
+    assert messages["with"] == []
+
+
+def test__modify_before_fit__linear_model__allowed_with_a_psf_or_visibilities(
+    masked_imaging_7x7, interferometer_7
+):
+    model = af.Collection(
+        galaxies=af.Collection(
+            galaxy=af.Model(ag.Galaxy, redshift=0.5, bulge=ag.lp_linear.Sersic)
+        )
+    )
+
+    for analysis in (
+        ag.AnalysisImaging(dataset=masked_imaging_7x7, use_jax=False),
+        ag.AnalysisInterferometer(dataset=interferometer_7, use_jax=False),
+    ):
+        analysis.modify_before_fit(paths=af.DirectoryPaths(), model=model)
+
+
+def test__modify_before_fit__no_psf__factor_graph_with_a_linear_model_raises(
+    imaging_7x7, masked_imaging_7x7
+):
+    model = af.Collection(
+        galaxies=af.Collection(
+            galaxy=af.Model(ag.Galaxy, redshift=0.5, bulge=ag.lp_linear.Sersic)
+        )
+    )
+
+    graph = af.FactorGraphModel(
+        *[
+            af.AnalysisFactor(
+                prior_model=model.copy(),
+                analysis=ag.AnalysisImaging(dataset=dataset, use_jax=False),
+            )
+            for dataset in (
+                masked_imaging_7x7,
+                _masked_imaging_without_psf(imaging_7x7),
+            )
+        ],
+        use_jax=False,
+    )
+
+    with pytest.raises(ag.exc.AnalysisException, match="without a PSF"):
+        graph.modify_before_fit(
+            paths=af.DirectoryPaths(), model=graph.global_prior_model
+        )
