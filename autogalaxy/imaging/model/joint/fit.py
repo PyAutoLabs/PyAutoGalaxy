@@ -430,6 +430,13 @@ class FitImagingJoint:
         return fit
 
     @property
+    def model_data(self) -> List[aa.Array2D]:
+        """
+        The model image of every dataset, with the joint solution.
+        """
+        return [fit.model_data for fit in self.fit_list]
+
+    @property
     def inversion(self) -> Optional[aa.JointInversion]:
         """
         The joint inversion of every dataset, or `None` if the galaxies have no linear objects.

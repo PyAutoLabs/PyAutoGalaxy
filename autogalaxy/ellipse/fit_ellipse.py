@@ -406,6 +406,13 @@ class FitEllipseSummed:
         return self.fit_list[0].dataset
 
     @property
+    def model_data(self) -> List[aa.ArrayIrregular]:
+        """
+        The ``model_data`` of every contained :class:`FitEllipse`.
+        """
+        return [fit.model_data for fit in self.fit_list]
+
+    @property
     def figure_of_merit(self):
         """
         The sum of the ``figure_of_merit`` values of every contained

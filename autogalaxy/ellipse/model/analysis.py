@@ -143,6 +143,13 @@ class AnalysisEllipse(af.Analysis):
         fit_list = self.fit_list_from(instance=instance, use_jax=self._use_jax)
         return FitEllipseSummed(fit_list=fit_list)
 
+    def fit_for_visualization(self, instance: af.ModelInstance) -> FitEllipseSummed:
+        """
+        The fit of the ellipses with NumPy, whatever the backend of the likelihood, because the figures of
+        :class:`VisualizerEllipse` are made from NumPy fits.
+        """
+        return FitEllipseSummed(fit_list=self.fit_list_from(instance=instance))
+
     def fit_list_from(
         self, instance: af.ModelInstance, use_jax: bool = False
     ) -> List[FitEllipse]:
