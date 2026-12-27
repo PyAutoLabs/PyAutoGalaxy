@@ -353,6 +353,11 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
         sets of 30 Gaussians which share a centre but carry their own `ell_comps`, and lands both sets in a
         single `LightProfileLinearObjFuncList`; grouping serves that as two shared transforms rather than 60.
 
+        Under JAX the parameters are usually tracers, which cannot be compared, so two profiles share a geometry
+        there if they hold the same tracer objects. That is the case when a search builds the model from a vector
+        and the profiles share a prior. When every profile has its own tracers there are no groups. XLA merges the
+        repeated transforms of a value by itself, but not those of its gradient, which is what the groups save.
+
         A `Gaussian`'s `image_2d_from` is exactly `image_2d_via_radii_from(eccentric_radii_grid_from(grid))`,
         which is what makes the two shared quantities well defined. The test is the identity of the
         `image_2d_from` function object, not `isinstance`: every subclass which inherits that implementation (the
@@ -374,11 +379,17 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
             if type(light_profile).image_2d_from is not _gaussian_image_2d_from():
                 continue
 
-            key = (
-                type(light_profile),
-                tuple(light_profile.centre),
-                tuple(light_profile.ell_comps),
-            )
+            geometry = (*light_profile.centre, *light_profile.ell_comps)
+
+            if self._xp is not np:
+                # JAX values cannot be compared while tracing. Profiles which share a parameter
+                # hold the same object, so its identity says that they share it.
+                geometry = tuple(
+                    value if isinstance(value, (int, float)) else id(value)
+                    for value in geometry
+                )
+
+            key = (type(light_profile), *geometry)
 
             index_group_dict.setdefault(key, []).append(index)
 
@@ -413,7 +424,7 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
 
         index_groups = (
             self._shared_eccentric_radii_index_groups
-            if xp is np and isinstance(grid, aa.Grid2D)
+            if isinstance(grid, aa.Grid2D)
             else []
         )
 
@@ -429,6 +440,7 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
             image_slim_group = self._shared_eccentric_radii_image_slim_list_from(
                 grid=grid,
                 light_profile_list=[light_profile_list[i] for i in index_group],
+                xp=xp,
             )
 
             for index, image_slim in zip(index_group, image_slim_group):
@@ -437,13 +449,13 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
         for index, light_profile in enumerate(light_profile_list):
             if image_slim_list[index] is None:
                 image_slim_list[index] = light_profile.image_2d_from(
-                    grid=grid, xp=np
+                    grid=grid, xp=xp
                 ).slim.array
 
         return image_slim_list
 
     def _shared_eccentric_radii_image_slim_list_from(
-        self, grid, light_profile_list
+        self, grid, light_profile_list, xp=np
     ) -> List[np.ndarray]:
         """
         The `slim` image of every light profile in one shared-geometry group, computing the two parts of the
@@ -475,16 +487,16 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
         over_sampler = grid.over_sampler
 
         transformed_grid = light_profile_0.transformed_to_reference_frame_grid_from(
-            grid.over_sampled, np
+            grid.over_sampled, xp
         )
 
         eccentric_radii = light_profile_0.eccentric_radii_grid_from(
-            grid=transformed_grid, xp=np
+            grid=transformed_grid, xp=xp
         )
 
         return [
             over_sampler.binned_array_2d_from(
-                array=light_profile.image_2d_via_radii_from(eccentric_radii, np), xp=np
+                array=light_profile.image_2d_via_radii_from(eccentric_radii, xp), xp=xp
             ).slim.array
             for light_profile in light_profile_list
         ]
@@ -567,6 +579,19 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
 
         from autogalaxy.operate.image import OperateImage
 
+        if convolution_mask is None:
+            # Evaluated for the whole list at once, so profiles which share a geometry share its
+            # evaluation too. A gradient then passes through it once, not once per profile.
+            image_list, blurring_image_list = (
+                [
+                    aa.Array2D(values=image, mask=image_grid.mask)
+                    for image in self._image_slim_list_from(
+                        grid=image_grid, xp=self._xp
+                    )
+                ]
+                for image_grid in (evaluation_grid, evaluation_blurring_grid)
+            )
+
         for pixel, light_profile in enumerate(self.light_profile_list):
             if convolution_mask is not None:
                 image_2d = light_profile.image_2d_unbinned_from(
@@ -576,12 +601,8 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
                     grid=evaluation_blurring_grid, xp=self._xp
                 )
             else:
-                image_2d = light_profile.image_2d_from(
-                    grid=evaluation_grid, xp=self._xp
-                )
-                blurring_image_2d = light_profile.image_2d_from(
-                    grid=evaluation_blurring_grid, xp=self._xp
-                )
+                image_2d = image_list[pixel]
+                blurring_image_2d = blurring_image_list[pixel]
 
             if convolution_mask is not None:
                 image_2d = OperateImage._binned_for_convolution(
