@@ -176,6 +176,10 @@ class _Digest:
         """
         Any other object, e.g. a galaxy or a light profile: its class, its constructor arguments and its public
         attributes, leaving out values that its cached properties store on it.
+
+        What a class leaves out of the identifier (`__exclude_identifier_fields__`) is left out here too: it is not
+        part of what the object is, and may differ in every process, as the `pytree_token` of a linear light profile
+        does. Do not list there anything which changes an image.
         """
         cls = type(value)
         self.tag("object", cls.__module__, cls.__qualname__)
@@ -199,8 +203,11 @@ class _Digest:
                     and name != "self"
                 )
 
+        names -= _IGNORED_NAMES
+        names -= set(getattr(cls, "__exclude_identifier_fields__", ()))
+
         items = {}
-        for name in names - _IGNORED_NAMES:
+        for name in names:
             for key in (name, f"_{name}"):
                 try:
                     items[name] = getattr(value, key)
@@ -282,6 +289,10 @@ def result_digest_from(result, **settings) -> Optional[str]:
 
     A result without some of these (e.g. a test stub) has a digest of what it does have. If a part cannot be digested
     the result has none, which is logged, and nothing may be cached from it.
+
+    An attribute which only a user's own `Analysis` subclass has is not included, because it may be different in
+    every run (a scratch folder, a job number) and nothing would ever be read again. Such a subclass gives its fits
+    their own folder with `identifier_tag`, see `AnalysisDataset`.
 
     Parameters
     ----------

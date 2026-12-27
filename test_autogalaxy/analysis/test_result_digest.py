@@ -3,12 +3,19 @@ The digest a cache file stores, of everything the images and positions computed 
 (`result_digest_from`): the same for the same data however they are stored, and another one for anything else.
 """
 import gc
+import inspect
+import json
+import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+
+from autonerves import conf
 
 import autofit as af
 import autogalaxy as ag
@@ -82,13 +89,130 @@ def test__dataset__anything_that_differs():
     assert len({dataset_digest_from(dataset) for dataset in datasets}) == len(datasets)
 
 
-def test__dataset__same_in_another_process():
+MODULES = (
+    "lp", "lp_linear", "lp_operated", "lp_linear_operated", "lp_basis", "lp_snr", "ps", "mp", "lmp",
+    "lmp_linear", "sr", "reg", "mesh", "image_mesh", "cosmo",
+)
+
+
+def _digests_of_every_class(reverse=False):
+    """
+    The digest of an instance of every profile, mesh, regularization and other model class that needs no arguments.
+    """
+    classes = {}
+    for module in MODULES:
+        for name, cls in vars(getattr(ag, module, None) or SimpleNamespace()).items():
+            if inspect.isclass(cls) and not inspect.isabstract(cls):
+                classes[f"{module}.{name}"] = cls
+    classes["Galaxy"] = lambda: ag.Galaxy(redshift=0.5, a=ag.lp_linear.Sersic(), b=ag.mp.Isothermal())
+    classes["mge"] = lambda: ag.lp_basis.Basis(profile_list=[ag.lp_linear.Gaussian(sigma=s) for s in (0.1, 0.2)])
+    classes["Pixelization"] = lambda: ag.Pixelization(mesh=ag.mesh.Delaunay(pixels=9), regularization=ag.reg.Constant())
+
+    digests = {}
+    for name in sorted(classes, reverse=reverse):
+        try:
+            value = classes[name]()
+        except TypeError:
+            continue
+        digests[name] = result_digest._digest_of(value)
+    return digests
+
+
+def _run(call):
+    """The output of `call`, an expression of this module, in a new process with the config of the tests."""
+    root = Path(__file__).resolve().parents[2]
     code = (
-        "from test_autogalaxy.analysis.test_result_digest import _imaging, dataset_digest_from; "
-        "print(dataset_digest_from(_imaging()))"
+        "from autonerves import conf; "
+        f"conf.instance.push(new_path={str(root / 'test_autogalaxy' / 'config')!r}, "
+        f"output_path={str(conf.instance.output_path)!r}); "
+        "import json; from test_autogalaxy.analysis import test_result_digest as t; "
+        f"print(json.dumps(t.{call}))"
     )
-    output = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout
-    assert output.split()[-1] == dataset_digest_from(_imaging())
+    process = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=root)
+    assert process.returncode == 0, process.stderr
+    return json.loads(process.stdout.splitlines()[-1])
+
+
+def test__every_model_class__same_in_another_process():
+    """
+    A value unique to a process, such as a counter or an address, would make every resumed fit compute its images again.
+    """
+    digests = _digests_of_every_class()
+    for name in ("lp.Sersic", "lp_linear.Sersic", "mp.Isothermal", "reg.Constant", "mesh.RectangularUniform", "Galaxy", "mge"):
+        assert name in digests
+
+    # Built in another order, so that a counter gives every instance another number.
+    other = _run("_digests_of_every_class(reverse=True)")
+    assert {name for name in digests if digests[name] != other.get(name)} == set()
+    assert len(digests) == len(other) > 200
+
+
+def test__excluded_identifier_fields_do_not_change_an_image():
+    """
+    What a class leaves out of the identifier is left out of the digest. Before adding a name here, check that no
+    image depends on it: `pytree_token` is a counter that tells instances apart.
+    """
+    excluded = set()
+    for module in MODULES:
+        for cls in vars(getattr(ag, module, None) or SimpleNamespace()).values():
+            if inspect.isclass(cls):
+                excluded |= set(getattr(cls, "__exclude_identifier_fields__", ()))
+    assert excluded == {"pytree_token"}
+
+
+def _fit_mge(name, remove_files, first):
+    """
+    A fit of a multi-Gaussian expansion, finished before unless `first`: how often its images were computed when they
+    were asked for twice.
+    """
+    from autogalaxy.imaging.model.result import ResultImaging
+
+    os.environ["PYAUTO_SKIP_VISUALIZATION"] = "1"
+
+    gaussians = [
+        af.Model(ag.lp_linear.Gaussian, centre=(0.0, 0.0), ell_comps=(0.0, 0.0), sigma=sigma) for sigma in (0.1, 0.2)
+    ]
+    bulge = af.Model(ag.lp_basis.Basis, profile_list=gaussians)
+    disk = af.Model(ag.lp.Gaussian, centre=(0.0, 0.0), ell_comps=(0.0, 0.0), sigma=0.3)
+    disk.intensity = af.UniformPrior(lower_limit=0.1, upper_limit=10.0)
+    model = af.Collection(galaxies=af.Collection(galaxy=af.Model(ag.Galaxy, redshift=0.5, bulge=bulge, disk=disk)))
+
+    search = af.Drawer(name=name, path_prefix="result_digest", total_draws=3)
+    search.paths.remove_files = remove_files
+    if first:
+        shutil.rmtree(search.paths.output_path.parents[0], ignore_errors=True)
+    result = search.fit(model=model, analysis=ag.AnalysisImaging(dataset=_imaging(), use_jax=False))
+
+    computed = []
+    path_galaxy_tuples = ResultImaging.path_galaxy_tuples
+
+    def _count(self):
+        computed.append(1)
+        return path_galaxy_tuples.fget(self)
+
+    ResultImaging.path_galaxy_tuples = property(_count)
+    try:
+        for _ in range(2):
+            (image,) = ag.galaxy_name_image_dict_via_result_from(result=result, use_model_images=True).values()
+    finally:
+        ResultImaging.path_galaxy_tuples = path_galaxy_tuples
+    return [bool(computed), np.asarray(image.array).tolist()]
+
+
+@pytest.mark.parametrize("remove_files", [False, True])
+def test__mge_fit_resumed_in_a_new_process__reads_its_images(remove_files):
+    name = f"mge_{remove_files}"
+    computed, image = _run(f"_fit_mge({name!r}, {remove_files}, first=True)")
+    assert computed
+
+    for _ in range(2):
+        computed, resumed = _run(f"_fit_mge({name!r}, {remove_files}, first=False)")
+        assert not computed
+        assert resumed == pytest.approx(image, rel=1.0e-10)
+
+
+def test__dataset__same_in_another_process():
+    assert _run("dataset_digest_from(t._imaging())") == dataset_digest_from(_imaging())
 
 
 def test__large_dataset__computed_once_until_an_array_is_replaced(monkeypatch):
