@@ -618,3 +618,61 @@ def test__mapping_matrix__two_basis_mge_is_grouped_by_ell_comps():
                 _per_profile_image_slim_list(light_profile_list, grid_input), axis=1
             ),
         )
+
+
+def test__operated_mapping_matrix_override__jax_shared_geometry__value_and_gradient_match_the_loop(
+    grid_2d_7x7, blurring_grid_2d_7x7, psf_3x3
+):
+    """
+    Under JAX, Gaussians built from the same traced `centre` and `ell_comps` are grouped, which only changes
+    how often the shared transform is differentiated: the matrix and its gradient match an ungrouped list.
+    """
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    index_groups = {}
+
+    def matrix_from(x, shared):
+        # Indexing `x` for every profile gives each its own tracers, so an unshared list has no groups.
+        light_profile_list = [
+            ag.lp_linear.Gaussian(
+                centre=(x[0], x[1]) if not shared else (y0, x0),
+                ell_comps=(x[2], x[3]) if not shared else (e0, e1),
+                sigma=sigma,
+            )
+            for y0, x0, e0, e1 in [(x[0], x[1], x[2], x[3])]
+            for sigma in (0.5, 1.0, 2.0)
+        ]
+
+        func_list = ag.LightProfileLinearObjFuncList(
+            grid=grid_2d_7x7,
+            blurring_grid=blurring_grid_2d_7x7,
+            psf=psf_3x3,
+            light_profile_list=light_profile_list,
+            regularization=None,
+            xp=jnp,
+        )
+        index_groups[shared] = func_list._shared_eccentric_radii_index_groups
+
+        return func_list.operated_mapping_matrix_override
+
+    x = jnp.array([0.1, -0.2, 0.15, 0.05])
+    weights = jnp.asarray(np.random.default_rng(1).normal(size=(9, 3)))
+
+    results = {
+        shared: (
+            jax.jit(lambda x, shared=shared: matrix_from(x, shared))(x),
+            jax.jit(
+                jax.grad(
+                    lambda x, shared=shared: jnp.sum(weights * matrix_from(x, shared))
+                )
+            )(x),
+        )
+        for shared in (True, False)
+    }
+
+    assert index_groups == {True: [[0, 1, 2]], False: []}
+
+    for grouped, looped in zip(results[True], results[False]):
+        assert np.any(np.asarray(looped) != 0.0)
+        assert np.asarray(grouped) == pytest.approx(np.asarray(looped), rel=1.0e-10)
