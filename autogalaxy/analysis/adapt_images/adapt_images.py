@@ -1,4 +1,5 @@
 from __future__ import annotations
+from io import BytesIO
 import numpy as np
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
@@ -49,6 +50,22 @@ def _galaxy_images_cache_path(result, use_model_images: bool):
     files_path = Path(files_path)
     name = "galaxy_images_model" if use_model_images else "galaxy_images_snr"
     return files_path / f"{name}.fits"
+
+
+def cached_file_bytes_from(paths, cache_path) -> Optional[bytes]:
+    """
+    The contents of a file cached from a finished result, or ``None`` when there is none (or ``cache_path`` is
+    ``None``, a result that cannot cache).
+
+    With ``remove_files`` a finished fit is only a ``.zip``, which ``af.AbstractPaths.read_preserved`` reads the file
+    from when it is not on disk.
+    """
+    if cache_path is None:
+        return None
+    read_preserved = getattr(paths, "read_preserved", None)
+    if read_preserved is not None:
+        return read_preserved(cache_path)
+    return cache_path.read_bytes() if cache_path.exists() else None
 
 
 def _masks_are_equal(mask_0, mask_1) -> bool:
@@ -152,7 +169,8 @@ def _galaxy_image_dict_from_cache(
 ) -> Optional[Dict]:
     """
     Load the raw (pre minimum-percent clip) per-galaxy image dictionary from a
-    result's cache file, or ``None`` when the file does not exist (the first
+    result's cache file (on disk, or in the search's zip under ``remove_files``),
+    or ``None`` when there is none (the first
     arrival at this result computes and writes it).
 
     The FITS layout mirrors the ``adapt_images.fits`` artifact the aggregator
@@ -181,7 +199,8 @@ def _galaxy_image_dict_from_cache(
         cached mask; a cached mask with equal pixels but a different row
         provenance (``Mask2D.rows_native``) is a miss too.
     result
-        The result the cache is validated against. When ``result`` or ``mask``
+        The result the cache is validated against, whose ``paths`` find it in the search's zip when it is not on
+        disk. When ``result`` or ``mask``
         is supplied, a file written with an older cache layout
         (``CACHEVER`` below ``_GALAXY_IMAGES_CACHE_VERSION``) is a miss.
     rows_native
@@ -209,10 +228,11 @@ def _galaxy_image_dict_from_cache(
     )
     from autonerves.fitsable import ndarray_via_hdu_from
 
-    if cache_path is None or not cache_path.exists():
+    data = cached_file_bytes_from(getattr(result, "paths", None), cache_path)
+    if data is None:
         return None
 
-    with astropy_fits.open(cache_path) as hdu_list:
+    with astropy_fits.open(BytesIO(data)) as hdu_list:
         header = hdu_list[0].header
         # An older layout cannot be validated against the caller's result or mask (see
         # ``_GALAXY_IMAGES_CACHE_VERSION``), so it is a miss: the caller recomputes and rewrites the file.

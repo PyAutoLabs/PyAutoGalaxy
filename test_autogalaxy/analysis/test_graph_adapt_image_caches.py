@@ -7,6 +7,7 @@ images are compared with images computed from the same result without paths (nev
 `test_autolens/analysis/test_graph_result_caches.py` covers the same with lens models and multiple image positions.
 """
 import shutil
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -105,15 +106,19 @@ def test__every_dataset_gets_its_own_adapt_images(remove_files, monkeypatch):
     output_path = Path(resumed.paths.output_path)
     if remove_files:
         assert not output_path.exists()
-        return
+        with zipfile.ZipFile(f"{output_path}.zip") as f:
+            names = f.namelist()
+    else:
+        names = [path.relative_to(output_path).as_posix() for path in output_path.rglob("*")]
 
-    assert not (output_path / "files" / file_name).exists()
+    assert f"files/{file_name}" not in names
     for index in range(len(datasets)):
-        assert (output_path / "analyses" / f"analysis_{index}" / "files" / file_name).exists()
+        assert f"analyses/analysis_{index}/files/{file_name}" in names
 
-    # Read, not computed again.
+    # Read, from the zip under `remove_files`, not computed again.
     def _raise(self):
         raise AssertionError("computed again: the cache was not read")
 
     monkeypatch.setattr(type(resumed[0]), "path_galaxy_tuples", property(_raise))
     _check(resumed)
+    assert output_path.exists() is not remove_files
