@@ -183,7 +183,7 @@ class OperateImage:
         self,
         grid: aa.Grid2D,
         blurring_grid: aa.Grid2D,
-        psf: aa.Convolver = None,
+        psf: Optional[aa.Convolver],
         xp=np,
     ) -> aa.Array2D:
         """

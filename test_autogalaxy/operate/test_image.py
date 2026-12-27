@@ -539,3 +539,11 @@ def test__psf_is_none__images_are_not_convolved(grid_2d_7x7):
         image.native.array
         for image in galaxies.unmasked_blurred_image_2d_list_from(grid=grid, psf=None)
     ) == pytest.approx(unmasked_image, 1.0e-12)
+
+
+def test__blurred_image_2d_from__psf_must_be_given(grid_2d_7x7, blurring_grid_2d_7x7):
+    # Forgetting the PSF must not silently give an image without the blurring.
+    with pytest.raises(TypeError, match="psf"):
+        ag.lp.Sersic().blurred_image_2d_from(
+            grid=grid_2d_7x7, blurring_grid=blurring_grid_2d_7x7
+        )
