@@ -21,8 +21,8 @@ import autoarray as aa
 from autogalaxy.profiles.mass.abstract import deflections_memo
 
 # Every attribute the deflections of the stackable classes read, directly or through the geometry transforms.
-# The Lenstool-native attributes of `dPIEMass` / `dPIEMassSph` (`sigma`, `r_core`, ...) are converted to these by
-# their constructors and are not read again.
+# The attributes of the Lenstool-native classes and their `sigma_0` variants (`sigma`, `r_core`, ...) are converted
+# to these by their constructors and are not read again.
 _SCALAR_NAMES = ("ra", "rs", "b0")
 _PAIR_NAMES = ("centre", "ell_comps")
 
@@ -36,10 +36,19 @@ def _stackable_classes() -> Tuple[type, ...]:
         dPIEMass,
         dPIEMassB0,
         dPIEMassB0Sph,
+        dPIEMassSigma0,
+        dPIEMassSigma0Sph,
         dPIEMassSph,
     )
 
-    return dPIEMass, dPIEMassSph, dPIEMassB0, dPIEMassB0Sph
+    return (
+        dPIEMass,
+        dPIEMassSph,
+        dPIEMassSigma0,
+        dPIEMassSigma0Sph,
+        dPIEMassB0,
+        dPIEMassB0Sph,
+    )
 
 
 def _parameters_from(profile) -> Optional[List[Any]]:
@@ -137,9 +146,8 @@ def deflections_yx_2d_stacked_sum_from(profile_list: List, grid):
     The summed (y,x) deflection angles of `profile_list` on `grid`, evaluated with JAX.
 
     The JAX counterpart of `profile_sum.deflections_yx_2d_sum_from`: every profile contributes at every coordinate
-    and the output has the same type. Profiles which are exactly (not a subclass of) a `dPIEMass`, `dPIEMassSph`,
-    `dPIEMassB0` or `dPIEMassB0Sph` are evaluated in one batched call per class when there are two or more of
-    them. Every other profile goes through the same per-profile call as in `profile_sum`.
+    and the output has the same type. Profiles which are exactly (not a subclass of) one of the
+    `_stackable_classes` are evaluated in one batched call per class when there are two or more of them. Every other profile goes through the same per-profile call as in `profile_sum`.
 
     A dPIE that `deflections_memo` evaluates at trace time, because its parameters and the grid are all concrete,
     also keeps the per-profile call: it is then a constant of the compiled function and costs nothing at run time.

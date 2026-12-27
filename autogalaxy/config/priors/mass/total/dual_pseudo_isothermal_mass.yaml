@@ -258,3 +258,137 @@ dPIEMassSph:
   redshift_source:
     type: Constant
     value: 1.0
+dPIEMassSigma0:
+  centre_0:
+    type: Gaussian
+    mean: 0.0
+    sigma: 0.1
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  centre_1:
+    type: Gaussian
+    mean: 0.0
+    sigma: 0.1
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  ellipticity:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 0.9
+    width_modifier:
+      type: Absolute
+      value: 0.2
+    limits:
+      lower: 0.0
+      upper: 1.0
+  angle_pos:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 180.0
+    width_modifier:
+      type: Absolute
+      value: 30.0
+    limits:
+      lower: -inf
+      upper: inf
+  sigma_0:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 1000.0
+    width_modifier:
+      type: Relative
+      value: 0.25
+    limits:
+      lower: 0.0
+      upper: inf
+  r_core:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 10.0
+    width_modifier:
+      type: Relative
+      value: 0.25
+    limits:
+      lower: 0.0
+      upper: inf
+  r_cut:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 100.0
+    width_modifier:
+      type: Relative
+      value: 0.25
+    limits:
+      lower: 0.0
+      upper: inf
+  redshift_object:
+    type: Constant
+    value: 0.5
+  redshift_source:
+    type: Constant
+    value: 1.0
+dPIEMassSigma0Sph:
+  centre_0:
+    type: Gaussian
+    mean: 0.0
+    sigma: 0.1
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  centre_1:
+    type: Gaussian
+    mean: 0.0
+    sigma: 0.1
+    width_modifier:
+      type: Absolute
+      value: 0.05
+    limits:
+      lower: -inf
+      upper: inf
+  sigma_0:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 1000.0
+    width_modifier:
+      type: Relative
+      value: 0.25
+    limits:
+      lower: 0.0
+      upper: inf
+  r_core:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 10.0
+    width_modifier:
+      type: Relative
+      value: 0.25
+    limits:
+      lower: 0.0
+      upper: inf
+  r_cut:
+    type: Uniform
+    lower_limit: 0.0
+    upper_limit: 100.0
+    width_modifier:
+      type: Relative
+      value: 0.25
+    limits:
+      lower: 0.0
+      upper: inf
+  redshift_object:
+    type: Constant
+    value: 0.5
+  redshift_source:
+    type: Constant
+    value: 1.0

@@ -516,6 +516,76 @@ def test__default_class__supports_model_composition():
     assert model_sph.prior_count == 5
 
 
+@pytest.mark.parametrize(
+    "cls, cls_lenstool, kwargs",
+    [
+        (
+            ag.mp.dPIEMassSigma0,
+            ag.mp.dPIEMass,
+            {"ellipticity": 0.4, "angle_pos": 35.0},
+        ),
+        (ag.mp.dPIEMassSigma0Sph, ag.mp.dPIEMassSph, {}),
+    ],
+)
+@pytest.mark.parametrize(
+    "cosmology", [None, ag.cosmo.FlatLambdaCDM(H0=70.0, Om0=0.3, m_nu=0.0)]
+)
+def test__sigma_0_classes__match_lenstool_classes(cls, cls_lenstool, kwargs, cosmology):
+    kwargs = dict(
+        kwargs,
+        centre=(0.2, -0.3),
+        r_core=0.15,
+        r_cut=12.0,
+        redshift_object=0.4,
+        redshift_source=2.0,
+        cosmology=cosmology,
+    )
+
+    mp = cls(sigma_0=np.sqrt(1.5) * 250.0, **kwargs)
+    mp_lenstool = cls_lenstool(sigma=250.0, **kwargs)
+
+    assert mp.deflections_yx_2d_from(grid=grid).array == pytest.approx(
+        mp_lenstool.deflections_yx_2d_from(grid=grid).array, rel=1.0e-12, abs=1.0e-12
+    )
+    assert mp.convergence_2d_from(grid=grid).array == pytest.approx(
+        mp_lenstool.convergence_2d_from(grid=grid).array, rel=1.0e-12
+    )
+    assert mp.sigma == pytest.approx(250.0, rel=1.0e-12)
+
+
+def test__sigma_0_classes__b0_is_that_of_an_isothermal_profile():
+    cosmology = ag.cosmo.Planck15()
+
+    mp = ag.mp.dPIEMassSigma0Sph(
+        sigma_0=250.0, redshift_object=0.4, redshift_source=2.0, cosmology=cosmology
+    )
+
+    assert cosmology.velocity_dispersion_from(
+        redshift_0=0.4, redshift_1=2.0, einstein_radius=mp.b0
+    ) == pytest.approx(250.0, rel=1.0e-6)
+
+
+@pytest.mark.parametrize(
+    "cls, prior_count", [(ag.mp.dPIEMassSigma0, 7), (ag.mp.dPIEMassSigma0Sph, 5)]
+)
+def test__sigma_0_classes__support_model_composition(cls, prior_count):
+    import autofit as af
+
+    model = af.Model(cls)
+
+    assert model.prior_count == prior_count
+    assert dict(zip(model.parameter_names, model.parameter_labels))["sigma_0"] == (
+        r"\sigma_{\rm 0}"
+    )
+
+    model.sigma_0 = af.GaussianPrior(mean=300.0, sigma=20.0)
+    instance = model.instance_from_prior_medians()
+
+    assert isinstance(instance, cls)
+    assert instance.sigma_0 == pytest.approx(300.0)
+    assert instance.b0 == pytest.approx(cls(sigma_0=300.0).b0, rel=1.0e-12)
+
+
 def test__ra_rs_have_notation_labels_not_the_first_letter_fallback():
     # With no notation entry autofit labels a parameter by its first letter,
     # which renders both `ra` and `rs` as "r" in corner plots and tables.

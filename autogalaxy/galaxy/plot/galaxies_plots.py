@@ -59,6 +59,36 @@ def _galaxies_critical_curves(galaxies, grid, tc=None, rc=None):
     return _critical_curves_from(galaxies, grid, tc=tc, rc=rc)
 
 
+def _dataset_mask_from(grid, dataset_model):
+    """
+    The mask, and so the axes, a quantity evaluated on ``grid`` is plotted on.
+
+    The mask of a grid transformed by a ``dataset_model`` has the origin of the dataset's mask minus the
+    ``grid_offset``, so the offset is added back.
+    """
+    if dataset_model is None or not np.any(dataset_model.grid_offset):
+        return grid.mask
+
+    return aa.Mask2D(
+        mask=np.array(grid.mask),
+        pixel_scales=grid.mask.pixel_scales,
+        origin=tuple(
+            # Undoes the rounding of the subtraction, which would show in no figure but in every comparison.
+            round(float(origin) + float(offset), 12)
+            for origin, offset in zip(grid.mask.origin, dataset_model.grid_offset)
+        ),
+        sky_frame=grid.mask.sky_frame,
+    )
+
+
+def _with_mask(array, mask):
+    """``array`` on ``mask``, which has the same pixels as its own."""
+    if array.mask is mask:
+        return array
+
+    return aa.Array2D(values=array.array, mask=mask)
+
+
 def subplot_galaxies(
     galaxies,
     grid: aa.type.Grid1D2DLike,
@@ -115,8 +145,9 @@ def subplot_galaxies(
         Output filename stem (default ``"subplot_galaxies"``).
     dataset_model : aa.DatasetModel or None
         The dataset model of the fit whose transformed ``grid`` is passed, if there is one.
-        The panels are then in the frame of the dataset, so the critical curves are mapped to
-        it from the frame of the galaxies.
+        The panels are then in the frame of the dataset, on its axes, so the critical curves,
+        positions, centres and multiple images are mapped to it from the frame of the galaxies.
+        The first panel shows how far the galaxies are shifted and turned.
     """
     _check_no_linear(galaxies)
     gs = Galaxies(galaxies=galaxies)
@@ -126,14 +157,15 @@ def subplot_galaxies(
     lines = _to_lines(tc, rc)
     pos = _to_positions(positions, light_profile_centres, mass_profile_centres, multiple_images)
     pos_no_cc = _to_positions(positions, light_profile_centres, mass_profile_centres)
+    mask = _dataset_mask_from(grid=grid, dataset_model=dataset_model)
 
     def _defl_y():
         d = gs.deflections_yx_2d_from(grid=grid)
-        return aa.Array2D(values=d.slim[:, 0], mask=grid.mask)
+        return aa.Array2D(values=d.slim[:, 0], mask=mask)
 
     def _defl_x():
         d = gs.deflections_yx_2d_from(grid=grid)
-        return aa.Array2D(values=d.slim[:, 1], mask=grid.mask)
+        return aa.Array2D(values=d.slim[:, 1], mask=mask)
 
     _pf = (lambda t: f"{title_prefix.rstrip()} {t}") if title_prefix else (lambda t: t)
     panels = [
@@ -145,11 +177,18 @@ def subplot_galaxies(
     ]
 
     if dataset_model is not None:
-        # The mask of the transformed grid has the dataset's origin minus the offset.
-        origin = np.array(grid.mask.origin) + np.array(dataset_model.grid_offset)
+
+        def _in_dataset_frame(array, overlay):
+            return lines_in_dataset_frame_from(
+                overlay, dataset_model, array, origin=mask.origin
+            )
+
         panels = [
-            (name, array, title, p, lines_in_dataset_frame_from(l, dataset_model, array, origin))
-            for name, array, title, p, l in panels
+            (name, array, title, _in_dataset_frame(array, p), _in_dataset_frame(array, l))
+            for name, array, title, p, l in (
+                (name, _with_mask(array, mask), title, p, l)
+                for name, array, title, p, l in panels
+            )
         ]
 
     n = len(panels)
@@ -167,6 +206,7 @@ def subplot_galaxies(
             positions=p,
             lines=l,
             ax=axes_flat[i],
+            dataset_model=dataset_model if i == 0 else None,
         )
 
     hide_unused_axes(axes_flat)
@@ -184,6 +224,7 @@ def subplot_galaxy_images(
     tangential_critical_curves=None,
     radial_critical_curves=None,
     title_prefix: str = None,
+    dataset_model=None,
 ):
     """Create a subplot showing the individual image of each galaxy.
 
@@ -211,10 +252,16 @@ def subplot_galaxy_images(
         Reserved for future overlay support (currently unused).
     radial_critical_curves : list or None
         Reserved for future overlay support (currently unused).
+    dataset_model : aa.DatasetModel or None
+        The dataset model of the fit whose transformed ``grid`` is passed, if there is one. The
+        panels are then on the axes of the dataset, and the first shows how far the galaxies are
+        shifted and turned.
     """
     _check_no_linear(galaxies)
     gs = Galaxies(galaxies=galaxies)
     _pf = (lambda t: f"{title_prefix.rstrip()} {t}") if title_prefix else (lambda t: t)
+
+    mask = _dataset_mask_from(grid=grid, dataset_model=dataset_model)
 
     n = len(gs)
     fig, axes = subplots(1, n, figsize=conf_subplot_figsize(1, n))
@@ -222,11 +269,12 @@ def subplot_galaxy_images(
 
     for i in range(n):
         plot_array(
-            array=gs[i].image_2d_from(grid=grid),
+            array=_with_mask(gs[i].image_2d_from(grid=grid), mask),
             title=_pf(f"Image Of Galaxies {i}"),
             colormap=colormap,
             use_log10=use_log10,
             ax=axes_flat[i],
+            dataset_model=dataset_model if i == 0 else None,
         )
 
     tight_layout()

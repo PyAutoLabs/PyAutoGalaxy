@@ -1,6 +1,7 @@
 label:
   label:
     sigma: \sigma # Plot label used for the sigma parameter.
+    sigma_0: \sigma_{\rm 0} # Plot label used for the sigma_0 parameter.
     alpha: \alpha # Plot label used for the alpha parameter.
     angle_binary: \theta # Plot label used for the angle_binary parameter.
     beta: \beta # Plot label used for the beta parameter.
@@ -95,6 +96,7 @@ label:
 label_format:
   format:
     sigma: '{:.4f}' # Python format string used for sigma in result summaries.
+    sigma_0: '{:.4f}' # Python format string used for sigma_0 in result summaries.
     alpha: '{:.4f}' # Python format string used for alpha in result summaries.
     angle_binary: '{:.4f}' # Python format string used for angle_binary in result summaries.
     angular_diameter_distance_to_earth: '{:.4f}' # Python format string used for angular_diameter_distance_to_earth in result summaries.

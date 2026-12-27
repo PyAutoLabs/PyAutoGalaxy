@@ -3,6 +3,8 @@ from .dual_pseudo_isothermal_mass import (
     PIEMass,
     dPIEMass,
     dPIEMassSph,
+    dPIEMassSigma0,
+    dPIEMassSigma0Sph,
     dPIEMassB0,
     dPIEMassB0Sph,
 )

@@ -56,6 +56,7 @@ def _subplot_natural(
             ax=axes_flat[i],
             north_arrow=i == 0,
             sky_frame=fit.dataset.sky_frame,
+            dataset_model=fit.dataset_model if "Model Image" in title else None,
         )
 
     tight_layout()
@@ -199,6 +200,7 @@ def subplot_fit_dirty_images(
             ax=axes_flat[i],
             north_arrow=i == 0,
             sky_frame=fit.dataset.sky_frame,
+            dataset_model=fit.dataset_model if "Model Image" in title else None,
         )
 
     tight_layout()
@@ -270,6 +272,7 @@ def subplot_fit_real_space(
                 ax=axes_flat[i],
                 north_arrow=i == 0,
                 sky_frame=fit.dataset.sky_frame,
+                dataset_model=fit.dataset_model if "Model Image" in title else None,
             )
         tight_layout()
         _save_subplot(fig, output_path, "fit_real_space", output_format)

@@ -382,7 +382,10 @@ def test__light_variant_namespaces__qualified_class_names_round_trip(tmp_path):
     assert type(galaxies["gal"].psf) is ag.lp_operated.Gaussian
 
 
-def test__lenstool_parameterized_mass_row__round_trips(tmp_path):
+@pytest.mark.parametrize(
+    "cls_name, sigma_name", [("dPIEMass", "sigma"), ("dPIEMassSigma0", "sigma_0")]
+)
+def test__lenstool_parameterized_mass_row__round_trips(tmp_path, cls_name, sigma_name):
     import autogalaxy as ag
     from autogalaxy.galaxy.galaxy_model_csv import (
         galaxy_models_to_csv,
@@ -390,15 +393,15 @@ def test__lenstool_parameterized_mass_row__round_trips(tmp_path):
         galaxies_from_csv_tables,
     )
 
-    profile = ag.mp.dPIEMass(
+    profile = getattr(ag.mp, cls_name)(
         centre=(1.5, -3.0),
         ellipticity=0.68,
         angle_pos=8.97,
-        sigma=987.3,
         r_core=18.96,
         r_cut=283.5,
         redshift_object=0.39,
         redshift_source=11.76,
+        **{sigma_name: 987.3},
     )
 
     path = tmp_path / "mass.csv"
@@ -407,6 +410,8 @@ def test__lenstool_parameterized_mass_row__round_trips(tmp_path):
     )
     galaxies = galaxies_from_csv_tables(galaxy_models_from_csv(path, family="mass"))
 
+    assert type(galaxies["O1"].mass) is type(profile)
+    assert sigma_name in path.read_text().splitlines()[0].split(",")
     assert galaxies["O1"].mass.b0 == pytest.approx(profile.b0, rel=1e-12)
     assert galaxies["O1"].redshift == 0.39
 

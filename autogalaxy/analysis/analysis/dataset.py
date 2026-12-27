@@ -232,6 +232,21 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         pixelization or inversion), the Cosmology used for the analysis and adapt images used for certain model
         classes.
 
+        If you write a subclass whose own arguments change the likelihood or the model images, override
+        `identifier_tag` to name their values. Otherwise the same model fitted with another value has the same output
+        folder, where the finished fit, and the adapt images and positions cached from it, are those of the old value:
+
+            class AnalysisScaled(ag.AnalysisImaging):
+                def __init__(self, noise_factor, **kwargs):
+                    super().__init__(**kwargs)
+                    self.noise_factor = noise_factor
+
+                def identifier_tag(self):
+                    tags = [super().identifier_tag(), f"noise_factor={self.noise_factor}"]
+                    return ",".join(tag for tag in tags if tag is not None)
+
+        The datasets of a `FactorGraphModel` must all have the same tag.
+
         Parameters
         ----------
         dataset

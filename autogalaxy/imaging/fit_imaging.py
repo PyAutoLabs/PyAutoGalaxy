@@ -125,17 +125,20 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         if len(self.galaxies.cls_list_from(cls=LightProfile)) == len(
             self.galaxies.cls_list_from(cls=LightProfileOperated)
         ):
-            return self.galaxies.image_2d_from(
+            blurred_image = self.galaxies.image_2d_from(
                 grid=self.grids.lp,
                 xp=self._xp,
             )
 
-        return self.galaxies.blurred_image_2d_from(
-            grid=self.grids.lp,
-            psf=self.dataset.psf,
-            blurring_grid=self.grids.blurring,
-            xp=self._xp,
-        )
+        else:
+            blurred_image = self.galaxies.blurred_image_2d_from(
+                grid=self.grids.lp,
+                psf=self.dataset.psf,
+                blurring_grid=self.grids.blurring,
+                xp=self._xp,
+            )
+
+        return self.image_in_dataset_frame_from(blurred_image)
 
     @functools.cached_property
     def profile_subtracted_image(self) -> aa.Array2D:
@@ -159,6 +162,7 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
             grids=self.grids,
             psf=self.dataset.psf,
             sparse_operator=self.sparse_operator,
+            dataset_model=self.dataset_model,
         )
 
         return GalaxiesToInversion(
@@ -316,8 +320,10 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         if self.galaxies.has(cls=LightProfileLinear):
             exc.raise_linear_light_profile_in_unmasked()
 
-        return self.galaxies.unmasked_blurred_image_2d_from(
-            grid=self.grids.lp, psf=self.dataset.psf
+        return self.image_in_dataset_frame_from(
+            self.galaxies.unmasked_blurred_image_2d_from(
+                grid=self.grids.lp, psf=self.dataset.psf
+            )
         )
 
     @property
@@ -331,9 +337,12 @@ class FitImaging(aa.FitImaging, AbstractFitInversion):
         if self.galaxies.has(cls=LightProfileLinear):
             exc.raise_linear_light_profile_in_unmasked()
 
-        return self.galaxies.unmasked_blurred_image_2d_list_from(
-            grid=self.grids.lp, psf=self.dataset.psf
-        )
+        return [
+            self.image_in_dataset_frame_from(image)
+            for image in self.galaxies.unmasked_blurred_image_2d_list_from(
+                grid=self.grids.lp, psf=self.dataset.psf
+            )
+        ]
 
     @property
     def galaxies_linear_light_profiles_to_light_profiles(self) -> List[Galaxy]:

@@ -263,8 +263,9 @@ def test__galaxy_image_dict__linear_and_pixelization__correct_pixel_values(
 
     assert fit.galaxy_image_dict[g0_linear][4] == pytest.approx(-46.8820117, 1.0e-2)
     assert fit.galaxy_image_dict[g1] == pytest.approx(g1_image.array, 1.0e-4)
-    assert fit.galaxy_image_dict[galaxy_pix_0][4] == pytest.approx(-0.005748435342969771, 1.0e-2)
-    assert fit.galaxy_image_dict[galaxy_pix_1][4] == pytest.approx(-0.005810759774987028, 1.0e-2)
+    # The data do not constrain how a constant is divided between the two sources, only their sum.
+    assert fit.galaxy_image_dict[galaxy_pix_0][4] == pytest.approx(-0.005973281308636837, 1.0e-2)
+    assert fit.galaxy_image_dict[galaxy_pix_1][4] == pytest.approx(-0.005585913950125334, 1.0e-2)
 
 
 def test__galaxy_image_dict__linear_and_pixelization__sum_matches_inversion_mapped_data(
@@ -445,11 +446,12 @@ def test__galaxy_model_visibilities_dict__linear_and_pixelization__correct_first
     assert fit.galaxy_model_visibilities_dict[g1].array == pytest.approx(
         g1_visibilities.array, 1.0e-4
     )
+    # The data do not constrain how a constant is divided between the two sources, only their sum.
     assert fit.galaxy_model_visibilities_dict[galaxy_pix_0][0] == pytest.approx(
-        -0.00977857143827654 + 0.2245659560267681j, 1.0e-4
+        -0.010112458895203416 + 0.2245659564795876j, 1.0e-4
     )
     assert fit.galaxy_model_visibilities_dict[galaxy_pix_1][0] == pytest.approx(
-        -0.008939343226410101 + 0.05614148947433971j, 1.0e-4
+        -0.008605455982429785 + 0.056141489119897865j, 1.0e-4
     )
 
 

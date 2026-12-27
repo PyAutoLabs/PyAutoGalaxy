@@ -1,4 +1,6 @@
 from __future__ import annotations
+from io import BytesIO
+import logging
 import numpy as np
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
@@ -7,8 +9,16 @@ from autonerves import cached_property
 
 import autoarray as aa
 
+from autofit.non_linear.combined_result import CombinedResult
+from autofit.non_linear.paths.cache_files import FolderCacheFiles
+from autofit.non_linear.paths.cache_files import (
+    cache_files_from as cache_files_from_paths,
+)
+
 if TYPE_CHECKING:
     from autogalaxy.galaxy.galaxy import Galaxy
+
+logger = logging.getLogger(__name__)
 
 
 # The layout version of the per-galaxy image cache, stored in HDU 0 as ``CACHEVER``. The reader treats a file
@@ -25,20 +35,25 @@ _GALAXY_IMAGES_CACHE_VERSION_KEY = "CACHEVER"
 _GALAXY_IMAGES_CACHE_VERSION = 2
 
 
-def _galaxy_images_cache_path(result, use_model_images: bool):
-    """
-    The on-disk cache file for the raw per-galaxy images of a result, inside the
-    result's own ``files/`` folder, or ``None`` when the result has no on-disk
-    output (e.g. ``NullPaths``) and therefore cannot cache.
-    """
-    from pathlib import Path
+# The digest of everything the cached images depend on (`result_digest_from`), stored in HDU 0. A file with another
+# digest, or without one, is a miss.
+_GALAXY_IMAGES_CACHE_DIGEST_KEY = "CACHEDIG"
 
-    paths = getattr(result, "paths", None)
-    files_path = getattr(paths, "_files_path", None)
-    if files_path is None or not Path(files_path).is_dir():
-        return None
-    name = "galaxy_images_model" if use_model_images else "galaxy_images_snr"
-    return Path(files_path) / f"{name}.fits"
+
+def cache_files_from(result):
+    """
+    Where files cached from a finished result are kept, with a ``path``, ``read(name)`` and ``write(name, data)``
+    (``af.Result.cache_files``), or ``None`` for a result that cannot cache.
+
+    For one dataset of a multi-dataset (``FactorGraphModel``) fit the folder is that dataset's own,
+    ``analyses/analysis_<i>/files``. Every dataset's result has the same ``paths``, so a cache in the fit's
+    ``files/`` gave every dataset the images of whichever was cached first. A file left there by an earlier version
+    is not read by any dataset.
+    """
+    # Looked up on the class, so an error inside the property is raised, not taken for its absence.
+    if hasattr(type(result), "cache_files"):
+        return result.cache_files
+    return cache_files_from_paths(getattr(result, "paths", None))
 
 
 def _masks_are_equal(mask_0, mask_1) -> bool:
@@ -88,6 +103,21 @@ def _result_sky_frame(result) -> str:
     return getattr(dataset, "sky_frame", SKY_FRAME_UNKNOWN)
 
 
+def _on_result_mask(image: aa.Array2D, mask) -> aa.Array2D:
+    """
+    ``image`` on the mask of the dataset it is of, when it differs from that mask only in its origin.
+
+    The model images of an exposure fitted with a ``DatasetModel.grid_offset`` are evaluated at that dataset's pixels,
+    in its pixel order, but carry the offset grid's mask, whose origin is shifted. Kept there, the images are not on
+    the grid of the dataset they adapt, and their cache is a miss on every call.
+    """
+    if mask is None or np.allclose(image.mask.origin, mask.origin):
+        return image
+    if not np.array_equal(np.asarray(image.mask), np.asarray(mask)):
+        return image
+    return aa.Array2D(values=np.array(image.array), mask=mask)
+
+
 def _with_rows_native(
     image: aa.Array2D, rows_native: bool, sky_frame: str = "unknown"
 ) -> aa.Array2D:
@@ -124,10 +154,12 @@ def _galaxy_image_dict_from_cache(
     result=None,
     rows_native: Optional[bool] = None,
     sky_frame: Optional[str] = None,
+    digest: Optional[str] = None,
 ) -> Optional[Dict]:
     """
     Load the raw (pre minimum-percent clip) per-galaxy image dictionary from a
-    result's cache file, or ``None`` when the file does not exist (the first
+    result's cache file (on disk, or in the search's zip under ``remove_files``),
+    or ``None`` when there is none (the first
     arrival at this result computes and writes it).
 
     The FITS layout mirrors the ``adapt_images.fits`` artifact the aggregator
@@ -143,7 +175,8 @@ def _galaxy_image_dict_from_cache(
     the model stayed identical lands on the previous run's cache. Without this
     check the stale images load silently and surface much later as an
     ``IndexError`` deep in the inversion, when adapt data sized for the old mask
-    is indexed by the new mask's slim indexes (PyAutoGalaxy#516).
+    is indexed by the new mask's slim indexes (PyAutoGalaxy#516). Data with the same mask are told apart by
+    ``digest``.
 
     Parameters
     ----------
@@ -156,7 +189,8 @@ def _galaxy_image_dict_from_cache(
         cached mask; a cached mask with equal pixels but a different row
         provenance (``Mask2D.rows_native``) is a miss too.
     result
-        The result the cache is validated against. When ``result`` or ``mask``
+        The result the cache is validated against, whose ``cache_files`` find it in the search's zip when it is not
+        on disk. When ``result`` or ``mask``
         is supplied, a file written with an older cache layout
         (``CACHEVER`` below ``_GALAXY_IMAGES_CACHE_VERSION``) is a miss.
     rows_native
@@ -173,6 +207,9 @@ def _galaxy_image_dict_from_cache(
         it is restored on the loaded images, and an entry whose frame differs is a miss. HDU 0 records the frame
         of the cached mask the same way, and a cached mask in another frame than ``mask`` is a miss. When ``None``
         the frames are restored but the images' are not validated.
+    digest
+        The digest of what the images depend on (``result_digest_from``). A file with another digest or without one
+        is a miss. When ``None`` it is not validated.
     """
     from astropy.io import fits as astropy_fits
 
@@ -184,16 +221,26 @@ def _galaxy_image_dict_from_cache(
     )
     from autonerves.fitsable import ndarray_via_hdu_from
 
-    if cache_path is None or not cache_path.exists():
+    if cache_path is None:
         return None
 
-    with astropy_fits.open(cache_path) as hdu_list:
+    cache_files = None if result is None else cache_files_from(result)
+    if cache_files is None:
+        cache_files = FolderCacheFiles(cache_path.parent)
+    data = cache_files.read(cache_path.name)
+    if data is None:
+        return None
+
+    with astropy_fits.open(BytesIO(data)) as hdu_list:
         header = hdu_list[0].header
         # An older layout cannot be validated against the caller's result or mask (see
         # ``_GALAXY_IMAGES_CACHE_VERSION``), so it is a miss: the caller recomputes and rewrites the file.
         if header.get(
             _GALAXY_IMAGES_CACHE_VERSION_KEY, 0
         ) < _GALAXY_IMAGES_CACHE_VERSION and (result is not None or mask is not None):
+            return None
+
+        if digest is not None and header.get(_GALAXY_IMAGES_CACHE_DIGEST_KEY) != digest:
             return None
 
         pixel_scales = (
@@ -251,7 +298,12 @@ def _galaxy_image_dict_from_cache(
 
 
 def _galaxy_image_dict_to_cache(
-    cache_path, galaxy_name_image_dict: Dict, paths, sky_frame: str = "unknown"
+    cache_path,
+    galaxy_name_image_dict: Dict,
+    paths=None,
+    sky_frame: str = "unknown",
+    digest: Optional[str] = None,
+    cache_files=None,
 ):
     """
     Persist the raw per-galaxy image dictionary to the result's cache file, in
@@ -264,6 +316,9 @@ def _galaxy_image_dict_to_cache(
 
     A known sky frame is recorded per HDU (``PYFRAME``): the mask's own frame on HDU 0 and ``sky_frame`` (that of
     the data the images were computed from) on each image. An unknown frame writes no card, as before.
+
+    ``digest`` identifies what the images depend on and is stored in HDU 0. ``cache_files`` (of the result) writes the
+    file, whole or not at all; without it the file is written to ``cache_path`` and passed to ``paths``.
     """
     from autonerves.fitsable import hdu_list_for_output_from
     from autoarray.structures.arrays.orientation import (
@@ -290,8 +345,17 @@ def _galaxy_image_dict_to_cache(
         hdu_list, [first_image.mask.sky_frame] + [sky_frame] * len(image_list)
     )
     hdu_list[0].header[_GALAXY_IMAGES_CACHE_VERSION_KEY] = _GALAXY_IMAGES_CACHE_VERSION
-    hdu_list.writeto(cache_path, overwrite=True)
-    paths.preserve_in_zip(cache_path)
+    if digest is not None:
+        hdu_list[0].header[_GALAXY_IMAGES_CACHE_DIGEST_KEY] = digest
+
+    data = BytesIO()
+    hdu_list.writeto(data)
+
+    if cache_files is None:
+        cache_files = FolderCacheFiles(
+            cache_path.parent, preserve=getattr(paths, "preserve_in_zip", None)
+        )
+    cache_files.write(cache_path.name, data.getvalue())
 
 
 def galaxy_name_image_dict_via_result_from(
@@ -325,27 +389,20 @@ def galaxy_name_image_dict_via_result_from(
     changes.
 
     The raw per-galaxy images are cached to the result's own ``files/`` folder on first computation
-    (``galaxy_images_model.fits`` / ``galaxy_images_snr.fits``) and loaded from there on every later call —
+    (``galaxy_images_model.fits`` / ``galaxy_images_snr.fits``; each dataset of a multi-dataset fit has its own
+    folder, ``analyses/analysis_<i>/files``) and loaded from there on every later call —
     computing them rebuilds the result's maximum log likelihood fit, which on a resumed pipeline pays a fresh
     JIT compile plus (for pixelized fits) an inversion, and dominates SLaM resume overhead
     (autolens_profiling#70). Results with no on-disk output (e.g. ``NullPaths``) always compute.
 
-    Two things can make a cache file stale, and they are guarded differently. Changing the upstream model or
-    search is guarded structurally: it produces a new search identifier and therefore a fresh output directory
-    with no cache file. Changing the *dataset* is not, because the identifier does not encode it — a rerun
-    whose mask changed while the model stayed identical lands on the previous run's directory and its cache.
-    That case is caught by validating the cached mask against ``result.mask`` on load and treating a mismatch
-    as a cache miss, so the images are recomputed on the current mask. The row order of the data
-    (``Header.rows_native``) is checked the same way: each cached image records it, it is restored on a hit, and a
-    cache written for data loaded in the other row order is a miss, so a symmetric mask cannot pass off images whose
-    rows run the other way. Reading ``result.mask`` resolves to
-    ``analysis.dataset.mask`` and does not rebuild the maximum log likelihood fit, so the check costs nothing
-    the cache was saving (PyAutoGalaxy#516).
-
-    A stale cache is also *repaired* on disk: the recomputed images are written back to the loose ``files/``
-    folder and ``Paths.preserve_in_zip`` replaces the search's now-outdated zip member, so the next
-    ``restore()`` re-extracts the recomputed copy. A dataset change therefore costs one recompute rather than
-    one per run (PyAutoFit#1414).
+    The folder's identifier encodes the model and the search but not the data, so the file may have been written for
+    another dataset with the same model: a new reduction, another mask, or the exposures of a multi-dataset fit in
+    another order. It therefore stores a digest of everything the images depend on (``result_digest_from``: the
+    data, noise map, mask, pixel geometry, PSF and uv-coordinates, the maximum log likelihood instance, and the
+    analysis' adapt images, settings and cosmology). A file with another digest, or an older one without a digest, is
+    not used: the images are computed once more and replace it, on disk and in the search's zip. The mask, row order
+    (``Header.rows_native``) and sky frame it stores are checked too. None of this rebuilds the maximum log likelihood
+    fit (PyAutoGalaxy#516, PyAutoFit#1414).
 
     Parameters
     ----------
@@ -369,16 +426,42 @@ def galaxy_name_image_dict_via_result_from(
     else:
         adapt_minimum_percent = minimum_percent
 
-    cache_path = _galaxy_images_cache_path(result, use_model_images=use_model_images)
+    from autogalaxy.analysis.result_digest import result_digest_from
+
+    if isinstance(result, CombinedResult):
+        # The result of a multi-dataset fit gives the images of its first dataset, so it is cached as that one's.
+        result = result[0]
+
+    cache_files = cache_files_from(result)
+    digest = None
+    if cache_files is not None:
+        digest = result_digest_from(
+            result, images="model" if use_model_images else "signal_to_noise"
+        )
+        if digest is None:
+            cache_files = None
+
+    cache_path = None
+    if cache_files is not None:
+        name = "galaxy_images_model" if use_model_images else "galaxy_images_snr"
+        cache_path = cache_files.path / f"{name}.fits"
+
     rows_native = _result_rows_native(result)
     sky_frame = _result_sky_frame(result)
-    raw_image_dict = _galaxy_image_dict_from_cache(
-        cache_path,
-        mask=getattr(result, "mask", None),
-        result=result,
-        rows_native=rows_native,
-        sky_frame=sky_frame,
-    )
+    mask = getattr(result, "mask", None)
+    try:
+        raw_image_dict = _galaxy_image_dict_from_cache(
+            cache_path,
+            mask=mask,
+            result=result,
+            rows_native=rows_native,
+            sky_frame=sky_frame,
+            digest=digest,
+        )
+    except (OSError, TypeError, ValueError) as e:
+        # Half a file, from a writer that was killed before files were written whole.
+        logger.warning(f"The cached galaxy images at {cache_path} cannot be read: {e}")
+        raw_image_dict = None
 
     if raw_image_dict is None:
         raw_image_dict = {}
@@ -391,12 +474,18 @@ def galaxy_name_image_dict_via_result_from(
 
             # The images are on the data's grid, so they carry the data's row provenance.
             raw_image_dict[path] = _with_rows_native(
-                image=image, rows_native=rows_native, sky_frame=sky_frame
+                image=_on_result_mask(image, mask),
+                rows_native=rows_native,
+                sky_frame=sky_frame,
             )
 
         if cache_path is not None:
             _galaxy_image_dict_to_cache(
-                cache_path, raw_image_dict, paths=result.paths, sky_frame=sky_frame
+                cache_path,
+                raw_image_dict,
+                sky_frame=sky_frame,
+                digest=digest,
+                cache_files=cache_files,
             )
 
     galaxy_name_image_dict = {}

@@ -64,6 +64,7 @@ def subplot_fit(
             cb_unit=cb_unit,
             ax=axes_flat[i],
             north_arrow=i == 0,
+            dataset_model=fit.dataset_model if i == 2 else None,
         )
 
     tight_layout()
@@ -169,7 +170,7 @@ def subplot_fit_imaging_list(
     for i, fit in enumerate(fit_list):
         plot_array(array=fit.data, title=_pf("Data"), ax=axes[i][0], north_arrow=True)
         plot_array(array=fit.signal_to_noise_map, title=_pf("Signal-To-Noise Map"), ax=axes[i][1])
-        plot_array(array=fit.model_data, title=_pf("Model Image"), ax=axes[i][2])
+        plot_array(array=fit.model_data, title=_pf("Model Image"), ax=axes[i][2], dataset_model=fit.dataset_model)
         plot_array(array=fit.normalized_residual_map, title=_pf("Normalized Residual Map"), cb_unit=r"$\sigma$", ax=axes[i][3])
         plot_array(array=fit.chi_squared_map, title=_pf("Chi-Squared Map"), cb_unit=r"$\chi^2$", ax=axes[i][4])
     tight_layout()

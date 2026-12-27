@@ -96,7 +96,7 @@ class Plotter:
             image.
         dataset_model
             The dataset model of the fit whose transformed grid is passed, if there is one, so
-            that the critical curves are drawn in the frame of the dataset.
+            that the images and critical curves are drawn in the frame of the dataset.
         """
         galaxies = Galaxies(galaxies=galaxies)
 
@@ -110,6 +110,7 @@ class Plotter:
                 output_path=self.image_path,
                 output_format=self.fmt,
                 title_prefix=self.title_prefix,
+                dataset_model=dataset_model,
             )
 
         if should_plot("subplot_galaxies"):
