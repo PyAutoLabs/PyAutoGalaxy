@@ -16,19 +16,16 @@ from typing import Hashable, List, Optional
 import autofit as af
 import autoarray as aa
 
-from autonerves.fitsable import hdu_list_for_output_from
-from autoarray.structures.arrays.orientation import stamp_sky_frames
-
 from autogalaxy.analysis import setup_util
 from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
 from autogalaxy.analysis.analysis.analysis import Analysis
 from autogalaxy.analysis.analysis.dataset import (
     AnalysisDataset,
     check_adapt_images_sky_frame_for,
-    dataset_sky_frame_list_from,
 )
 from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.imaging.model.analysis import AnalysisImaging
+from autogalaxy.imaging.model.analysis import dataset_hdu_list_from
 from autogalaxy.imaging.model.joint.fit import FitImagingJoint
 from autogalaxy.imaging.model.joint.model_check import band_list_from
 from autogalaxy.imaging.model.joint.model_check import (
@@ -48,49 +45,6 @@ logger = logging.getLogger(__name__)
 logger.setLevel(level="INFO")
 
 _FIT_IMAGING_JOINT_PYTREES_REGISTERED = False
-
-
-def dataset_hdu_list_from(dataset: aa.Imaging):
-    """
-    The HDU list of one imaging dataset as `AnalysisImaging.save_attributes` writes it (`dataset.fits`): the mask,
-    data, noise-map, PSF and over-sampling sizes, with the row order and sky frame of each HDU.
-    """
-    from autoarray.structures.arrays.orientation import rows_native_from
-
-    data_rows_native = rows_native_from(dataset.data)
-
-    image_list = [
-        dataset.data.native_for_fits,
-        dataset.noise_map.native_for_fits,
-        dataset.psf.kernel.native_for_fits,
-        dataset.grids.lp.over_sample_size.native_for_fits.astype("float"),
-        dataset.grids.pixelization.over_sample_size.native_for_fits.astype("float"),
-    ]
-
-    hdu_list = hdu_list_for_output_from(
-        values_list=[image_list[0].mask.astype("float")] + image_list,
-        ext_name_list=[
-            "mask",
-            "data",
-            "noise_map",
-            "psf",
-            "over_sample_size_lp",
-            "over_sample_size_pixelization",
-        ],
-        header_dict=dataset.mask.header_dict,
-        rows_native=[
-            rows_native_from(dataset.mask),
-            data_rows_native,
-            rows_native_from(dataset.noise_map),
-            rows_native_from(dataset.psf.kernel),
-            data_rows_native,
-            data_rows_native,
-        ],
-    )
-
-    stamp_sky_frames(hdu_list, dataset_sky_frame_list_from(dataset))
-
-    return hdu_list
 
 
 class AnalysisImagingJoint(AnalysisDataset):

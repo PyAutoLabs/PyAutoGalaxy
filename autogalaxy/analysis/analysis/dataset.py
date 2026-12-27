@@ -71,7 +71,8 @@ def dataset_sky_frame_list_from(dataset) -> list:
     """
     The sky frame (``PYFRAME``, see ``orientation.stamp_sky_frames``) of each HDU of an imaging ``dataset.fits``:
     mask, data, noise-map and PSF from their own provenance, and the over-sampling arrays (built on the data's grid)
-    following the data. Unknown frames write no card, so a default-loaded dataset's file is unchanged.
+    following the data. Unknown frames, and a dataset without a PSF, write no card, so a default-loaded dataset's file
+    is unchanged.
     """
     from autoarray.structures.arrays.orientation import sky_frame_from
 
@@ -81,7 +82,7 @@ def dataset_sky_frame_list_from(dataset) -> list:
         sky_frame_from(dataset.mask),
         data_sky_frame,
         sky_frame_from(dataset.noise_map),
-        sky_frame_from(dataset.psf.kernel),
+        sky_frame_from(None if dataset.psf is None else dataset.psf.kernel),
         data_sky_frame,
         data_sky_frame,
     ]

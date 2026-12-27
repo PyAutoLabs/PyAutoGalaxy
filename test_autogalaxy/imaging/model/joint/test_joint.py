@@ -1539,6 +1539,27 @@ def test__save_attributes__writes_every_dataset_and_the_band_list(tmp_path):
         assert json.load(f) == {"band_list": ["g", "r"], "reference_index": 0}
 
 
+def test__save_attributes__dataset_without_psf(tmp_path):
+    from astropy.io import fits
+
+    dataset = _imaging()
+    without_psf = aa.Imaging(data=dataset.data, noise_map=dataset.noise_map)
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=[dataset, without_psf], settings=SETTINGS, use_jax=False
+    )
+
+    paths = af.DirectoryPaths(name="joint_without_psf", path_prefix=str(tmp_path))
+
+    analysis.save_attributes(paths=paths)
+
+    for index, shape in enumerate([(3, 3), None]):
+        with fits.open(paths.image_path / f"dataset_{index}.fits") as hdu_list:
+            assert len(hdu_list) == 6
+            assert getattr(hdu_list["PSF"].data, "shape", None) == shape
+            assert hdu_list[3].name == "PSF"
+
+
 def test__result__lists_and_reconstruction_by_band():
     model = _joint_model(_base_model(), total=2)
 

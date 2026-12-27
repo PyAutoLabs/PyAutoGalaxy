@@ -205,10 +205,14 @@ class OperateImage:
         grid
             The 2D (y,x) coordinates of the (masked) grid, in its original geometric reference frame.
         psf
-            The PSF the light object 2D image is convolved with.
+            The PSF the light object 2D image is convolved with. If `None` (a dataset without a PSF) there is no
+            convolution, and the `blurring_grid` is not used.
         blurring_grid
             The 2D (y,x) coordinates neighboring the (masked) grid whose light is blurred into the image.
         """
+        if psf is None:
+            return self.image_2d_from(grid=grid, xp=xp)
+
         from autogalaxy.profiles.light.operated import (
             LightProfileOperated,
         )
@@ -352,8 +356,13 @@ class OperateImage:
         grid
             The 2D (y,x) coordinates of the (masked) grid, in its original geometric reference frame.
         psf
-            The PSF the light object 2D image is convolved with.
+            The PSF the light object 2D image is convolved with. If `None` there is no convolution.
         """
+        if psf is None:
+            return self.image_2d_from(
+                grid=grid.padded_grid_from(kernel_shape_native=(1, 1))
+            )
+
         padded_grid = grid.padded_grid_from(kernel_shape_native=psf.kernel.shape_native)
 
         padded_image_2d_not_operated = self.image_2d_from(
@@ -457,10 +466,13 @@ class OperateImageList(OperateImage):
         grid
             The 2D (y,x) coordinates of the (masked) grid, in its original geometric reference frame.
         psf
-            The PSF the light object 2D image is convolved with.
+            The PSF the light object 2D image is convolved with. If `None` (a dataset without a PSF) there is no
+            convolution, and the `blurring_grid` is not used.
         blurring_grid
             The 2D (y,x) coordinates neighboring the (masked) grid whose light is blurred into the image.
         """
+        if psf is None:
+            return self.image_2d_list_from(grid=grid)
 
         image_2d_operated_list = self.image_2d_list_from(grid=grid, operated_only=True)
 
@@ -528,8 +540,13 @@ class OperateImageList(OperateImage):
         grid
             The 2D (y,x) coordinates of the (masked) grid, in its original geometric reference frame.
         psf
-            The PSF the light object 2D image is convolved with.
+            The PSF the light object 2D image is convolved with. If `None` there is no convolution.
         """
+        if psf is None:
+            return self.image_2d_list_from(
+                grid=grid.padded_grid_from(kernel_shape_native=(1, 1))
+            )
+
         padded_grid = grid.padded_grid_from(kernel_shape_native=psf.kernel.shape_native)
 
         padded_image_2d_list = self.image_2d_list_from(grid=padded_grid)
@@ -633,10 +650,13 @@ class OperateImageGalaxies(OperateImageList):
         grid
             The 2D (y,x) coordinates of the (masked) grid, in its original geometric reference frame.
         psf
-            The PSF the light object 2D image is convolved with.
+            The PSF the light object 2D image is convolved with. If `None` (a dataset without a PSF) there is no
+            convolution, and the `blurring_grid` is not used.
         blurring_grid
             The 2D (y,x) coordinates neighboring the (masked) grid whose light is blurred into the image.
         """
+        if psf is None:
+            return self.galaxy_image_2d_dict_from(grid=grid, xp=xp)
 
         evaluation_grid, evaluation_blurring_grid, convolution_mask = (
             self._psf_evaluation_grids_from(

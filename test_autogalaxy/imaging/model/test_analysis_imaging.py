@@ -118,6 +118,108 @@ def test__save_attributes__registers_dataset_fits_in_database(masked_imaging_7x7
     )
 
 
+def _masked_imaging_without_psf(imaging):
+    dataset = ag.Imaging(
+        data=imaging.data, noise_map=imaging.noise_map, over_sample_size_lp=2
+    )
+
+    assert dataset.psf is None
+
+    return dataset.apply_mask(
+        mask=ag.Mask2D.circular(shape_native=(7, 7), pixel_scales=1.0, radius=2.5)
+    )
+
+
+def test__save_attributes__dataset_without_psf__aggregator_loads_psf_as_none(
+    imaging_7x7, tmp_path
+):
+    import numpy as np
+
+    from autofit.aggregator.search_output import SearchOutput
+    from autofit.database import Fit, open_database
+    from autogalaxy.aggregator.imaging.imaging import _imaging_from
+
+    masked_imaging = _masked_imaging_without_psf(imaging_7x7)
+
+    analysis = ag.AnalysisImaging(dataset=masked_imaging, use_jax=False)
+
+    directory_paths = af.DirectoryPaths(
+        name="directory", path_prefix=str(tmp_path), is_identifier_in_paths=False
+    )
+    analysis.save_attributes(paths=directory_paths)
+
+    fit = SearchOutput(directory_paths.output_path)
+
+    # Every HDU keeps the index it has for a dataset with a PSF.
+    with fit.value("dataset") as hdu_list:
+        assert [hdu.name for hdu in hdu_list] == [
+            "MASK",
+            "DATA",
+            "NOISE_MAP",
+            "PSF",
+            "OVER_SAMPLE_SIZE_LP",
+            "OVER_SAMPLE_SIZE_PIXELIZATION",
+        ]
+        assert [hdu.data is None for hdu in hdu_list] == [False] * 3 + [True] + [
+            False
+        ] * 2
+
+    dataset_list = _imaging_from(fit=fit)
+
+    with open_database(str(tmp_path / "fits.sqlite")) as session:
+        database_paths = af.DatabasePaths(
+            session=session,
+            name="database",
+            path_prefix=str(tmp_path),
+            is_identifier_in_paths=False,
+        )
+        analysis.save_attributes(paths=database_paths)
+        fit_id = database_paths.fit.id
+        session.commit()
+        session.expunge_all()
+
+        dataset_list += _imaging_from(fit=session.get(Fit, fit_id))
+
+    assert len(dataset_list) == 2
+
+    for dataset in dataset_list:
+        assert dataset.psf is None
+        assert np.array_equal(dataset.mask.array, masked_imaging.mask.array)
+        assert np.array_equal(dataset.data.array, masked_imaging.data.array)
+        assert np.array_equal(dataset.noise_map.array, masked_imaging.noise_map.array)
+        assert np.array_equal(
+            dataset.grids.lp.over_sample_size.array,
+            masked_imaging.grids.lp.over_sample_size.array,
+        )
+
+
+def test__visualize__dataset_without_psf(imaging_7x7, tmp_path, plot_patch):
+    model = af.Collection(
+        galaxies=af.Collection(
+            galaxy=ag.Galaxy(redshift=0.5, light=ag.lp.Sersic(intensity=0.1)),
+            operated=ag.Galaxy(
+                redshift=0.5, light=ag.lp_operated.Sersic(intensity=0.1)
+            ),
+        )
+    )
+
+    analysis = ag.AnalysisImaging(
+        dataset=_masked_imaging_without_psf(imaging_7x7), use_jax=False
+    )
+
+    paths = af.DirectoryPaths(name="visualize", path_prefix=str(tmp_path))
+
+    analysis.visualize_before_fit(paths=paths, model=model)
+    analysis.visualize(
+        paths=paths,
+        instance=model.instance_from_prior_medians(),
+        during_analysis=False,
+    )
+
+    assert str(paths.image_path / "dataset.png") in plot_patch.paths
+    assert str(paths.image_path / "fit.png") in plot_patch.paths
+
+
 # --- setup="auto" (likelihood lifecycle 5C) ---------------------------------------------
 
 import json
