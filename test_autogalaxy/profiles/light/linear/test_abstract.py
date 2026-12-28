@@ -676,3 +676,72 @@ def test__operated_mapping_matrix_override__jax_shared_geometry__value_and_gradi
     for grouped, looped in zip(results[True], results[False]):
         assert np.any(np.asarray(looped) != 0.0)
         assert np.asarray(grouped) == pytest.approx(np.asarray(looped), rel=1.0e-10)
+
+
+@pytest.mark.parametrize("sub_size_list", [[4, 2, 1], [4, 2, 2], [2, 2, 2], [8, 4, 1]])
+def test__image_slim_list__jax_sub_pixel_layers__match_numpy(sub_size_list):
+    """
+    Under JAX the sub-pixels of a group are averaged a layer at a time and never stored, for sub sizes which are
+    written out as a sum (2 or below) and which are not. The images and the gradient match the NumPy binning.
+    """
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    mask = aa.Mask2D.circular(shape_native=(25, 25), pixel_scales=0.1, radius=0.9)
+
+    grid = aa.Grid2D.from_mask(
+        mask=mask,
+        over_sample_size=aa.util.over_sample.over_sample_size_via_radial_bins_from(
+            grid=aa.Grid2D.from_mask(mask=mask),
+            sub_size_list=sub_size_list,
+            radial_list=[0.3, 0.6],
+            centre_list=[(0.05, 0.1)],
+        ),
+    )
+
+    def images_from(x, xp):
+        centre, ell_comps = (x[0], x[1]), (x[2], x[3])
+
+        light_profile_list = [
+            ag.lp_linear.Gaussian(centre=centre, ell_comps=ell_comps, sigma=sigma)
+            for sigma in (0.03, 0.2, 1.0)
+        ]
+
+        func_list = LightProfileLinearObjFuncList(
+            grid=grid,
+            blurring_grid=None,
+            psf=None,
+            light_profile_list=light_profile_list,
+            regularization=None,
+            xp=xp,
+        )
+        assert func_list._shared_eccentric_radii_index_groups == [[0, 1, 2]]
+
+        return xp.stack(func_list._image_slim_list_from(grid=grid, xp=xp), axis=1)
+
+    x = np.array([0.1, -0.2, 0.15, 0.05])
+
+    images = images_from(x=[float(value) for value in x], xp=np)
+
+    assert np.asarray(
+        jax.jit(lambda x: images_from(x, jnp))(jnp.asarray(x))
+    ) == pytest.approx(images, rel=1.0e-12, abs=1.0e-15)
+
+    weights = np.random.default_rng(1).normal(size=images.shape)
+
+    gradient = np.asarray(
+        jax.jit(jax.grad(lambda x: jnp.sum(weights * images_from(x, jnp))))(
+            jnp.asarray(x)
+        )
+    )
+
+    for i in range(4):
+        step = 1.0e-5 * np.eye(4)[i]
+        difference = np.sum(
+            weights
+            * (
+                images_from([float(value) for value in x + step], np)
+                - images_from([float(value) for value in x - step], np)
+            )
+        )
+        assert gradient[i] == pytest.approx(difference / 2.0e-5, rel=1.0e-5)
