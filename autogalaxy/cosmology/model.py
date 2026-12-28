@@ -611,28 +611,51 @@ class FlatLambdaCDM(LensingCosmology):
         - Flat universe: Omega_k = 0
         - Dark energy equation of state constant w0
 
-        The NumPy values are cached (see `_angular_diameter_distance_kpc_cached_from`). JAX does its own caching via
-        JIT compilation.
+        The NumPy values are cached (see `_angular_diameter_distance_kpc_cached_from`). The JAX path uses the same
+        cached value if the redshifts and the cosmology are plain numbers, as they are in most lens models. The
+        integral would otherwise be a part of the compiled likelihood and evaluated again on every call, because
+        `autonerves` switches off XLA's constant folding. Traced redshifts or parameters are integrated in JAX.
         """
         # Ensure odd number of samples for Simpson (safe: n_steps is a Python int)
         if (n_steps % 2) == 0:
             n_steps += 1
 
-        densities = self._densities_from(xp=xp)
-
-        if xp is np:
-            return np.float64(
+        if xp is np or self._is_concrete(z1, z2):
+            return xp.asarray(
                 _angular_diameter_distance_kpc_cached_from(
                     float(z1),
                     float(z2),
                     n_steps,
                     float(self.H0),
-                    tuple(float(density) for density in densities),
+                    tuple(float(density) for density in self._densities_from(xp=np)),
                 )
-            )
+            )[()]
 
         return _angular_diameter_distance_kpc_from(
-            z1, z2, n_steps, self.H0, densities, xp=xp
+            z1, z2, n_steps, self.H0, self._densities_from(xp=xp), xp=xp
+        )
+
+    def _is_concrete(self, *redshifts) -> bool:
+        """
+        Whether the redshifts and every parameter which sets a distance are plain numbers, not JAX arrays.
+        """
+        m_nu = (
+            self.m_nu
+            if isinstance(self.m_nu, (list, tuple, np.ndarray))
+            else (self.m_nu,)
+        )
+
+        return all(
+            isinstance(value, (int, float, np.number))
+            for value in (
+                *redshifts,
+                self.H0,
+                self.Om0,
+                self.Tcmb0,
+                self.Neff,
+                self.w0,
+                *m_nu,
+            )
         )
 
     def E(self, z: float, xp=np):
