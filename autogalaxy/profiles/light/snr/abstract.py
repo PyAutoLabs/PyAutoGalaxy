@@ -1,5 +1,7 @@
-import numpy as np
+import warnings
 from typing import Optional
+
+import numpy as np
 
 import autoarray as aa
 
@@ -88,7 +90,10 @@ class LightProfileSNR:
 
         image_2d = self.image_2d_from(grid=grid)
         if psf is not None:
-            image_2d = psf.convolved_image_from(image=image_2d, blurring_image=None)
+            with warnings.catch_warnings():
+                # Only the brightest pixel is used, and it needs light from outside the grid only at the grid's edge.
+                warnings.filterwarnings("ignore", message="No blurring_image provided")
+                image_2d = psf.convolved_image_from(image=image_2d, blurring_image=None)
 
         brightest_value = np.max(image_2d)
 
