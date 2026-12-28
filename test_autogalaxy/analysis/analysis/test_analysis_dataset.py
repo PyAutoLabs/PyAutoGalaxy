@@ -105,13 +105,17 @@ class _RaisingGalaxiesResult:
     ],
 )
 def test__save_results__galaxies_failure_never_kills_the_fit(
-    analysis_imaging_7x7, error
+    analysis_imaging_7x7, error, catch_log_warnings
 ):
     """
     `save_results` runs after the search has finished but before `paths.completed()`, so a
     failure writing the (optional) `galaxies.json` must be logged and swallowed rather than
     losing the run its `.completed` marker (PyAutoFit #1535).
     """
+    from autogalaxy.analysis.analysis import dataset as dataset_module
+
+    messages = catch_log_warnings(dataset_module.logger)
+
     paths = af.DirectoryPaths()
 
     analysis_imaging_7x7.save_results(
@@ -120,6 +124,10 @@ def test__save_results__galaxies_failure_never_kills_the_fit(
     )
 
     assert not (paths._files_path / "galaxies.json").exists()
+
+    assert len(messages) == 1
+    assert "could not be written to galaxies.json" in messages[0]
+    assert str(error) in messages[0]
 
 
 # --- setup="auto" (likelihood lifecycle 5C) ---------------------------------------------

@@ -58,9 +58,11 @@ def test_total_galaxy_0_flux_mujy_returns_nan_when_no_light_profile():
     assert np.isnan(result)
 
 
-def test_total_galaxy_0_flux_mujy_missing_magzero_returns_nan_and_warns(caplog):
+def test_total_galaxy_0_flux_mujy_missing_magzero_returns_nan_and_warns(
+    catch_log_warnings,
+):
     _latent_module._MAGZERO_WARNED.discard("total_galaxy_0_flux_mujy")
-    caplog.set_level(logging.WARNING)
+    messages = catch_log_warnings(_latent_module.logger)
 
     image = SimpleNamespace(array=np.array([1.0, 2.0, 3.0]))
     galaxy = object()
@@ -70,8 +72,8 @@ def test_total_galaxy_0_flux_mujy_missing_magzero_returns_nan_and_warns(caplog):
 
     assert np.isnan(result)
     assert any(
-        "magzero" in rec.message and "total_galaxy_0_flux_mujy" in rec.message
-        for rec in caplog.records
+        "magzero" in message and "total_galaxy_0_flux_mujy" in message
+        for message in messages
     )
 
 
@@ -93,9 +95,11 @@ def test_total_galaxy_0_flux_returns_nan_when_no_light_profile():
     assert np.isnan(total_galaxy_0_flux(fit=fit))
 
 
-def test_maybe_magzero_warn_logs_only_once_per_name(caplog):
+def test_maybe_magzero_warn_logs_only_once_per_name(
+    catch_log_warnings,
+):
     _latent_module._MAGZERO_WARNED.discard("total_galaxy_0_flux_mujy")
-    caplog.set_level(logging.WARNING)
+    messages = catch_log_warnings(_latent_module.logger)
 
     image = SimpleNamespace(array=np.array([1.0]))
     galaxy = object()
@@ -105,7 +109,7 @@ def test_maybe_magzero_warn_logs_only_once_per_name(caplog):
         total_galaxy_0_flux_mujy(fit=fit, magzero=None)
 
     matching = [
-        r for r in caplog.records if "total_galaxy_0_flux_mujy" in r.message
+        message for message in messages if "total_galaxy_0_flux_mujy" in message
     ]
     assert len(matching) == 1
 

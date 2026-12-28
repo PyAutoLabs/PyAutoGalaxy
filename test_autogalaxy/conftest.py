@@ -76,6 +76,26 @@ def make_one_draw_per_figure(monkeypatch):
     )
 
 
+@pytest.fixture(name="catch_log_warnings")
+def make_catch_log_warnings(monkeypatch):
+    """
+    A function which takes a module's logger and returns the list its warnings are added to, instead of being logged.
+
+    For tests which trigger a warning on purpose and check it: unlike `caplog`, it is not output to the test log too.
+    """
+
+    def catch(logger):
+        messages = []
+        monkeypatch.setattr(
+            logger,
+            "warning",
+            lambda message, *args: messages.append(message % args if args else message),
+        )
+        return messages
+
+    return catch
+
+
 @pytest.fixture(name="fast_jax_compiles")
 def make_fast_jax_compiles():
     """
