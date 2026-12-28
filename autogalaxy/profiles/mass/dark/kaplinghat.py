@@ -2,7 +2,6 @@ import functools
 from typing import Tuple
 
 import numpy as np
-from scipy.integrate import solve_ivp
 
 import autoarray as aa
 
@@ -64,6 +63,8 @@ def _scalar_from(value):
 
 @functools.lru_cache(maxsize=1)
 def _isothermal_lane_emden_table():
+    from scipy.integrate import solve_ivp
+
     x_min = 1.0e-5
     x_max = 200.0
 

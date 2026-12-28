@@ -229,7 +229,9 @@ def test__visualizer__in_memory_dataset__fit_dirty_images_unchanged(
 
 
 @pytest.mark.parametrize("with_light_profile", [False, True])
-def test__visualizer__matrix_free_route(tmp_path, plot_patch, with_light_profile):
+def test__visualizer__matrix_free_route(
+    tmp_path, plot_patch, with_light_profile, catch_log_warnings
+):
     """
     A `MaternSparse` rectangular-mesh fit on the matrix-free route (`Settings(interferometer_route="matrix_free")`)
     visualizes: the fit, dirty-image and inversion subplots and the reconstruction CSV are output, with the
@@ -270,6 +272,10 @@ def test__visualizer__matrix_free_route(tmp_path, plot_patch, with_light_profile
             ag.Galaxy, redshift=0.5, bulge=ag.lp.Sersic(intensity=0.1)
         )
 
+    from autoarray.inversion.plot import inversion_plots
+
+    messages = catch_log_warnings(inversion_plots.logger)
+
     fit = _visualize(
         dataset=dataset,
         image_path=tmp_path,
@@ -295,6 +301,9 @@ def test__visualizer__matrix_free_route(tmp_path, plot_patch, with_light_profile
     assert lines[0] == "y,x,reconstruction,noise_map"
     assert len(lines) == 1 + 36
     assert all(line.endswith(",nan") for line in lines[1:])
+
+    assert len(messages) == 1
+    assert "could not compute the reconstruction noise map" in messages[0]
 
     plot_patch.paths = []
 

@@ -151,6 +151,46 @@ def _is_circular(ell_comps) -> bool:
     return float(convert.axis_ratio_from(ell_comps=ell_comps)) == 1.0
 
 
+def _quadrature_sum_from(terms_from, nodes, weights, initial, xp=np):
+    """
+    The sum of `terms_from(node, weight)`, a tuple of arrays, over the nodes of a quadrature rule.
+
+    Inside a JAX trace such as `jax.jit` the sum is a `jax.lax.scan`, so the terms are traced and compiled once and not
+    once for each node. Outside a trace it is a loop, because JAX would compile a scan again on every call and keep each
+    compiled program in memory.
+
+    Parameters
+    ----------
+    terms_from
+        The function which returns the terms of one node.
+    nodes
+        The nodes of the rule.
+    weights
+        The weight of each node.
+    initial
+        The arrays of zeros the terms are added to, one for each array `terms_from` returns.
+    """
+
+    def add_node(total, node_and_weight):
+        terms = terms_from(*node_and_weight)
+        return tuple(a + b for a, b in zip(total, terms)), None
+
+    if xp is not np:
+        import jax
+
+        # The zeros are a tracer inside `jax.jit`, whatever the terms depend on.
+        if isinstance(initial[0], jax.core.Tracer):
+            return jax.lax.scan(
+                add_node, initial, (xp.asarray(nodes), xp.asarray(weights))
+            )[0]
+
+    total = initial
+    for node_and_weight in zip(nodes, weights):
+        total, _ = add_node(total, node_and_weight)
+
+    return total
+
+
 def _spherical_mge_deflections_from(grid, amps, sigmas, xp=np):
     r"""
     Deflection angles of a circular (q = 1) Multi-Gaussian Expansion, in closed
@@ -319,7 +359,9 @@ class MGESpec:
         The widths of the Gaussians, log-spaced from `radii_min` to `radii_max`.
         """
         return xp.exp(
-            xp.linspace(xp.log(self.radii_min), xp.log(self.radii_max), self.total_gaussians)
+            xp.linspace(
+                xp.log(self.radii_min), xp.log(self.radii_max), self.total_gaussians
+            )
         )
 
 
@@ -709,14 +751,13 @@ class MGEDecomposer:
         C4 = 3.9584969228
 
         x_safe = xp.where(x > 0, x, 1e-20)
-        x2 = x_safe ** 2
-        x3 = x_safe ** 3
-        x4 = x_safe ** 4
-        x5 = x_safe ** 5
+        x2 = x_safe**2
+        x3 = x_safe**3
+        x4 = x_safe**4
+        x5 = x_safe**5
 
         small = (
-            -xp.log(x_safe) + A0 + A1 * x_safe + A2 * x2
-            + A3 * x3 + A4 * x4 + A5 * x5
+            -xp.log(x_safe) + A0 + A1 * x_safe + A2 * x2 + A3 * x3 + A4 * x4 + A5 * x5
         )
         num = xp.exp(-x_safe) * (x4 + B1 * x3 + B2 * x2 + B3 * x_safe + B4)
         denom = x5 + C1 * x4 + C2 * x3 + C3 * x2 + C4 * x_safe
@@ -731,7 +772,7 @@ class MGEDecomposer:
         return xp.multiply(
             intensity,
             xp.multiply(
-                sigma ** 2,
+                sigma**2,
                 EULER_GAMMA + xp.log(value_safe) + self.E1(value_safe, xp),
             ),
         )
@@ -828,7 +869,6 @@ class MGEDecomposer:
             sigmas_scaled = _sigmas_at_clamp_from(
                 sigmas=sigmas_scaled, axis_ratio=axis_ratio, xp=xp
             )
-            potential_circular = xp.zeros(grid.array.shape[0], dtype=xp.float64)
 
         y = xp.asarray(grid.array[:, 0], dtype=xp.float64)
         x = xp.asarray(grid.array[:, 1], dtype=xp.float64)
@@ -845,23 +885,19 @@ class MGEDecomposer:
 
         factors = amps * sigmas_scaled * xp.sqrt(2.0 * xp.pi / (1.0 - q * q))
 
-        potential = xp.zeros(n_pts, dtype=xp.float64)
-
-        for k in range(n_quad):
-            u = 0.5 * (1.0 + gl_nodes[k]) * u_max
+        def node_terms_from(node, node_weight):
+            """The terms of one quadrature node: the potential, and the circular one if it is needed."""
+            u = 0.5 * (1.0 + node) * u_max
             t = scale / radii * xp.sinh(u)
-            weight = 0.5 * gl_weights[k] * scale / radii * u_max * xp.cosh(u)
+            weight = 0.5 * node_weight * scale / radii * u_max * xp.cosh(u)
 
-            scaled_grid = aa.Grid2DIrregular(
-                values=xp.stack([t * y, t * x], axis=-1)
-            )
+            scaled_grid = aa.Grid2DIrregular(values=xp.stack([t * y, t * x], axis=-1))
 
             if is_circular:
                 defl = _spherical_mge_deflections_from(
                     grid=scaled_grid, amps=amps, sigmas=sigmas_scaled, xp=xp
                 )
-                potential += weight * (defl[:, 0] * y + defl[:, 1] * x)
-                continue
+                return (weight * (defl[:, 0] * y + defl[:, 1] * x),)
 
             zeta = self.zeta_from(
                 grid=scaled_grid,
@@ -872,20 +908,31 @@ class MGEDecomposer:
             defl_y = xp.sum(-factors[:, None] * xp.imag(zeta), axis=0)
             defl_x = xp.sum(factors[:, None] * xp.real(zeta), axis=0)
 
-            potential += weight * (defl_y * y + defl_x * x)
+            term = weight * (defl_y * y + defl_x * x)
 
-            if is_near_circular_corrected:
-                # The same quadrature as the elliptical term, so that its error cancels
-                # in their difference.
-                defl = _spherical_mge_deflections_from(
-                    grid=scaled_grid, amps=amps, sigmas=sigmas_circular, xp=xp
-                )
-                potential_circular += weight * (defl[:, 0] * y + defl[:, 1] * x)
+            if not is_near_circular_corrected:
+                return (term,)
+
+            # The same quadrature as the elliptical term, so that its error cancels
+            # in their difference.
+            defl = _spherical_mge_deflections_from(
+                grid=scaled_grid, amps=amps, sigmas=sigmas_circular, xp=xp
+            )
+            return term, weight * (defl[:, 0] * y + defl[:, 1] * x)
+
+        potential, *potential_circular = _quadrature_sum_from(
+            node_terms_from,
+            nodes=gl_nodes,
+            weights=gl_weights,
+            initial=(xp.zeros(n_pts, dtype=xp.float64),)
+            * (2 if is_near_circular_corrected else 1),
+            xp=xp,
+        )
 
         if is_near_circular_corrected:
             return _near_circular_from(
                 elliptical=potential,
-                circular=potential_circular,
+                circular=potential_circular[0],
                 axis_ratio=axis_ratio,
                 xp=xp,
             )

@@ -58,6 +58,64 @@ def set_config_path(request):
     )
 
 
+@pytest.fixture(name="one_draw_per_figure")
+def make_one_draw_per_figure(monkeypatch):
+    """
+    Figures are written at a low resolution and without fitting their layout, which draws every figure three times.
+
+    For tests which need the files of the figures, but not the places of their labels.
+    """
+    from matplotlib import pyplot
+    from matplotlib.figure import Figure
+
+    savefig = Figure.savefig
+
+    monkeypatch.setattr(pyplot, "tight_layout", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        Figure, "savefig", lambda fig, path, **kwargs: savefig(fig, path, dpi=50)
+    )
+
+
+@pytest.fixture(name="catch_log_warnings")
+def make_catch_log_warnings(monkeypatch):
+    """
+    A function which takes a module's logger and returns the list its warnings are added to, instead of being logged.
+
+    For tests which trigger a warning on purpose and check it: unlike `caplog`, it is not output to the test log too.
+    """
+
+    def catch(logger):
+        messages = []
+        monkeypatch.setattr(
+            logger,
+            "warning",
+            lambda message, *args: messages.append(message % args if args else message),
+        )
+        return messages
+
+    return catch
+
+
+@pytest.fixture(name="fast_jax_compiles")
+def make_fast_jax_compiles():
+    """
+    XLA skips most of its optimization passes during the test, which about halves its compile times.
+
+    For tests of the values and gradients of a program that runs only once or twice, where nearly all of the time is
+    the compile. Only how XLA lowers the program changes, not the program JAX traces.
+
+    JAX keeps the programs compiled here, so a later test in the same process which calls the same compiled function
+    uses them too, although the option is restored.
+    """
+    jax = pytest.importorskip("jax")
+
+    name = "jax_disable_most_optimizations"
+    before = jax.config.read(name)
+    jax.config.update(name, True)
+    yield
+    jax.config.update(name, before)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def remove_logs():
     yield

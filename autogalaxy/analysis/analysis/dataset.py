@@ -1,8 +1,6 @@
 import logging
 import numpy as np
-from typing import Optional, Union
-
-from astropy.io.fits import HDUList
+from typing import TYPE_CHECKING, Optional, Union
 
 from autonerves.dictable import to_dict, output_to_json
 
@@ -15,6 +13,9 @@ from autogalaxy.analysis.analysis.analysis import Analysis
 from autogalaxy.analysis.analysis.setup import AnalysisSetupMixin
 from autogalaxy.analysis.result import ResultDataset
 from autogalaxy.analysis import setup_util
+
+if TYPE_CHECKING:
+    from astropy.io.fits import HDUList
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ def _stale_dataset_fits(stored, hdu_list) -> bool:
 
     cards = _sky_frame_cards_from(hdu_list)
 
-    if isinstance(stored, HDUList):
+    if isinstance(stored, fits.HDUList):
         return _sky_frame_cards_from(stored) != cards
 
     try:
@@ -475,7 +476,7 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         self._preload_grids()
 
     @staticmethod
-    def _save_dataset_fits(paths: af.AbstractPaths, hdu_list: HDUList) -> None:
+    def _save_dataset_fits(paths: af.AbstractPaths, hdu_list: "HDUList") -> None:
         """
         Save the dataset for directory and database aggregators.
 

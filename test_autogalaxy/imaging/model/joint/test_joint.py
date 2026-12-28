@@ -223,6 +223,7 @@ def test__one_dataset__equals_analysis_imaging(kind):
     assert _rel(value, expected) <= 1.0e-10
 
 
+@pytest.mark.usefixtures("fast_jax_compiles")
 def test__one_dataset__jax__equals_analysis_imaging():
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp
@@ -248,14 +249,13 @@ def test__one_dataset__jax__equals_analysis_imaging():
 
     vector = jnp.asarray(model.physical_values_from_prior_medians)
 
-    expected = jax.jit(
-        lambda v: single.log_likelihood_function(
-            single_model.instance_from_vector(vector=v, xp=jnp)
-        )
-    )(vector)
-    value = jax.jit(
-        lambda v: joint.log_likelihood_function(
-            model.instance_from_vector(vector=v, xp=jnp)
+    # In one program XLA compiles what the two likelihoods share only once.
+    expected, value = jax.jit(
+        lambda v: (
+            single.log_likelihood_function(
+                single_model.instance_from_vector(vector=v, xp=jnp)
+            ),
+            joint.log_likelihood_function(model.instance_from_vector(vector=v, xp=jnp)),
         )
     )(vector)
 
@@ -836,6 +836,7 @@ def test__modify_before_fit__sets_a_plan_with_no_arrays():
     _assert_no_arrays(plan)
 
 
+@pytest.mark.usefixtures("fast_jax_compiles")
 def test__jax__likelihood_does_not_retrace_as_parameters_vary():
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp
@@ -1035,6 +1036,7 @@ def test__colour__two_pixelized_galaxies_are_told_apart_by_name():
         coupling_list_from("colour")
 
 
+@pytest.mark.usefixtures("fast_jax_compiles")
 def test__colour__jax__equals_numpy_and_does_not_retrace():
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp
@@ -1129,6 +1131,7 @@ def test__colour__ratio_is_of_pixels_detected_in_both_bands():
 # ===================================================================
 
 
+@pytest.mark.usefixtures("one_draw_per_figure")
 def test__visualizer__writes_the_joint_figures(tmp_path, monkeypatch):
     import autoarray.plot.utils
 

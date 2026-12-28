@@ -250,6 +250,22 @@ def test__deflections_and_potential__match_direct_integral__low_index_or_steep_g
     )
 
 
+def _values_and_jacobian_from(func, params):
+    """The values and Jacobian of a JAX function from one jitted program."""
+    import jax
+    import jax.numpy as jnp
+
+    def func_twice(params):
+        values = func(params)
+        return values, values
+
+    jacobian, values = jax.jit(jax.jacfwd(func_twice, has_aux=True))(
+        jnp.asarray(params)
+    )
+    return np.asarray(values), np.asarray(jacobian)
+
+
+@pytest.mark.usefixtures("fast_jax_compiles")
 @pytest.mark.parametrize("n, gradient", [(0.5, 0.0), (0.6, 0.6), (1.0, 1.5)])
 def test__jax__matches_numpy__low_index_or_steep_gradient(n, gradient):
     jax = pytest.importorskip("jax")
@@ -269,11 +285,8 @@ def test__jax__matches_numpy__low_index_or_steep_gradient(n, gradient):
     params = np.array([1.0, n, gradient])
 
     with jax.enable_x64(True):
-        values = np.asarray(
-            jax.jit(lambda p: deflections(p, xp=jnp))(jnp.asarray(params))
-        )
-        jacobian = np.asarray(
-            jax.jacfwd(lambda p: deflections(p, xp=jnp))(jnp.asarray(params))
+        values, jacobian = _values_and_jacobian_from(
+            lambda p: deflections(p, xp=jnp), params
         )
 
     assert _max_relative_error(values, np.asarray(deflections(params))) < 1.0e-5
@@ -296,6 +309,7 @@ def test__sersic_core__zero_mass_to_light_ratio_gives_zero():
     ).all()
 
 
+@pytest.mark.usefixtures("fast_jax_compiles")
 @pytest.mark.parametrize("e", [(0.0, 0.0), (0.1, -0.05)], ids=["circular", "elliptical"])
 @pytest.mark.parametrize(
     "profile_fn, method",
@@ -318,9 +332,8 @@ def test__jax__matches_numpy_with_correct_ell_comps_gradient(profile_fn, method,
     e = np.array(e)
 
     with jax.enable_x64(True):
-        values_jax = np.asarray(jax.jit(lambda e: values(e, xp=jnp))(jnp.asarray(e)))
-        jacobian = np.asarray(
-            jax.jacfwd(lambda e: values(e, xp=jnp))(jnp.asarray(e))
+        values_jax, jacobian = _values_and_jacobian_from(
+            lambda e: values(e, xp=jnp), e
         )
 
     values_np = np.asarray(values(e))

@@ -234,6 +234,7 @@ def test__subplot_galaxies__panels_and_overlays_on_axes_of_dataset(
     ]
 
 
+@pytest.mark.usefixtures("one_draw_per_figure")
 def test__no_offset_or_rotation__same_file(monkeypatch, tmp_path):
     """The values and mask of the images, and so the figure, are those of a fit without a `dataset_model`."""
     contents = []

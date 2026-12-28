@@ -19,9 +19,10 @@ import pytest
 
 import autogalaxy as ag
 
-pytestmark = pytest.mark.skipif(
-    importlib.util.find_spec("jax") is None, reason="requires jax"
-)
+pytestmark = [
+    pytest.mark.skipif(importlib.util.find_spec("jax") is None, reason="requires jax"),
+    pytest.mark.usefixtures("fast_jax_compiles"),
+]
 
 POINTS = np.array([[0.3, 1.1], [-0.7, 0.4], [0.02, -0.03], [2.4, -1.8]])
 
@@ -91,9 +92,8 @@ def _jax_jacobians_from(profile_fn, quantity, points, ell_comps, mode="forward")
             profile = profile_fn((e[0], e[1]))
             return jnp.asarray(getattr(profile, quantity)(grid=grid, xp=jnp).array)
 
-        jacobian = {"forward": jax.jacfwd, "reverse": jax.jacrev}[mode](func)
+        jacobian = jax.jit({"forward": jax.jacfwd, "reverse": jax.jacrev}[mode](func))
 
-        # Not jitted: compiling takes longer than these few evaluations.
         return np.stack([np.asarray(jacobian(jnp.asarray(e))) for e in ell_comps])
 
 
@@ -221,9 +221,7 @@ def test__gaussian_deflections__match_direct_quadrature():
         u = s[None, :] ** 2.0
         d = 1.0 - (1.0 - q**2.0) * u
         radii_squared = u * (x_frame[:, None] ** 2.0 + y_frame[:, None] ** 2.0 / d)
-        integrand = (
-            2.0 * s * weights * np.exp(-0.5 * q**2.0 * radii_squared / 0.8**2.0)
-        )
+        integrand = 2.0 * s * weights * np.exp(-0.5 * q**2.0 * radii_squared / 0.8**2.0)
 
         a_x = q * x_frame * np.sum(integrand / d**0.5, axis=1)
         a_y = q * y_frame * np.sum(integrand / d**1.5, axis=1)
@@ -235,14 +233,14 @@ def test__gaussian_deflections__match_direct_quadrature():
 
         def deflections_from(e):
             return jnp.asarray(
-                _gaussian((e[0], e[1]))
-                .deflections_yx_2d_from(grid=grid, xp=jnp)
-                .array
+                _gaussian((e[0], e[1])).deflections_yx_2d_from(grid=grid, xp=jnp).array
             )
 
         deflections = jax.jit(jax.vmap(deflections_from))(jnp.asarray(ELL_COMPS))
 
-        gradient_at_zero = np.asarray(jax.jacfwd(deflections_from)(jnp.zeros(2)))
+        gradient_at_zero = np.asarray(
+            jax.jit(jax.jacfwd(deflections_from))(jnp.zeros(2))
+        )
 
     for ell_comps, deflection in zip(ELL_COMPS, np.asarray(deflections)):
         assert deflection == pytest.approx(quadrature_from(ell_comps), rel=1.0e-7)
@@ -277,7 +275,10 @@ def test__gaussian_deflections__match_direct_quadrature():
 def test__gnfw_with_inner_slope_one__gradient_at_zero_is_that_of_the_nfw():
     ell_comps = np.zeros((1, 2))
 
-    gnfw = _jax_jacobians_from(_gnfw(1.0), "deflections_yx_2d_from", POINTS, ell_comps)
+    # At the points of the tests above, so the compiled program is in JAX's cache.
+    gnfw = _jax_jacobians_from(
+        _gnfw(1.0), "deflections_yx_2d_from", POINTS_DEFLECTIONS, ell_comps
+    )[:, : len(POINTS)]
     nfw = _jax_jacobians_from(
         lambda e: ag.mp.NFW(ell_comps=e, kappa_s=0.2, scale_radius=10.0),
         "deflections_yx_2d_from",
@@ -286,3 +287,27 @@ def test__gnfw_with_inner_slope_one__gradient_at_zero_is_that_of_the_nfw():
     )
 
     assert gnfw == pytest.approx(nfw, rel=1.0e-3)
+
+
+@pytest.mark.parametrize(
+    "profile_from", [_gnfw(1.0), _gaussian], ids=["gNFW", "Gaussian"]
+)
+def test__potential_outside_jit__does_not_compile_on_every_call(profile_from, caplog):
+    """
+    A `jax.lax.scan` outside `jax.jit` is compiled again for every call, and JAX keeps each program in memory.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    profile = profile_from((0.1, 0.2))
+    grid = ag.Grid2DIrregular(jnp.asarray(POINTS))
+
+    first = np.array(profile.potential_2d_from(grid=grid, xp=jnp))
+
+    with jax.log_compiles(), caplog.at_level("WARNING"):
+        second = np.array(profile.potential_2d_from(grid=grid, xp=jnp))
+
+    compiled = [r.getMessage() for r in caplog.records if "compil" in r.getMessage()]
+
+    assert compiled == []
+    assert second == pytest.approx(first, rel=1.0e-12)

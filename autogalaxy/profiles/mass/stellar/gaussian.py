@@ -10,6 +10,7 @@ from autogalaxy.profiles.mass.abstract.mge import (
     _clamped_axis_ratio_from,
     _is_circular,
     _near_circular_from,
+    _quadrature_sum_from,
     _sigmas_at_clamp_from,
     _spherical_mge_deflections_from,
     _wofz_masked,
@@ -193,17 +194,19 @@ class Gaussian(MassProfile, StellarProfile):
         y = xp.asarray(grid.array[:, 0], dtype=xp.float64)
         x = xp.asarray(grid.array[:, 1], dtype=xp.float64)
 
-        potential = xp.zeros(y.shape[0], dtype=xp.float64)
-
-        for node, weight in zip(
-            MGEDecomposer._GL_NODES_20, MGEDecomposer._GL_WEIGHTS_20
-        ):
-            t = 0.5 * (1.0 + float(node))
+        def node_terms_from(node, weight):
+            t = 0.5 * (1.0 + node)
             scaled_grid = aa.Grid2DIrregular(values=xp.stack([t * y, t * x], axis=-1))
             deflections = self._deflections_in_frame_from(grid=scaled_grid, xp=xp)
-            potential = potential + 0.5 * float(weight) * (
-                deflections[:, 0] * y + deflections[:, 1] * x
-            )
+            return (0.5 * weight * (deflections[:, 0] * y + deflections[:, 1] * x),)
+
+        (potential,) = _quadrature_sum_from(
+            node_terms_from,
+            nodes=MGEDecomposer._GL_NODES_20,
+            weights=MGEDecomposer._GL_WEIGHTS_20,
+            initial=(xp.zeros(y.shape[0], dtype=xp.float64),),
+            xp=xp,
+        )
 
         return potential
 

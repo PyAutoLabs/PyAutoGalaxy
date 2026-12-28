@@ -108,6 +108,8 @@ def test__warmup_visualization__completes(tmp_path):
             "PYTHONPATH": os.pathsep.join([str(TEST_DIR.parent), *filter(None, sys.path)]),
             "PYAUTO_SKIP_WORKSPACE_VERSION_CHECK": "1",
             "JAX_PLATFORMS": os.environ.get("JAX_PLATFORMS", "cpu"),
+            # Compiling is most of the time, and nothing here is timed.
+            "JAX_DISABLE_MOST_OPTIMIZATIONS": "1",
         },
     )
 

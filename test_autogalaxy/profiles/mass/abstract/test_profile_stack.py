@@ -2,9 +2,13 @@
 `profile_stack.deflections_yx_2d_stacked_sum_from` returns the per-profile sum of the deflections, with dPIEs of the
 same class evaluated in one batched call.
 
-The reference throughout is `profile_sum.deflections_yx_2d_sum_from`, on JAX.
+The reference throughout is `profile_sum.deflections_yx_2d_sum_from`, on JAX. For the values and derivatives it is
+called with one profile at a time and the results are added here: a program of one profile is compiled once and used by
+every test, where a program of the whole list would be compiled again in each of them.
 """
 
+import contextlib
+import functools
 import importlib.util
 
 import numpy as np
@@ -17,10 +21,13 @@ from autogalaxy.profiles.mass.abstract import (
     profile_sum,
 )
 
-pytestmark = pytest.mark.skipif(
-    importlib.util.find_spec("jax") is None,
-    reason="requires jax (installed via the [optional] extras; absent on the NumPy-only matrix env)",
-)
+pytestmark = [
+    pytest.mark.skipif(
+        importlib.util.find_spec("jax") is None,
+        reason="requires jax (installed via the [optional] extras; absent on the NumPy-only matrix env)",
+    ),
+    pytest.mark.usefixtures("fast_jax_compiles"),
+]
 
 # Differences are quoted relative to the largest value of the compared array: the stacked and per-profile sums add
 # the same terms in a different order, so a component which cancels to near zero carries the round-off of its terms.
@@ -109,120 +116,247 @@ def _assert_close(stacked, loop):
     np.testing.assert_allclose(stacked, loop, rtol=0.0, atol=RTOL * np.abs(loop).max())
 
 
-def _compare(profile_list_from, params, points):
+# Each compares its own derivative, and "parameters_forward" the deflections too.
+QUANTITIES = ["parameters_forward", "parameters_reverse", "hessian"]
+
+
+def _function_from(sum_from, profile_list_from, quantity):
+    """The function of `(params, points)` which returns `quantity` of the summed deflections, to be jitted."""
+    import jax
+    import jax.numpy as jnp
+
+    def deflections(params, points):
+        grid = ag.Grid2DIrregular(values=points, xp=jnp)
+        return sum_from(profile_list_from(params), grid).array
+
+    def deflections_twice(params, points):
+        values = deflections(params, points)
+        return values, values
+
+    # `hessian_from` traces the coordinates itself, one 1-point `Grid2D` at a time.
+    def hessian(params, points):
+        profile_list = profile_list_from(params)
+        lens_calc = ag.LensCalc(
+            deflections_yx_2d_from=lambda grid, xp=np: sum_from(profile_list, grid)
+        )
+        # The bare array: a `Grid2DIrregular` of traced coordinates cannot be read by `hessian_from`.
+        return jnp.stack(lens_calc.hessian_from(grid=points, xp=jnp))
+
+    return {
+        "parameters_forward": jax.jacfwd(deflections_twice, has_aux=True),
+        "parameters_reverse": jax.grad(
+            lambda params, points: jnp.sum(jnp.sin(deflections(params, points)))
+        ),
+        "hessian": hessian,
+    }[quantity]
+
+
+@functools.lru_cache(maxsize=None)
+def _profile_program(profile_from):
     """
-    The deflections, their coordinate Jacobian through `LensCalc.hessian_from` and their parameter Jacobian,
-    stacked against per profile, all under `jax.jit`.
+    The jitted function of `(row, points)` which returns the deflections, their Jacobian with respect to `row` and
+    their Hessian for the single profile `profile_from(row)`, evaluated by `profile_sum`.
+    """
+    import jax
+
+    forward, hessian = (
+        _function_from(SUMS["loop"], lambda row: [profile_from(row)], quantity)
+        for quantity in ("parameters_forward", "hessian")
+    )
+
+    @jax.jit
+    def evaluate(row, points):
+        jacobian, values = forward(row, points)
+        return values, jacobian, hessian(row, points)
+
+    return evaluate
+
+
+@functools.lru_cache(maxsize=None)
+def _stacked_program(profile_list_from, quantity):
+    """
+    The jitted function of `(params, points)` for `quantity` of the stacked sum, and the list of the numbers of
+    profiles in the batched calls made when it was traced.
+    """
+    import jax
+
+    sizes = []
+    function = _function_from(SUMS["stacked"], profile_list_from, quantity)
+
+    @jax.jit
+    def evaluate(params, points):
+        with _sizes_recorded_in(sizes):
+            return function(params, points)
+
+    return evaluate, sizes
+
+
+def _compare(
+    quantity, profile_list_from, params, points, profile_from_list, rows, jacobians_from
+):
+    """
+    `quantity` of the stacked sum of `profile_list_from(params)` against the per-profile sum of the same profiles,
+    `profile_from(row)` for each of `profile_from_list` and `rows`. Every value is checked to be finite.
+
+    `jacobians_from` gives the expected Jacobian with respect to each leaf of `params`, from the list of Jacobians
+    of the deflections with respect to each of `rows`.
+
+    Returns the stacked result and the number of profiles in every batched call.
     """
     import jax
     import jax.numpy as jnp
 
     with jax.enable_x64(True):
-        points = np.asarray(points, dtype=float)
-        out = {}
+        points = jnp.asarray(points, dtype=float)
+        params = jax.tree_util.tree_map(jnp.asarray, params)
 
-        for name, sum_from in SUMS.items():
+        evaluate, sizes = _stacked_program(profile_list_from, quantity)
+        stacked = jax.tree_util.tree_map(np.asarray, evaluate(params, points))
 
-            def deflections(params, points):
-                grid = ag.Grid2DIrregular(values=points, xp=jnp)
-                return sum_from(profile_list_from(params), grid).array
+        values_list, jacobian_list, hessian_list = zip(
+            *[
+                map(np.asarray, _profile_program(profile_from)(jnp.asarray(row), points))
+                for profile_from, row in zip(profile_from_list, rows)
+            ]
+        )
 
-            # `hessian_from` traces the coordinates itself, one 1-point `Grid2D` at a time.
-            def hessian(params):
-                profile_list = profile_list_from(params)
-                lens_calc = ag.LensCalc(
-                    deflections_yx_2d_from=lambda grid, xp=np: sum_from(
-                        profile_list, grid
-                    )
-                )
-                return jnp.stack(
-                    lens_calc.hessian_from(
-                        grid=ag.Grid2DIrregular(values=points), xp=jnp
-                    )
-                )
+    values = sum(values_list)
 
-            # One program for the four results: each traces and compiles the same deflections again on its own.
-            @jax.jit
-            def evaluate(params, points):
-                return (
-                    deflections(params, points),
-                    hessian(params),
-                    jax.jacfwd(deflections)(params, points),
-                    jax.grad(lambda p, x: jnp.sum(jnp.sin(deflections(p, x))))(
-                        params, points
-                    ),
-                )
+    if quantity == "hessian":
+        _assert_close(stacked, sum(hessian_list))
+        return stacked, sizes
 
-            out[name] = evaluate(jnp.asarray(params), jnp.asarray(points))
+    jacobians = jacobians_from(jacobian_list)
 
-        for stacked, loop in zip(out["stacked"], out["loop"]):
-            _assert_close(stacked, loop)
+    if quantity == "parameters_reverse":
+        # The gradient of sum(sin(deflections)).
+        expected = [np.tensordot(np.cos(values), j, axes=2) for j in jacobians]
+        gradients = jax.tree_util.tree_leaves(stacked)
+    else:
+        _assert_close(stacked[1], values)
+        expected = jacobians
+        gradients = jax.tree_util.tree_leaves(stacked[0])
 
-    return out
+    assert len(gradients) == len(expected)
+    for gradient, reference in zip(gradients, expected):
+        assert gradient.shape == reference.shape
+        _assert_close(gradient, reference)
+
+    return stacked, sizes
 
 
-@pytest.fixture(name="stack_sizes")
-def make_stack_sizes(monkeypatch):
-    """The number of profiles in every batched call made during the test."""
-    sizes = []
+@contextlib.contextmanager
+def _sizes_recorded_in(sizes):
+    """Appends the number of profiles in every batched call to `sizes`."""
     original = profile_stack._stacked_deflections_yx_2d_from
 
     def recorded(profile_list, circular, grid):
         sizes.append(len(profile_list))
         return original(profile_list=profile_list, circular=circular, grid=grid)
 
-    monkeypatch.setattr(profile_stack, "_stacked_deflections_yx_2d_from", recorded)
-    return sizes
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setattr(profile_stack, "_stacked_deflections_yx_2d_from", recorded)
+        yield
 
 
-@pytest.mark.parametrize("cls", CLASSES)
-def test__same_class__matches_per_profile_sum(cls, stack_sizes):
-    _compare(
-        lambda params: [_profile_from(cls, p) for p in params],
-        _parameters(cls, 3),
-        _grid(),
+@pytest.fixture(name="stack_sizes")
+def make_stack_sizes():
+    """The number of profiles in every batched call made during the test."""
+    sizes = []
+    with _sizes_recorded_in(sizes):
+        yield sizes
+
+
+@functools.lru_cache(maxsize=None)
+def _profile_from_row(cls):
+    return functools.partial(_profile_from, cls)
+
+
+@functools.lru_cache(maxsize=None)
+def _profile_list_from_rows(cls):
+    return lambda rows: [_profile_from(cls, row) for row in rows]
+
+
+def _compare_same_class(quantity, cls, rows, points):
+    return _compare(
+        quantity,
+        _profile_list_from_rows(cls),
+        rows,
+        points,
+        profile_from_list=[_profile_from_row(cls)] * len(rows),
+        rows=rows,
+        jacobians_from=lambda jacobians: [np.stack(jacobians, axis=2)],
     )
 
-    assert set(stack_sizes) == {3}
 
-
-def test__mixed_classes__each_stacked_with_its_own_and_others_per_profile(stack_sizes):
-    class Subclass(ag.mp.dPIEMassB0):
-        """Not exactly a stackable class, so its deflections may be anything."""
-
-        def deflections_yx_2d_from(self, grid, xp=np, **kwargs):
-            return 2.0 * super().deflections_yx_2d_from(grid=grid, xp=xp)
-
-    counts = {
-        ag.mp.dPIEMassB0: 3,
-        ag.mp.dPIEMassSph: 2,
-        ag.mp.dPIEMass: 1,
-        ag.mp.dPIEMassB0Sph: 4,
-    }
-    values = {cls: _parameters(cls, n, seed=n) for cls, n in counts.items()}
-
-    def profile_list_from(params):
-        # `params` scales every parameter, so all are traced.
-        profile_list = [
-            _profile_from(cls, params[0] * p) for cls in counts for p in values[cls]
-        ]
-        profile_list.insert(
-            2, ag.mp.Isothermal(centre=(1.0, 2.0), einstein_radius=params[1])
-        )
-        profile_list.insert(5, ag.mp.ExternalShear(gamma_1=0.03, gamma_2=params[2]))
-        profile_list.append(Subclass(centre=(3.0, 1.0), b0=params[1]))
-        profile_list.append(Subclass(centre=(-3.0, 1.0), b0=params[1]))
-        return profile_list
-
-    _compare(profile_list_from, np.array([1.0, 1.5, 0.05]), _grid())
-
-    # In order of first appearance; the single `dPIEMass` and the subclass are never in a group.
-    assert stack_sizes[:3] == [3, 2, 4]
-    assert set(stack_sizes) == {3, 2, 4}
-
-
+@pytest.mark.parametrize("quantity", QUANTITIES)
 @pytest.mark.parametrize("cls", CLASSES)
-def test__zero_core_and_point_on_a_centre(cls, stack_sizes):
+def test__same_class__matches_per_profile_sum(cls, quantity):
+    _, sizes = _compare_same_class(quantity, cls, _parameters(cls, 3), _grid(10))
+
+    assert set(sizes) == {3}
+
+
+class Subclass(ag.mp.dPIEMassB0):
+    """Not exactly a stackable class, so its deflections may be anything."""
+
+    def deflections_yx_2d_from(self, grid, xp=np, **kwargs):
+        return ag.mp.ExternalShear(
+            gamma_1=self.b0, gamma_2=self.centre[0]
+        ).deflections_yx_2d_from(grid=grid, xp=xp)
+
+
+def _point_mass_from(row):
+    return ag.mp.PointMass(centre=(row[0], row[1]), einstein_radius=row[2])
+
+
+def _shear_from(row):
+    return ag.mp.ExternalShear(gamma_1=row[0], gamma_2=row[1])
+
+
+def _subclass_from(row):
+    return Subclass(centre=(row[0], row[1]), b0=row[2])
+
+
+def _mixed_profile_from_list():
+    # `dPIEMassSph` is a subclass of `dPIEMassB0Sph`, but is never in a group with it.
+    counts = {ag.mp.dPIEMassB0: 3, ag.mp.dPIEMassSph: 1, ag.mp.dPIEMassB0Sph: 4}
+    pairs = [
+        (_profile_from_row(cls), row)
+        for cls, n in counts.items()
+        for row in _parameters(cls, n, seed=n)
+    ]
+    pairs.insert(2, (_point_mass_from, np.array([1.0, 2.0, 1.5])))
+    pairs.insert(5, (_shear_from, np.array([0.03, 0.05])))
+    pairs.append((_subclass_from, np.array([3.0, 1.0, 1.5])))
+    pairs.append((_subclass_from, np.array([-3.0, 1.0, 1.5])))
+    return pairs
+
+
+@pytest.mark.parametrize("quantity", QUANTITIES)
+def test__mixed_classes__each_stacked_with_its_own_and_others_per_profile(quantity):
+    profile_from_list, rows = map(list, zip(*_mixed_profile_from_list()))
+
+    _, sizes = _compare(
+        quantity,
+        lambda rows: [
+            profile_from(row) for profile_from, row in zip(profile_from_list, rows)
+        ],
+        rows,
+        _grid(10),
+        profile_from_list=profile_from_list,
+        rows=rows,
+        jacobians_from=lambda jacobians: jacobians,
+    )
+
+    # In order of first appearance; the single `dPIEMassSph` and the two of the subclass are never in a group.
+    assert sizes[:2] == [3, 4]
+    assert set(sizes) == {3, 4}
+
+
+@pytest.mark.parametrize("quantity", QUANTITIES)
+@pytest.mark.parametrize("cls", CLASSES)
+def test__zero_core_and_point_on_a_centre(cls, quantity):
     params = _parameters(cls, 3)
     params[1, CORE[cls]] = 0.0
 
@@ -236,16 +370,17 @@ def test__zero_core_and_point_on_a_centre(cls, stack_sizes):
         ]
     )
     # `_compare` checks that the values and every derivative are finite.
-    out = _compare(lambda params: [_profile_from(cls, p) for p in params], params, points)
+    stacked, sizes = _compare_same_class(quantity, cls, params, points)
 
-    # On its singular centre a profile contributes zero deflection.
-    others = [_profile_from(cls, params[0]), _profile_from(cls, params[2])]
-    expected = profile_sum.deflections_yx_2d_sum_from(
-        others, ag.Grid2DIrregular(values=points[:1])
-    )
-    np.testing.assert_allclose(out["stacked"][0][:1], expected.array, rtol=1e-11)
+    assert set(sizes) == {3}
 
-    assert set(stack_sizes) == {3}
+    if quantity == "parameters_forward":
+        # On its singular centre a profile contributes zero deflection.
+        others = [_profile_from(cls, params[0]), _profile_from(cls, params[2])]
+        expected = profile_sum.deflections_yx_2d_sum_from(
+            others, ag.Grid2DIrregular(values=points[:1])
+        )
+        np.testing.assert_allclose(stacked[1][:1], expected.array, rtol=1e-11)
 
 
 def test__group_of_one_and_empty_list__per_profile(stack_sizes):
@@ -261,6 +396,7 @@ def test__group_of_one_and_empty_list__per_profile(stack_sizes):
     assert profile_stack.deflections_yx_2d_stacked_sum_from([], _grid(4)) == 0
 
 
+@pytest.mark.parametrize("quantity", QUANTITIES)
 @pytest.mark.parametrize(
     "cls, traced",
     [(cls, "one_profile") for cls in CLASSES]
@@ -270,7 +406,7 @@ def test__group_of_one_and_empty_list__per_profile(stack_sizes):
         for traced in ("last", "centre")
     ],
 )
-def test__traced_and_concrete_parameters(cls, traced, stack_sizes):
+def test__traced_and_concrete_parameters(cls, traced, quantity):
     values = _parameters(cls, 3)
     # A concrete zero core among the traced ones, with a coordinate exactly on its centre.
     values[1, CORE[cls]] = 0.0
@@ -293,44 +429,80 @@ def test__traced_and_concrete_parameters(cls, traced, stack_sizes):
         "one_profile": values[2],
     }[traced]
 
-    _compare(
-        profile_list_from, params, np.concatenate([_grid(6), values[1:2, :2]])
+    def jacobians_from(jacobians):
+        if traced == "one_profile":
+            return [jacobians[2]]
+        column = {"last": -1, "centre": 0}[traced]
+        return [np.stack([jacobian[..., column] for jacobian in jacobians], axis=2)]
+
+    _, sizes = _compare(
+        quantity,
+        profile_list_from,
+        params,
+        np.concatenate([_grid(9), values[1:2, :2]]),
+        profile_from_list=[_profile_from_row(cls)] * 3,
+        rows=values,
+        jacobians_from=jacobians_from,
     )
 
     # The grid is traced in every call, so the wholly concrete profiles of "one_profile" are stacked too.
-    assert set(stack_sizes) == {3}
+    assert set(sizes) == {3}
 
 
-def test__concrete_zero_ell_comps__not_nudged(stack_sizes):
+def _circular_from(row):
+    """A profile with a traced centre and `b0`, and concrete `ell_comps = (0, 0)`."""
+    return ag.mp.dPIEMassB0(centre=(row[0], row[1]), ra=0.1, rs=8.0, b0=row[2])
+
+
+@pytest.mark.parametrize("quantity", QUANTITIES)
+def test__concrete_zero_ell_comps__not_nudged(quantity):
     """
     `convert._nudge_off_origin` moves traced `ell_comps = (0, 0)` by 1e-8 and leaves concrete ones alone, so
     concrete circular members are stacked apart from the rest, with their `ell_comps` kept concrete.
     """
+    b0 = np.array([1.0, 0.7, 1.3, 2.0, 0.4])
+    ell_comps_list = [(0.0, 0.0), (0.1, 0.0), (0, 0.0), (0.0, -0.2), "traced_zeros"]
 
-    def profile_list_from(params):
+    def profile_list_from(b0):
         return [
             ag.mp.dPIEMassB0(
                 centre=(float(i), -1.0),
-                ell_comps=ell_comps,
+                ell_comps=(
+                    (0.0 * b0[i], 0.0 * b0[i])
+                    if ell_comps == "traced_zeros"
+                    else ell_comps
+                ),
                 ra=0.1,
                 rs=8.0,
-                b0=params[i],
+                b0=b0[i],
             )
-            for i, ell_comps in enumerate(
-                [
-                    (0.0, 0.0),
-                    (0.1, 0.0),
-                    (0, 0.0),
-                    (0.0, -0.2),
-                    (0.0 * params[4], 0.0 * params[4]),
-                ]
-            )
+            for i, ell_comps in enumerate(ell_comps_list)
         ]
 
-    _compare(profile_list_from, np.array([1.0, 0.7, 1.3, 2.0, 0.4]), _grid())
+    # Per profile the elliptical components are concrete for the circular members, and traced for the others.
+    elliptical_from = _profile_from_row(ag.mp.dPIEMassB0)
+    pairs = [
+        (_circular_from, [0.0, -1.0, b0[0]]),
+        (elliptical_from, [1.0, -1.0, 0.1, 0.0, 0.1, 8.0, b0[1]]),
+        (_circular_from, [2.0, -1.0, b0[2]]),
+        (elliptical_from, [3.0, -1.0, 0.0, -0.2, 0.1, 8.0, b0[3]]),
+        (elliptical_from, [4.0, -1.0, 0.0, 0.0, 0.1, 8.0, b0[4]]),
+    ]
 
-    assert sorted(set(stack_sizes)) == [2, 3]
-    assert len(stack_sizes) % 2 == 0
+    _, sizes = _compare(
+        quantity,
+        profile_list_from,
+        b0,
+        _grid(10),
+        profile_from_list=[profile_from for profile_from, _ in pairs],
+        rows=[row for _, row in pairs],
+        jacobians_from=lambda jacobians: [
+            np.stack([jacobian[..., -1] for jacobian in jacobians], axis=2)
+        ],
+    )
+
+    assert sorted(set(sizes)) == [2, 3]
+    assert len(sizes) % 2 == 0
 
 
 def test__concrete_profiles_on_a_concrete_grid__folded_at_trace_time(stack_sizes):

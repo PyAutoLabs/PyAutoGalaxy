@@ -16,6 +16,8 @@ transforming images.
 """
 
 from __future__ import annotations
+import warnings
+
 import numpy as np
 from typing import TYPE_CHECKING, Dict, List, Optional
 
@@ -317,14 +319,19 @@ class OperateImage:
             grid=padded_grid, xp=xp, operated_only=False
         )
 
-        convolved = psf.convolved_image_from(
-            image=self._binned_for_convolution(
-                image_over_sampled, padded_grid, psf, xp=xp
-            ),
-            blurring_image=None,
-            mask=padded_grid.mask,
-            xp=xp,
-        )
+        with warnings.catch_warnings():
+            # The padding plays the role of the blurring image, so the convolver's warnings that there is none, and that
+            # it extends its frame to hold one, do not apply.
+            warnings.filterwarnings("ignore", message="No blurring_image provided")
+            warnings.filterwarnings("ignore", message="Mask padded from")
+            convolved = psf.convolved_image_from(
+                image=self._binned_for_convolution(
+                    image_over_sampled, padded_grid, psf, xp=xp
+                ),
+                blurring_image=None,
+                mask=padded_grid.mask,
+                xp=xp,
+            )
 
         from autogalaxy.profiles.light.operated import LightProfileOperated
 

@@ -328,7 +328,9 @@ def ludlow16_concentration(
 
     c_array = xp.logspace(0.0, 2.0, c_array_size)
 
-    M_ratio = einasto_mass_ratio(c_array, xp=xp)
+    # Independent of the mass, redshift and cosmology, so it is a constant also when these are traced by JAX, whose
+    # incomplete gamma function takes longer to compile than all of the rest.
+    M_ratio = xp.asarray(einasto_mass_ratio(np.logspace(0.0, 2.0, c_array_size), xp=np))
     rho_f_rho_c = 200.0 * c_array ** 3 * M_ratio / _C_LUDLOW
 
     # Formation redshift (closed-form LCDM); entries with t1 <= 0 are invalid
