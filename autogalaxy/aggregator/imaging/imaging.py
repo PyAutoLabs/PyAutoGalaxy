@@ -38,7 +38,7 @@ def _imaging_from(
     - The mask used to mask the `Imaging` data structure in the fit (`dataset.fits[hdu=0]`).
     - The imaging data as a .fits file (`dataset.fits[hdu=1]`).
     - The noise-map as a .fits file (`dataset.fits[hdu=2]`).
-    - The point spread function as a .fits file (`dataset.fits[hdu=3]`).
+    - The point spread function as a .fits file (`dataset.fits[hdu=3]`), which has no data for a dataset without one.
     - The settings of the `Imaging` data structure used in the fit (`dataset/settings.json`).
 
     Each individual attribute can be loaded from the database via the `fit.value()` method.
@@ -84,11 +84,13 @@ def _imaging_from(
         data = values_from(hdu=1, cls=aa.Array2D)
         noise_map = values_from(hdu=2, cls=aa.Array2D)
 
+        # The PSF HDU of a dataset without a PSF has no data (see `dataset_hdu_list_from`).
         try:
-            kernel = values_from(hdu=3, cls=aa.Array2D)
-            psf = aa.Convolver(kernel=kernel)
+            if fit.value(name="dataset")[3].data is None:
+                psf = None
+            else:
+                psf = aa.Convolver(kernel=values_from(hdu=3, cls=aa.Array2D))
         except (TypeError, IndexError):
-            kernel = None
             psf = None
 
         dataset = aa.Imaging(

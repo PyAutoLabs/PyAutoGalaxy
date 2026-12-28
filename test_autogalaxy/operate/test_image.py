@@ -497,3 +497,53 @@ def test__convolved_padded_image_2d_from__delta_kernel__equals_binned_padded_ima
     binned = np.array(image_sub).reshape(-1, s**2).mean(axis=1)
 
     assert np.array(convolved_padded) == pytest.approx(binned, abs=1.0e-14)
+
+
+def test__psf_is_none__images_are_not_convolved(grid_2d_7x7):
+    galaxy_0 = ag.Galaxy(
+        redshift=0.5,
+        light=ag.lp.Sersic(intensity=1.0),
+        light_operated=ag.lp_operated.Gaussian(intensity=1.0),
+    )
+    galaxy_1 = ag.Galaxy(redshift=0.5, light=ag.lp.Sersic(intensity=2.0))
+    galaxies = ag.Galaxies(galaxies=[galaxy_0, galaxy_1])
+
+    image_list = [
+        galaxy.image_2d_from(grid=grid_2d_7x7).array for galaxy in (galaxy_0, galaxy_1)
+    ]
+
+    kwargs = dict(grid=grid_2d_7x7, psf=None, blurring_grid=None)
+
+    assert galaxies.blurred_image_2d_from(**kwargs).array == pytest.approx(
+        image_list[0] + image_list[1], 1.0e-12
+    )
+
+    blurred_image_list = galaxies.blurred_image_2d_list_from(**kwargs)
+    blurred_image_dict = galaxies.galaxy_blurred_image_2d_dict_from(**kwargs)
+
+    for i, galaxy in enumerate((galaxy_0, galaxy_1)):
+        assert np.array_equal(blurred_image_list[i].array, image_list[i])
+        assert np.array_equal(blurred_image_dict[galaxy].array, image_list[i])
+
+    grid = ag.Grid2D.from_mask(mask=grid_2d_7x7.mask, over_sample_size=1)
+    unmasked_image = galaxies.image_2d_from(
+        grid=ag.Grid2D.uniform(
+            shape_native=(7, 7), pixel_scales=1.0, over_sample_size=1
+        )
+    ).native.array
+
+    assert galaxies.unmasked_blurred_image_2d_from(
+        grid=grid, psf=None
+    ).native.array == pytest.approx(unmasked_image, 1.0e-12)
+    assert sum(
+        image.native.array
+        for image in galaxies.unmasked_blurred_image_2d_list_from(grid=grid, psf=None)
+    ) == pytest.approx(unmasked_image, 1.0e-12)
+
+
+def test__blurred_image_2d_from__psf_must_be_given(grid_2d_7x7, blurring_grid_2d_7x7):
+    # Forgetting the PSF must not silently give an image without the blurring.
+    with pytest.raises(TypeError, match="psf"):
+        ag.lp.Sersic().blurred_image_2d_from(
+            grid=grid_2d_7x7, blurring_grid=blurring_grid_2d_7x7
+        )

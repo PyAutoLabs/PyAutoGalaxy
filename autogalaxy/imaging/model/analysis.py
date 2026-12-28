@@ -34,6 +34,60 @@ from autogalaxy.imaging.fit_imaging import FitImaging
 _FIT_IMAGING_PYTREES_REGISTERED = False
 
 
+def dataset_hdu_list_from(dataset: aa.Imaging):
+    """
+    The HDU list an imaging fit writes its dataset as (`dataset.fits`, and `dataset_<i>.fits` of a joint fit), which
+    the aggregator (`_imaging_from`) loads by HDU index: the mask, data, noise-map, PSF and over-sampling sizes.
+
+    Each HDU has its own row order (``PYROWS``) and sky frame (``PYFRAME``): those of the mask, data, noise-map and
+    PSF are from their own provenance, and the over-sampling arrays (built on the data's grid) follow the data.
+
+    The PSF HDU of a dataset without a PSF has no data, so that every other HDU keeps its index.
+    """
+    from autoarray.structures.arrays.orientation import rows_native_from
+
+    kernel = None if dataset.psf is None else dataset.psf.kernel
+
+    data_rows_native = rows_native_from(dataset.data)
+
+    image_list = [
+        dataset.data.native_for_fits,
+        dataset.noise_map.native_for_fits,
+        np.zeros((1, 1)) if kernel is None else kernel.native_for_fits,
+        dataset.grids.lp.over_sample_size.native_for_fits.astype("float"),
+        dataset.grids.pixelization.over_sample_size.native_for_fits.astype("float"),
+    ]
+
+    hdu_list = hdu_list_for_output_from(
+        values_list=[image_list[0].mask.astype("float")] + image_list,
+        ext_name_list=[
+            "mask",
+            "data",
+            "noise_map",
+            "psf",
+            "over_sample_size_lp",
+            "over_sample_size_pixelization",
+        ],
+        header_dict=dataset.mask.header_dict,
+        rows_native=[
+            rows_native_from(dataset.mask),
+            data_rows_native,
+            rows_native_from(dataset.noise_map),
+            False if kernel is None else rows_native_from(kernel),
+            data_rows_native,
+            data_rows_native,
+        ],
+    )
+
+    if kernel is None:
+        hdu_list["PSF"].data = None
+
+    # Each HDU records a known sky frame, restored by the aggregator; none for an unknown frame.
+    stamp_sky_frames(hdu_list, dataset_sky_frame_list_from(dataset))
+
+    return hdu_list
+
+
 class AnalysisImaging(AnalysisDataset):
     """
     Fits a galaxy model to an imaging dataset via a non-linear search.
@@ -201,7 +255,7 @@ class AnalysisImaging(AnalysisDataset):
         It also outputs, to the `image` folder, the file `dataset.fits`, which contains:
 
         - The mask applied to the dataset, in the `PrimaryHDU`.
-        - The imaging dataset (data / noise-map / psf / over sampler / etc.).
+        - The imaging dataset (data / noise-map / psf / over sampler / etc.), see `dataset_hdu_list_from`.
 
         It is common for these attributes to be loaded by many of the template aggregator functions given in the
         `aggregator` modules. For example, when using the database tools to perform a fit, the default behaviour is for
@@ -216,48 +270,6 @@ class AnalysisImaging(AnalysisDataset):
         """
         super().save_attributes(paths=paths)
 
-        image_list = [
-            self.dataset.data.native_for_fits,
-            self.dataset.noise_map.native_for_fits,
-            self.dataset.psf.kernel.native_for_fits,
-            self.dataset.grids.lp.over_sample_size.native_for_fits.astype("float"),
-            self.dataset.grids.pixelization.over_sample_size.native_for_fits.astype(
-                "float"
-            ),
-        ]
-
-        hdu_list = hdu_list_for_output_from(
-            values_list=[image_list[0].mask.astype("float")] + image_list,
-            ext_name_list=[
-                "mask",
-                "data",
-                "noise_map",
-                "psf",
-                "over_sample_size_lp",
-                "over_sample_size_pixelization",
-            ],
-            header_dict=self.dataset.mask.header_dict,
-            rows_native=self._dataset_rows_native_list(),
+        self._save_dataset_fits(
+            paths=paths, hdu_list=dataset_hdu_list_from(self.dataset)
         )
-        # Each HDU records a known sky frame (``PYFRAME``), restored by the aggregator; none for an unknown frame.
-        stamp_sky_frames(hdu_list, dataset_sky_frame_list_from(self.dataset))
-
-        self._save_dataset_fits(paths=paths, hdu_list=hdu_list)
-
-    def _dataset_rows_native_list(self):
-        """
-        The row order (``PYROWS``) of each HDU of ``dataset.fits``: mask, data, noise-map and PSF from their own
-        provenance, and the over-sampling arrays (built on the data's grid) following the data.
-        """
-        from autoarray.structures.arrays.orientation import rows_native_from
-
-        data_rows_native = rows_native_from(self.dataset.data)
-
-        return [
-            rows_native_from(self.dataset.mask),
-            data_rows_native,
-            rows_native_from(self.dataset.noise_map),
-            rows_native_from(self.dataset.psf.kernel),
-            data_rows_native,
-            data_rows_native,
-        ]

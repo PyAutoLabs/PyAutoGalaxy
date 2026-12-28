@@ -71,7 +71,8 @@ def dataset_sky_frame_list_from(dataset) -> list:
     """
     The sky frame (``PYFRAME``, see ``orientation.stamp_sky_frames``) of each HDU of an imaging ``dataset.fits``:
     mask, data, noise-map and PSF from their own provenance, and the over-sampling arrays (built on the data's grid)
-    following the data. Unknown frames write no card, so a default-loaded dataset's file is unchanged.
+    following the data. Unknown frames, and a dataset without a PSF, write no card, so a default-loaded dataset's file
+    is unchanged.
     """
     from autoarray.structures.arrays.orientation import sky_frame_from
 
@@ -81,7 +82,7 @@ def dataset_sky_frame_list_from(dataset) -> list:
         sky_frame_from(dataset.mask),
         data_sky_frame,
         sky_frame_from(dataset.noise_map),
-        sky_frame_from(dataset.psf.kernel),
+        sky_frame_from(None if dataset.psf is None else dataset.psf.kernel),
         data_sky_frame,
         data_sky_frame,
     ]
@@ -203,6 +204,55 @@ def check_adapt_images_sky_frame_for(dataset, adapt_images):
             )
 
 
+def check_psf_for(dataset, model, name: str = "dataset"):
+    """
+    Raise an ``AnalysisException`` if ``dataset`` is imaging without a PSF and ``model`` has a linear light profile
+    (also inside a ``Basis``) or a pixelization, whose inversion needs a PSF. For any other model of such a dataset,
+    log that its images are not convolved.
+
+    It is called before the fit starts, because without JAX an error of the likelihood only makes the search draw
+    another sample, so the search would never end.
+
+    Parameters
+    ----------
+    dataset
+        The dataset that is fitted. One which has a PSF, or is not imaging, always passes.
+    model
+        The model fitted to the dataset. Its components are found whether they are free, fixed or instances.
+    name
+        How the messages refer to the dataset, e.g. its index in a joint fit.
+    """
+    from autogalaxy import exc
+    from autogalaxy.profiles.light.linear import LightProfileLinear
+
+    if not isinstance(dataset, aa.Imaging) or dataset.psf is not None:
+        return
+
+    classes = (LightProfileLinear, aa.Pixelization)
+
+    names = {
+        component.cls.__name__
+        for component in model.models_with_type(classes, include_zero_dimension=True)
+    } | {
+        type(component).__name__
+        for _, component in model.attribute_tuples_with_type(
+            classes, ignore_children=False
+        )
+    }
+
+    if names:
+        raise exc.AnalysisException(
+            f"The model of the imaging {name} has linear light profiles or a pixelization "
+            f"({', '.join(sorted(names))}), which cannot be fitted to imaging without a PSF. Give the dataset a PSF "
+            f"(the `psf` input of `Imaging`, or `psf_path` of `Imaging.from_fits`), or use standard light profiles, "
+            f"whose intensity is a free parameter (e.g. `lp.Sersic` instead of `lp_linear.Sersic`)."
+        )
+
+    logger.info(
+        f"The imaging {name} has no PSF, so the images of the model are not convolved."
+    )
+
+
 class AnalysisDataset(AnalysisSetupMixin, Analysis):
     # Lensing latents (e.g. effective Einstein radius via
     # `LensCalc.einstein_radius_jit_from`) call into `jax_zero_contour.ZeroSolver`,
@@ -314,6 +364,12 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         """
         check_adapt_images_sky_frame_for(dataset=self.dataset, adapt_images=self.adapt_images)
 
+    def check_psf(self, model: af.Collection):
+        """
+        Raise an ``AnalysisException`` when the model needs a PSF but the dataset has none (``check_psf_for``).
+        """
+        check_psf_for(dataset=self.dataset, model=model)
+
     def modify_before_fit(self, paths: af.DirectoryPaths, model: af.Collection):
         """
         This function is called immediately before the non-linear search begins and performs final tasks and checks
@@ -338,6 +394,7 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         # anything the preloading warns comes before them and they sit with the fit's `Parallel:` /
         # `Estimate:` lines.
 
+        self.check_psf(model=model)
         self.check_adapt_images_sky_frame()
 
         self.resolve_setup(model=model, log_banner=False)
