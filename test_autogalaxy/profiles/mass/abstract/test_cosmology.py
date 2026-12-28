@@ -174,6 +174,7 @@ def test__dpie__h0_and_om0_are_deprecated():
         ag.mp.SMBH,
     ],
 )
+@pytest.mark.usefixtures("fast_jax_compiles")
 def test__free_cosmology__jax_gradient_matches_finite_differences(cls):
     jax = pytest.importorskip("jax")
     import jax.numpy as jnp

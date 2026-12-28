@@ -279,7 +279,7 @@ def test__potential_2d_from__zero_at_centre_and_basis_is_fast():
             for sigma in np.logspace(-2, 0.5, 40)
         ]
     )
-    grid = ag.Grid2D.uniform(shape_native=(50, 50), pixel_scales=0.1)
+    grid = ag.Grid2D.uniform(shape_native=(25, 25), pixel_scales=0.2)
     start = time.time()
     basis.potential_2d_from(grid=grid)
-    assert time.time() - start < 30.0
+    assert time.time() - start < 7.5

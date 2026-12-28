@@ -183,6 +183,7 @@ def test__truncation_factor_is_in_units_of_r200():
     ],
 )
 @pytest.mark.parametrize("c200", ["number", "relation"])
+@pytest.mark.usefixtures("fast_jax_compiles")
 def test__model_with_free_mass_and_concentration_under_jit(cls, c200):
     """
     The mass and the concentration (or the scatter of its relation) are free together, and `jit`
@@ -225,12 +226,17 @@ def test__model_with_free_mass_and_concentration_under_jit(cls, c200):
 
     expected = model.instance_from_vector(vector).deflections_yx_2d_from(GRID).array
 
-    assert np.asarray(jax.jit(deflections_from)(jnp.asarray(vector))) == pytest.approx(
-        expected, rel=1e-4, abs=1e-8
+    def deflections_twice_from(vector):
+        deflections = deflections_from(vector)
+        return deflections, deflections
+
+    # One program for both: the Jacobian computes the deflections as well.
+    jacobian, deflections = jax.jit(jax.jacrev(deflections_twice_from, has_aux=True))(
+        jnp.asarray(vector)
     )
-    assert np.isfinite(
-        np.asarray(jax.jit(jax.jacrev(deflections_from))(jnp.asarray(vector)))
-    ).all()
+
+    assert np.asarray(deflections) == pytest.approx(expected, rel=1e-4, abs=1e-8)
+    assert np.isfinite(np.asarray(jacobian)).all()
 
 
 def dir_of(cls):
