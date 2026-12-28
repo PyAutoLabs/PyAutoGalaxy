@@ -2,9 +2,17 @@
 The visualization warm-up of a JAX fit (`Fitness._warmup_visualization`) builds the fit the figures are made from and
 reads its `model_data`. It must complete for every analysis: a fit without `model_data` only logs a warning, and its
 first quick update is slow.
+
+The warm-ups run in a subprocess, deliberately. Building a JAX `Fitness` registers the classes of its model (`Galaxy`
+included) as JAX pytrees, with the attributes of that model, and JAX cannot unregister them. A `Galaxy` with another
+attribute then loses it, so in the pytest process a test which runs later and traces a `Galaxy` through JAX could fail.
 """
 
 import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -12,6 +20,10 @@ import autofit as af
 import autogalaxy as ag
 
 from autofit.non_linear.fitness import Fitness
+
+TEST_DIR = Path(__file__).resolve().parents[1]
+
+ANALYSES = ("imaging", "interferometer", "ellipse", "joint")
 
 
 def _galaxies_model():
@@ -50,23 +62,62 @@ def _analysis_and_model_from(name, imaging, interferometer):
     )
 
 
-@pytest.mark.parametrize("name", ["imaging", "interferometer", "ellipse", "joint"])
-def test__warmup_visualization__completes(
-    name, masked_imaging_7x7, interferometer_7, caplog
-):
-    pytest.importorskip("jax")
+def _check_warmup_visualization(name):
+    """
+    Build the JAX `Fitness` of one analysis, warm its visualization up and check what it logged. Only call this in a
+    process of its own (see the module docstring).
+    """
+    from autogalaxy import fixtures
 
     analysis, model = _analysis_and_model_from(
-        name, imaging=masked_imaging_7x7, interferometer=interferometer_7
+        name,
+        imaging=fixtures.make_masked_imaging_7x7(),
+        interferometer=fixtures.make_interferometer_7(),
     )
 
     fitness = Fitness(model=model, analysis=analysis, paths=None)
 
-    with caplog.at_level(logging.INFO, logger="autofit.non_linear.fitness"):
-        fitness._warmup_visualization()
+    messages = []
+    handler = logging.Handler()
+    handler.emit = lambda record: messages.append(record.getMessage())
 
-    assert "Visualization warm-up failed" not in caplog.text
-    assert "Visualization warm-up complete." in caplog.text
+    logger = logging.getLogger("autofit.non_linear.fitness")
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        fitness._warmup_visualization()
+    finally:
+        logger.removeHandler(handler)
+
+    log = "\n".join(messages)
+    assert "Visualization warm-up failed" not in log, f"{name}: {log}"
+    assert "Visualization warm-up complete." in log, f"{name}: {log}"
+
+
+def test__warmup_visualization__completes(tmp_path):
+    """One fresh interpreter runs every analysis, so JAX is imported and warmed up once."""
+    pytest.importorskip("jax")
+
+    process = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve()), str(tmp_path), *ANALYSES],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([str(TEST_DIR.parent), *filter(None, sys.path)]),
+            "PYAUTO_SKIP_WORKSPACE_VERSION_CHECK": "1",
+            "JAX_PLATFORMS": os.environ.get("JAX_PLATFORMS", "cpu"),
+        },
+    )
+
+    output = f"{process.stdout[-4000:]}\n{process.stderr[-4000:]}"
+    assert process.returncode == 0, output
+    assert [
+        line.split()[-1]
+        for line in process.stdout.splitlines()
+        if line.startswith("WARMED UP")
+    ] == list(ANALYSES), output
 
 
 def test__fit_ellipse_summed__model_data__one_entry_per_ellipse(masked_imaging_7x7):
@@ -96,3 +147,14 @@ def test__fit_imaging_joint__model_data__one_entry_per_dataset(masked_imaging_7x
 
     for model_data, single_fit in zip(fit.model_data, fit.fit_list):
         assert model_data.array == pytest.approx(single_fit.model_data.array)
+
+
+if __name__ == "__main__":
+    from autonerves import conf
+
+    # The suite's config, as `conftest.py` pushes it for the tests which run in the pytest process.
+    conf.instance.push(new_path=TEST_DIR / "config", output_path=Path(sys.argv[1]))
+
+    for analysis_name in sys.argv[2:]:
+        _check_warmup_visualization(analysis_name)
+        print("WARMED UP", analysis_name)
