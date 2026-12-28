@@ -492,6 +492,11 @@ def test__linear_light_profiles_agree_with_standard__galaxy_model_image_matches_
     )
 
 
+# The masks of these tests reach the edge of the image on purpose, so the kernel needs a padded mask.
+masks_reach_the_edge = pytest.mark.filterwarnings("ignore:Mask padded from:UserWarning")
+
+
+@masks_reach_the_edge
 def test__perfect_fit__chi_squared_0__oversampled_psf():
     # Simulate with an oversampled PSF (convolution at 2x the image resolution)
     # via via_galaxies_from and fit the same galaxies at s=2: exact round trip.
@@ -641,6 +646,7 @@ def _chi_squared(dataset, dataset_model):
     ).chi_squared
 
 
+@masks_reach_the_edge
 @pytest.mark.parametrize("convolve_over_sample_size", [1, 2])
 @pytest.mark.parametrize("name", SIMULATED_TRANSFORMS)
 def test__simulate_and_fit__transformed_grid__chi_squared_zero(
@@ -670,6 +676,7 @@ def test__simulate_and_fit__transformed_grid__chi_squared_zero(
             assert _chi_squared(dataset, other) > 1.0e3
 
 
+@masks_reach_the_edge
 def test__simulate_and_fit__grid_minus_offset__chi_squared_zero():
     grid = ag.Grid2D.uniform(shape_native=(21, 21), pixel_scales=0.2, over_sample_size=1)
 
@@ -681,6 +688,7 @@ def test__simulate_and_fit__grid_minus_offset__chi_squared_zero():
     assert _chi_squared(dataset, ag.DatasetModel()) > 1.0e3
 
 
+@masks_reach_the_edge
 def test__simulate_and_fit__noise__chi_squared_of_one_per_pixel():
     """
     With Poisson noise and a background sky, the simulator's noise map describes the noise it added.

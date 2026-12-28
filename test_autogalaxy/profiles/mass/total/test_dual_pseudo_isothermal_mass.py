@@ -503,7 +503,8 @@ def test__default_class__supports_model_composition():
 
     assert model.prior_count == 7
 
-    instance = model.instance_from_unit_vector([0.5] * model.prior_count)
+    with pytest.warns(FutureWarning, match="`H0` and `Om0` of the dPIE mass profiles"):
+        instance = model.instance_from_unit_vector([0.5] * model.prior_count)
 
     assert isinstance(instance, ag.mp.dPIEMass)
     assert instance.b0 > 0.0

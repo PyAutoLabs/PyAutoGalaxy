@@ -320,8 +320,10 @@ class OperateImage:
         )
 
         with warnings.catch_warnings():
-            # The padding plays the role of the blurring image, so the convolver's warning does not apply.
+            # The padding plays the role of the blurring image, so the convolver's warnings that there is none, and that
+            # it extends its frame to hold one, do not apply.
             warnings.filterwarnings("ignore", message="No blurring_image provided")
+            warnings.filterwarnings("ignore", message="Mask padded from")
             convolved = psf.convolved_image_from(
                 image=self._binned_for_convolution(
                     image_over_sampled, padded_grid, psf, xp=xp

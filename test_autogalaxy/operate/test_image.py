@@ -236,6 +236,8 @@ def test__blurred_image_2d_list_from__non_operated_and_operated_profiles__operat
     )
 
 
+# The images are padded by hand, so they need no blurring image.
+@pytest.mark.filterwarnings("ignore:No blurring_image provided:UserWarning")
 def test__unmasked_blurred_image_2d_list_from():
     kernel = ag.Array2D.no_mask(
         values=(np.array([[0.0, 3.0, 0.0], [0.0, 1.0, 2.0], [0.0, 0.0, 0.0]])),
