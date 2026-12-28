@@ -355,7 +355,7 @@ def sparse_chi_squared_from(fit, galaxies: List[Galaxy], sparse_operator=None):
     `model_image_natural` describes and whose visibilities are `model_data`. It is therefore exactly the dense
     residual-map chi-squared in every case, including unregularized linear objects (linear light profiles,
     MGE / `Basis`), whose `inversion.fast_chi_squared` also includes the `s^T (eps I) s` of
-    `no_regularization_add_to_curvature_diag_value` (the convention `log_evidence` keeps using).
+    `aa.util.inversion.no_regularization_diag_value_from` (the convention `log_evidence` keeps using).
 
     With no model light at all `m = 0` and it is the operator's cached `data_term`. Returns `None` when the
     dataset has no `sparse_operator`; raises a `DatasetException` on an array-free dataset whose data or
