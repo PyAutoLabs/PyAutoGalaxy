@@ -877,7 +877,7 @@ class LensCalc:
         Returns the deflection angles at a single (y, x) arc-second coordinate as a JAX array of
         shape (2,), where index 0 is the y-deflection and index 1 is the x-deflection.
 
-        This is an internal method used by `hessian_from` to enable JAX auto-differentiation via
+        This is an internal method used by the critical-curve root finders to enable JAX auto-differentiation via
         `jax.jacfwd`. The function must accept y and x as two separate scalar inputs (rather than
         a single combined array) so that JAX treats the function as R² -> R² and computes a proper
         2x2 Jacobian matrix.
@@ -941,8 +941,8 @@ class LensCalc:
           A smooth field settles after three finite-difference evaluations; only points near
           compact structure, where a fixed 0.01" step is far too coarse, iterate further.
 
-        - **JAX** (``xp=jnp``): exact derivatives via ``jax.jacfwd`` applied to
-          ``deflections_yx_scalar``, vectorised over the grid with ``jnp.vectorize``.
+        - **JAX** (``xp=jnp``): exact forward-mode derivatives of ``deflections_yx_2d_from``, evaluated
+          on the whole grid at once (see ``_hessian_via_jax``).
 
         Both paths support uniform ``Grid2D`` and irregular ``Grid2DIrregular`` grids.
 
@@ -1166,34 +1166,35 @@ class LensCalc:
         return richardson[0], richardson[1], richardson[2], richardson[3]
 
     def _hessian_via_jax(self, grid, xp) -> Tuple:
+        """
+        The Hessian by forward-mode automatic differentiation of the deflection angles of the whole grid.
+
+        The deflection angle at a coordinate depends on that coordinate alone, so differentiating every deflection
+        with respect to all the y coordinates moving together gives each coordinate's own derivative, and the x
+        coordinates likewise. The deflections are linearized once and that is applied to the two directions, so
+        whatever they share is evaluated once.
+        """
         import jax
         import jax.numpy as jnp
-
-        pixel_scales = getattr(grid, "pixel_scales", (0.05, 0.05))
 
         y = jnp.array(grid[:, 0])
         x = jnp.array(grid[:, 1])
 
-        def _hessian_single(y_scalar, x_scalar):
-            return jnp.stack(
-                jax.jacfwd(self.deflections_yx_scalar, argnums=(0, 1))(
-                    y_scalar, x_scalar, pixel_scales
-                )
+        def deflections_from(y, x):
+            deflections = self.deflections_yx_2d_from(
+                aa.Grid2DIrregular(values=jnp.stack((y, x), axis=-1), xp=jnp), xp=jnp
             )
+            deflections = getattr(deflections, "array", deflections)
+            return deflections[:, 0], deflections[:, 1]
 
-        h = jnp.vectorize(_hessian_single, signature="(),()->(i,i)")(y, x)
+        _, derivative_along = jax.linearize(deflections_from, y, x)
 
-        # h has shape (N, 2, 2):
-        #   h[..., 0, 0] = d(defl_y)/dy  = hessian_yy
-        #   h[..., 0, 1] = d(defl_x)/dy  = hessian_xy
-        #   h[..., 1, 0] = d(defl_y)/dx  = hessian_yx
-        #   h[..., 1, 1] = d(defl_x)/dx  = hessian_xx
-        return (
-            xp.array(h[..., 0, 0]),
-            xp.array(h[..., 0, 1]),
-            xp.array(h[..., 1, 0]),
-            xp.array(h[..., 1, 1]),
-        )
+        ones, zeros = jnp.ones_like(y), jnp.zeros_like(y)
+
+        hessian_yy, hessian_xy = derivative_along(ones, zeros)
+        hessian_yx, hessian_xx = derivative_along(zeros, ones)
+
+        return hessian_yy, hessian_xy, hessian_yx, hessian_xx
 
     def _hessian_via_finite_difference(self, grid, buffer: float = 0.01) -> Tuple:
         grid_values = grid.array if hasattr(grid, "array") else grid
@@ -1315,7 +1316,7 @@ class LensCalc:
         :math:`\gamma_2` is the stretch along the diagonals.
 
         Because the Hessian is computed numerically (Richardson-extrapolated finite differences in NumPy, or
-        ``jax.jacfwd`` in JAX), this routine works for **any** ``MassProfile``, ``Galaxy``, ``Galaxies`` or
+        forward-mode derivatives in JAX), this routine works for **any** ``MassProfile``, ``Galaxy``, ``Galaxies`` or
         ``Tracer`` that exposes ``deflections_yx_2d_from`` — no per-profile analytic formula is required.  It can
         therefore be used as a numerical cross-check of analytic shear methods such as
         ``Isothermal.shear_yx_2d_from`` (see ``test_isothermal.py``).  It also accepts both uniform ``Grid2D`` and
@@ -2382,10 +2383,9 @@ class LensCalc:
             inside the grid for the argmin to find it.
         pixel_scales
             Accepted for signature symmetry with ``einstein_radius_jit_from``,
-            but **not used**: the JAX Hessian path takes its pixel scales from
-            the coarse grid itself (``_hessian_via_jax`` reads
-            ``grid.pixel_scales``), and the NumPy path uses finite differences
-            with its own adaptive step.
+            but **not used**: the JAX Hessian path differentiates the deflections
+            at the coordinates of the coarse grid, and the NumPy path uses finite
+            differences with its own adaptive step.
         xp
             The array module (``numpy`` or ``jax.numpy``), forwarded to
             ``hessian_from``.

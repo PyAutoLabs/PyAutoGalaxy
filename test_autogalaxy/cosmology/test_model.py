@@ -267,3 +267,45 @@ def test__every_parameter_can_be_traced_by_jax(name, x64):
         critical_surface_density_from(value, xp=np), rel=1.0e-12 if x64 else 1.0e-5
     )
     assert gradient == pytest.approx(finite_difference, rel=1.0e-5 if x64 else 2.0e-2)
+
+
+def test__angular_diameter_distance__jax_uses_the_stored_number_unless_traced():
+    """
+    Between fixed redshifts the compiled function holds the distance as a number, and not the integral over
+    redshift. Traced redshifts and cosmological parameters are still integrated, so they have a gradient.
+    """
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    cosmology = ag.cosmo.FlatwCDM(H0=70.0, Om0=0.3, w0=-0.9)
+
+    def scaling_factor_from(redshift, cosmology=cosmology):
+        return cosmology.scaling_factor_between_redshifts_from(
+            redshift_0=0.5, redshift_1=redshift, redshift_final=2.0, xp=jnp
+        )
+
+    expected = cosmology.scaling_factor_between_redshifts_from(
+        redshift_0=0.5, redshift_1=1.0, redshift_final=2.0
+    )
+
+    assert "8193" not in str(jax.make_jaxpr(lambda: scaling_factor_from(1.0))())
+    assert "8193" in str(jax.make_jaxpr(scaling_factor_from)(1.0))
+
+    assert jax.jit(lambda: scaling_factor_from(1.0))() == pytest.approx(
+        expected, rel=1.0e-12
+    )
+    assert jax.jit(scaling_factor_from)(1.0) == pytest.approx(expected, rel=1.0e-12)
+    assert jax.grad(scaling_factor_from)(1.0) > 0.0
+
+    for name, value in (("H0", 70.0), ("Om0", 0.3), ("w0", -0.9), ("m_nu", 0.06)):
+        parameters = {"H0": 70.0, "Om0": 0.3, "w0": -0.9, "m_nu": 0.06}
+
+        def factor_of_parameter_from(parameter):
+            return scaling_factor_from(
+                1.0, cosmology=ag.cosmo.FlatwCDM(**{**parameters, name: parameter})
+            )
+
+        assert "8193" in str(jax.make_jaxpr(factor_of_parameter_from)(value))
+        assert jax.jit(factor_of_parameter_from)(value) == pytest.approx(
+            expected, rel=1.0e-12
+        )

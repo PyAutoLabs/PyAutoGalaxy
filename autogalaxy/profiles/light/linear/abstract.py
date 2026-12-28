@@ -482,16 +482,15 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
         -------
         A list of the `slim` image of every light profile in the group.
         """
-        light_profile_0 = light_profile_list[0]
+        if xp is not np and np.any(grid.over_sampler.sub_size.array != 1):
+            return self._image_slim_list_via_sub_pixel_layers_from(
+                grid=grid, light_profile_list=light_profile_list, xp=xp
+            )
 
         over_sampler = grid.over_sampler
 
-        transformed_grid = light_profile_0.transformed_to_reference_frame_grid_from(
-            grid.over_sampled, xp
-        )
-
-        eccentric_radii = light_profile_0.eccentric_radii_grid_from(
-            grid=transformed_grid, xp=xp
+        eccentric_radii = self._eccentric_radii_from(
+            light_profile=light_profile_list[0], grid=grid.over_sampled, xp=xp
         )
 
         return [
@@ -500,6 +499,91 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
             ).slim.array
             for light_profile in light_profile_list
         ]
+
+    @staticmethod
+    def _eccentric_radii_from(light_profile, grid, xp=np):
+        """
+        The eccentric radii of a grid of (y,x) coordinates, in the reference frame of a light profile.
+        """
+        return light_profile.eccentric_radii_grid_from(
+            grid=light_profile.transformed_to_reference_frame_grid_from(grid, xp),
+            xp=xp,
+        )
+
+    def _image_slim_list_via_sub_pixel_layers_from(
+        self, grid, light_profile_list, xp
+    ) -> List[np.ndarray]:
+        """
+        The `slim` image of every light profile in one shared-geometry group on the JAX path, averaging each
+        pixel's sub-pixels without ever storing an over-sampled image.
+
+        `OverSampler.binned_array_2d_from` needs the over-sampled image of every profile in memory, which on a CPU
+        costs more than evaluating the profile does. Here the over-sampled coordinates are instead rearranged once
+        for the whole group, into layers which each hold one sub-pixel of every pixel of the same `sub_size`. The
+        average is then a sum of a few arrays, which XLA evaluates together with the profile in one vectorised loop.
+
+        The values are the same as those of `binned_array_2d_from` to rounding error, because only the order in
+        which the sub-pixels are added can differ.
+
+        Parameters
+        ----------
+        grid
+            The 2D (y,x) coordinates the light profile images are evaluated on.
+        light_profile_list
+            One group of light profiles sharing a class, a `centre` and an `ell_comps`.
+
+        Returns
+        -------
+        A list of the `slim` image of every light profile in the group.
+        """
+        # Up to this many sub-pixels are written out as a sum of layers, which is the fastest form. A larger number
+        # would make a large program to compile, so those pixels (normally few) use a sum over an axis instead.
+        layers_max = 4
+
+        sub_pixels = np.array(grid.over_sampler.sub_size.array, dtype=int) ** 2
+        first_index = np.cumsum(sub_pixels) - sub_pixels
+
+        group_list = []
+
+        for total in np.unique(sub_pixels):
+            pixels = np.flatnonzero(sub_pixels == total)
+            indexes = first_index[pixels] + np.arange(total)[:, None]
+            layers = indexes if total <= layers_max else [indexes.ravel()]
+
+            radii_list = [
+                self._eccentric_radii_from(
+                    light_profile=light_profile_list[0],
+                    grid=aa.Grid2DIrregular(
+                        values=grid.over_sampled.array[layer], xp=xp
+                    ),
+                    xp=xp,
+                )
+                for layer in layers
+            ]
+
+            group_list.append((int(total), pixels, radii_list))
+
+        def image_from(light_profile):
+            image = xp.zeros(sub_pixels.shape[0])
+
+            for total, pixels, radii_list in group_list:
+                values = sum(
+                    light_profile.image_2d_via_radii_from(radii, xp)
+                    for radii in radii_list
+                )
+
+                if len(radii_list) != total:
+                    values = values.reshape(total, pixels.shape[0]).sum(axis=0)
+
+                # Setting the pixels, and not gathering from joined groups, keeps the evaluation above in a
+                # loop of its own, which is what lets it be vectorised.
+                image = image.at[pixels].set(
+                    values / total, indices_are_sorted=True, unique_indices=True
+                )
+
+            return image
+
+        return [image_from(light_profile) for light_profile in light_profile_list]
 
     @cached_property
     def operated_mapping_matrix_override(self) -> Optional[np.ndarray]:

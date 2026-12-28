@@ -1236,3 +1236,42 @@ def test__largest_region_boundary_from__ignores_smaller_regions_and_holes():
 
     assert (largest_region_boundary_from(is_region) == expected).all()
     assert not largest_region_boundary_from(np.zeros((4, 4), dtype=bool)).any()
+
+
+@pytest.mark.parametrize(
+    "mass",
+    [
+        ag.mp.Isothermal(
+            centre=(0.1, -0.05), ell_comps=(0.2, 0.1), einstein_radius=1.2
+        ),
+        ag.mp.NFW(ell_comps=(0.1, 0.2), kappa_s=0.2, scale_radius=5.0),
+        ag.mp.PowerLaw(ell_comps=(0.1, 0.05), einstein_radius=1.1, slope=1.8),
+    ],
+)
+@pytest.mark.parametrize("uniform", [True, False])
+def test__hessian_from__jax__matches_the_derivative_of_every_point_alone(mass, uniform):
+    """
+    The JAX Hessian differentiates the deflections of the whole grid at once. It equals the Jacobian of the
+    deflections of each coordinate evaluated on its own, for uniform and irregular grids and under `jax.jit`.
+    """
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    grid = ag.Grid2D.uniform(shape_native=(6, 5), pixel_scales=0.37)
+    if not uniform:
+        grid = ag.Grid2DIrregular(values=np.array(grid.array))
+
+    lens_calc = LensCalc.from_mass_obj(mass)
+
+    hessian = jax.jit(lambda: lens_calc.hessian_from(grid=grid, xp=jnp))()
+
+    for i, (y, x) in enumerate(np.array(grid.array)):
+        (yy, xy), (yx, xx) = np.array(
+            jax.jacfwd(lens_calc.deflections_yx_scalar, argnums=(0, 1))(
+                jnp.array(y), jnp.array(x), (0.37, 0.37)
+            )
+        )
+
+        assert [float(component[i]) for component in hessian] == pytest.approx(
+            [yy, xy, yx, xx], rel=1.0e-10, abs=1.0e-12
+        )
