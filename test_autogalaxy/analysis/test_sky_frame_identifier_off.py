@@ -28,6 +28,10 @@ from test_autogalaxy.analysis.test_sky_frame_identifier import (
 )
 
 
+# The fits write their figures, which are not what is tested.
+pytestmark = pytest.mark.usefixtures("one_draw_per_figure")
+
+
 def test__switch_is_off_by_default():
     assert analysis_dataset.SKY_FRAME_IN_IDENTIFIER is False
 

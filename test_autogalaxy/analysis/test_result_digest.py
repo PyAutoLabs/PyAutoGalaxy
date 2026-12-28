@@ -199,14 +199,21 @@ def _fit_mge(name, remove_files, first):
     return [bool(computed), np.asarray(image.array).tolist()]
 
 
+def _resume_mge_twice(name, remove_files):
+    return [_fit_mge(name, remove_files, first=False) for _ in range(2)]
+
+
 @pytest.mark.parametrize("remove_files", [False, True])
-def test__mge_fit_resumed_in_a_new_process__reads_its_images(remove_files):
+def test__mge_fit_resumed_in_a_new_process__reads_its_images(remove_files, monkeypatch):
+    # Set by `_fit_mge` too, but here it is unset again after the test.
+    monkeypatch.setenv("PYAUTO_SKIP_VISUALIZATION", "1")
+
     name = f"mge_{remove_files}"
-    computed, image = _run(f"_fit_mge({name!r}, {remove_files}, first=True)")
+    computed, image = _fit_mge(name, remove_files, first=True)
     assert computed
 
-    for _ in range(2):
-        computed, resumed = _run(f"_fit_mge({name!r}, {remove_files}, first=False)")
+    # The second resume checks what the first left behind.
+    for computed, resumed in _run(f"_resume_mge_twice({name!r}, {remove_files})"):
         assert not computed
         assert resumed == pytest.approx(image, rel=1.0e-10)
 

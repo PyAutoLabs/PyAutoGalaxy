@@ -33,6 +33,9 @@ from test_autogalaxy.analysis.test_north_up_typed_writers import (  # noqa: F401
     make_external_files,
 )
 
+# The fits write their figures, which are not what is tested.
+pytestmark = pytest.mark.usefixtures("one_draw_per_figure")
+
 PINNED_DEFAULT_IDENTIFIER = "8426725b660c7698a25720dd0bab64d6"
 """
 The identifier of ``_fit`` on default-loaded data, computed on origin/main (PyAutoGalaxy bc42f2a8, PyAutoFit

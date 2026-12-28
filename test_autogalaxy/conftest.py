@@ -58,6 +58,24 @@ def set_config_path(request):
     )
 
 
+@pytest.fixture(name="one_draw_per_figure")
+def make_one_draw_per_figure(monkeypatch):
+    """
+    Figures are written at a low resolution and without fitting their layout, which draws every figure three times.
+
+    For tests which need the files of the figures, but not the places of their labels.
+    """
+    from matplotlib import pyplot
+    from matplotlib.figure import Figure
+
+    savefig = Figure.savefig
+
+    monkeypatch.setattr(pyplot, "tight_layout", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        Figure, "savefig", lambda fig, path, **kwargs: savefig(fig, path, dpi=50)
+    )
+
+
 @pytest.fixture(name="fast_jax_compiles")
 def make_fast_jax_compiles():
     """
