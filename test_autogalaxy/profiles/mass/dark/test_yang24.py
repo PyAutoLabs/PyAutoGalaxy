@@ -9,9 +9,12 @@ from autogalaxy.profiles.mass.dark.yang24 import _yang24_parameter_ratios_from
 from autogalaxy.profiles.mass.dark.yang24_mcr import _sigma_eff_over_m_from
 
 from test_autogalaxy.profiles.mass.dark.test_kaplinghat import (
+    LENSING_QUANTITIES,
     _radial_quantities,
-    _summed_lensing,
     assert_grad_matches_finite_differences,
+    assert_native_parameters_match_numpy,
+    assert_physical_grad_matches_finite_differences,
+    gradient_from,
 )
 
 # The `vmapped_deflections_from` path is jax-backed; these tests need jax
@@ -371,51 +374,74 @@ def test__numpy_and_jax_agree(tau):
         np.testing.assert_allclose(value_jax, value_np, rtol=1.0e-12, atol=0.0)
 
 
+NATIVE_NAMES = ("cy", "cx", "kappa_s", "scale_radius", "tau")
+
+
 @requires_jax
-def test__jax_grad_matches_finite_differences():
+@pytest.mark.usefixtures("fast_jax_compiles")
+@pytest.mark.parametrize("quantity", LENSING_QUANTITIES)
+def test__jax_grad_matches_finite_differences(quantity):
     assert_grad_matches_finite_differences(
         cls=ag.mp.YangSIDMSph,
-        base_kwargs={},
-        names=["cy", "cx", "kappa_s", "scale_radius", "tau"],
+        names=NATIVE_NAMES,
+        quantity=quantity,
         theta=[0.05, -0.1, 0.1, 1.2, 0.4],
         rtol=1.0e-6,
     )
 
 
+MCR_NAMES = (
+    "mass_at_200",
+    "sigma_over_m",
+    "velocity_exponent",
+    "velocity_ref",
+    "t_age",
+    "redshift_object",
+    "redshift_source",
+)
+MCR_THETA = [1.0e9, 30.0, 1.0, 10.0, 10.0, 0.6, 2.5]
+
+
 @requires_jax
-def test__mcr__jax_grad_matches_finite_differences():
-    assert_grad_matches_finite_differences(
+@pytest.mark.usefixtures("fast_jax_compiles")
+def test__mcr__native_parameters_match_numpy():
+    assert_native_parameters_match_numpy(
         cls=ag.mp.YangSIDMMCRLudlowSph,
-        base_kwargs={},
-        names=[
-            "mass_at_200",
-            "sigma_over_m",
-            "velocity_exponent",
-            "velocity_ref",
-            "t_age",
-            "redshift_object",
-            "redshift_source",
-        ],
-        theta=[1.0e9, 30.0, 1.0, 10.0, 10.0, 0.6, 2.5],
+        names=MCR_NAMES,
+        native_names=NATIVE_NAMES,
+        theta=MCR_THETA,
+    )
+
+
+@requires_jax
+@pytest.mark.usefixtures("fast_jax_compiles")
+@pytest.mark.parametrize("quantity", LENSING_QUANTITIES)
+def test__mcr__jax_grad_matches_finite_differences(quantity):
+    assert_physical_grad_matches_finite_differences(
+        cls=ag.mp.YangSIDMMCRLudlowSph,
+        names=MCR_NAMES,
+        native_cls=ag.mp.YangSIDMSph,
+        native_names=NATIVE_NAMES,
+        quantity=quantity,
+        theta=MCR_THETA,
         rtol=1.0e-6,
     )
 
 
 @requires_jax
-def test__jax_grad_finite_at_zero_tau():
+@pytest.mark.usefixtures("fast_jax_compiles")
+@pytest.mark.parametrize("quantity", LENSING_QUANTITIES)
+def test__jax_grad_finite_at_zero_tau(quantity):
     """sqrt(tau) has an infinite derivative at tau = 0; a double-where keeps the gradient finite."""
-    import jax
-    import jax.numpy as jnp
-
-    summed = _summed_lensing(ag.mp.YangSIDMSph, {}, ["tau"], jnp)
-
-    with jax.enable_x64(True):
-        gradient = np.asarray(jax.jit(jax.grad(summed))(jnp.array([0.0])))
+    gradient = gradient_from(
+        ag.mp.YangSIDMSph, NATIVE_NAMES, quantity, [0.0, 0.0, 0.05, 1.0, 0.0]
+    )
 
     assert np.all(np.isfinite(gradient))
 
 
 @requires_jax
+@pytest.mark.usefixtures("fast_jax_compiles")
 def test__jit_constructs_profile_from_traced_parameters():
     import jax
     import jax.numpy as jnp

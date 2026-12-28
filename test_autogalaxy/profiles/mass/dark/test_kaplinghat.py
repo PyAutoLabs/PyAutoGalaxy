@@ -1,3 +1,4 @@
+import functools
 import importlib.util
 
 import numpy as np
@@ -363,49 +364,67 @@ def test__numpy_and_jax_agree(kwargs):
         np.testing.assert_allclose(value_jax, value_np, rtol=1.0e-12, atol=0.0)
 
 
-def _summed_lensing(cls, base_kwargs, names, xp):
+LENSING_QUANTITIES = ["deflections_yx", "convergence", "potential"]
+
+
+def _summed_lensing(cls, names, quantity, xp):
     """
-    A weighted sum of the convergence, deflections and potential at a few points (one on the
-    centre) of ``cls(**base_kwargs, **dict(zip(names, theta)))``, with ``cy`` / ``cx`` the centre.
+    A weighted sum of the convergence, deflections or potential at a few points (one on the centre, except for the
+    convergence) of ``cls(**dict(zip(names, theta)))``, with ``cy`` / ``cx`` the centre.
     """
     points = [(0.3, 0.7), (-0.5, 0.2), (0.01, -0.02), (1.5, -2.0), (0.1, -0.2)]
-    grid = ag.Grid2DIrregular(points)
-    off_centre = ag.Grid2DIrregular(points[:4])
+    grid = ag.Grid2DIrregular(points[:4] if quantity == "convergence" else points)
 
     def summed(theta):
-        kwargs = dict(base_kwargs)
-        kwargs.update({name: theta[i] for i, name in enumerate(names)})
+        kwargs = {name: theta[i] for i, name in enumerate(names)}
         if "cy" in kwargs:
             kwargs["centre"] = (kwargs.pop("cy"), kwargs.pop("cx"))
-        profile = cls(**kwargs)
-        total = 0.0
-        for value in (
-            profile.deflections_yx_2d_from(grid=grid, xp=xp),
-            profile.convergence_2d_from(grid=off_centre, xp=xp),
-            profile.potential_2d_from(grid=grid, xp=xp),
-        ):
-            value = getattr(value, "array", value)
-            weights = 0.1 * np.arange(1, value.size + 1).reshape(value.shape)
-            total = total + xp.sum(value * weights)
-        return total
+        value = getattr(cls(**kwargs), f"{quantity}_2d_from")(grid=grid, xp=xp)
+        value = getattr(value, "array", value)
+        weights = 0.1 * np.arange(1, value.size + 1).reshape(value.shape)
+        return xp.sum(value * weights)
 
     return summed
 
 
-def assert_grad_matches_finite_differences(cls, base_kwargs, names, theta, rtol):
+@functools.lru_cache(maxsize=None)
+def _gradient_program(cls, names, quantity):
+    """The jitted gradient of ``_summed_lensing``, compiled once for all the tests which use it."""
     import jax
     import jax.numpy as jnp
 
-    theta = np.asarray(theta, dtype=float)
+    return jax.jit(jax.grad(_summed_lensing(cls, names, quantity, jnp)))
+
+
+def gradient_from(cls, names, quantity, theta):
+    import jax
 
     with jax.enable_x64(True):
-        gradient = np.asarray(
-            jax.jit(jax.grad(_summed_lensing(cls, base_kwargs, names, jnp)))(
-                jnp.asarray(theta)
-            )
+        return np.asarray(
+            _gradient_program(cls, names, quantity)(np.asarray(theta, dtype=float))
         )
 
-    summed = _summed_lensing(cls, base_kwargs, names, np)
+
+@functools.lru_cache(maxsize=None)
+def _native_program(cls, names, native_names):
+    """
+    The jitted function of the physical parameters ``names`` of ``cls`` which returns its attributes
+    ``native_names``, and their Jacobian.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    def native(theta):
+        profile = cls(**{name: theta[i] for i, name in enumerate(names)})
+        values = jnp.stack([getattr(profile, name) for name in native_names])
+        return values, values
+
+    return jax.jit(jax.jacrev(native, has_aux=True))
+
+
+def finite_differences_from(cls, names, quantity, theta):
+    theta = np.asarray(theta, dtype=float)
+    summed = _summed_lensing(cls, names, quantity, np)
     finite_differences = []
     for i in range(theta.size):
         step = 1.0e-5 * max(abs(theta[i]), 1.0e-2)
@@ -413,65 +432,149 @@ def assert_grad_matches_finite_differences(cls, base_kwargs, names, theta, rtol)
         up[i] += step
         down[i] -= step
         finite_differences.append((summed(up) - summed(down)) / (2.0 * step))
+    return finite_differences
+
+
+def assert_grad_matches_finite_differences(cls, names, quantity, theta, rtol):
+    gradient = gradient_from(cls, names, quantity, theta)
 
     assert np.all(np.isfinite(gradient))
-    np.testing.assert_allclose(gradient, finite_differences, rtol=rtol, atol=0.0)
-
-
-@requires_jax
-def test__jax_grad_matches_finite_differences():
-    assert_grad_matches_finite_differences(
-        cls=ag.mp.KaplinghatCoredNFWSph,
-        base_kwargs={},
-        names=["cy", "cx", "kappa_s", "scale_radius", "sigma_over_m", "t_age"],
-        theta=[0.05, -0.1, 0.1, 1.2, 2.0, 10.0],
-        rtol=1.0e-6,
-    )
-    assert_grad_matches_finite_differences(
-        cls=ag.mp.KaplinghatCoredNFWSph,
-        base_kwargs={"kappa_s": 0.1, "scale_radius": 1.2},
-        names=["interaction_radius"],
-        theta=[0.3],
-        rtol=1.0e-6,
+    np.testing.assert_allclose(
+        gradient,
+        finite_differences_from(cls, names, quantity, theta),
+        rtol=rtol,
+        atol=0.0,
     )
 
 
-@requires_jax
-def test__mcr__jax_grad_matches_finite_differences():
-    assert_grad_matches_finite_differences(
-        cls=ag.mp.KaplinghatCoredNFWMCRLudlowSph,
-        base_kwargs={},
-        names=[
-            "mass_at_200",
-            "sigma_over_m",
-            "t_age",
-            "redshift_object",
-            "redshift_source",
-        ],
-        theta=[1.0e9, 10.0, 10.0, 0.6, 2.5],
-        rtol=1.0e-6,
-    )
+def assert_physical_grad_matches_finite_differences(
+    cls, names, native_cls, native_names, quantity, theta, rtol
+):
+    """
+    The gradient of a class whose constructor converts physical parameters to those of ``native_cls``, its parent.
 
-
-@requires_jax
-def test__jax_grad_finite_in_nfw_limit():
+    It is the gradient of ``native_cls`` times the Jacobian of the constructor, by the chain rule, because their
+    joint program takes several times longer to compile. The finite differences are of ``cls`` itself.
+    """
     import jax
-    import jax.numpy as jnp
 
-    summed = _summed_lensing(
-        ag.mp.KaplinghatCoredNFWSph,
-        {"kappa_s": 0.1, "scale_radius": 1.2},
-        ["sigma_over_m", "interaction_radius"],
-        jnp,
-    )
+    # It has the lensing calculations of its parent, so only the constructor is differentiated below.
+    assert cls.__mro__[1] is native_cls
+    assert [name for name in vars(cls) if name.endswith("_from")] == []
 
     with jax.enable_x64(True):
-        gradient = np.asarray(jax.jit(jax.grad(summed))(jnp.array([0.0, 0.0])))
+        jacobian, native = _native_program(cls, names, native_names[2:])(
+            np.asarray(theta, dtype=float)
+        )
+
+    native_gradient = gradient_from(
+        native_cls, native_names, quantity, np.concatenate([[0.0, 0.0], native])
+    )
+    gradient = native_gradient[2:] @ np.asarray(jacobian)
+
+    assert np.all(np.isfinite(gradient))
+    np.testing.assert_allclose(
+        gradient,
+        finite_differences_from(cls, names, quantity, theta),
+        rtol=rtol,
+        atol=0.0,
+    )
+
+
+def assert_native_parameters_match_numpy(cls, names, native_names, theta):
+    import jax
+
+    theta = np.asarray(theta, dtype=float)
+
+    with jax.enable_x64(True):
+        _, native = _native_program(cls, names, native_names[2:])(theta)
+
+    profile = cls(**dict(zip(names, theta)))
+    expected = [getattr(profile, name) for name in native_names[2:]]
+
+    np.testing.assert_allclose(native, expected, rtol=1.0e-10, atol=0.0)
+
+
+SIGMA_NAMES = ("cy", "cx", "kappa_s", "scale_radius", "sigma_over_m", "t_age")
+RADIUS_NAMES = ("cy", "cx", "kappa_s", "scale_radius", "interaction_radius")
+
+
+@requires_jax
+@pytest.mark.usefixtures("fast_jax_compiles")
+@pytest.mark.parametrize("quantity", LENSING_QUANTITIES)
+@pytest.mark.parametrize(
+    "names, theta",
+    [
+        (SIGMA_NAMES, [0.05, -0.1, 0.1, 1.2, 2.0, 10.0]),
+        (RADIUS_NAMES, [0.05, -0.1, 0.1, 1.2, 0.3]),
+    ],
+    ids=["sigma_over_m", "interaction_radius"],
+)
+def test__jax_grad_matches_finite_differences(names, theta, quantity):
+    assert_grad_matches_finite_differences(
+        cls=ag.mp.KaplinghatCoredNFWSph,
+        names=names,
+        quantity=quantity,
+        theta=theta,
+        rtol=1.0e-6,
+    )
+
+
+MCR_NAMES = (
+    "mass_at_200",
+    "sigma_over_m",
+    "t_age",
+    "redshift_object",
+    "redshift_source",
+)
+MCR_THETA = [1.0e9, 10.0, 10.0, 0.6, 2.5]
+
+
+@requires_jax
+@pytest.mark.usefixtures("fast_jax_compiles")
+def test__mcr__native_parameters_match_numpy():
+    assert_native_parameters_match_numpy(
+        cls=ag.mp.KaplinghatCoredNFWMCRLudlowSph,
+        names=MCR_NAMES,
+        native_names=RADIUS_NAMES,
+        theta=MCR_THETA,
+    )
+
+
+@requires_jax
+@pytest.mark.usefixtures("fast_jax_compiles")
+@pytest.mark.parametrize("quantity", LENSING_QUANTITIES)
+def test__mcr__jax_grad_matches_finite_differences(quantity):
+    assert_physical_grad_matches_finite_differences(
+        cls=ag.mp.KaplinghatCoredNFWMCRLudlowSph,
+        names=MCR_NAMES,
+        native_cls=ag.mp.KaplinghatCoredNFWSph,
+        native_names=RADIUS_NAMES,
+        quantity=quantity,
+        theta=MCR_THETA,
+        rtol=1.0e-6,
+    )
+
+
+@requires_jax
+@pytest.mark.usefixtures("fast_jax_compiles")
+@pytest.mark.parametrize("quantity", LENSING_QUANTITIES)
+@pytest.mark.parametrize(
+    "names, theta",
+    [
+        (SIGMA_NAMES, [0.0, 0.0, 0.1, 1.2, 0.0, 10.0]),
+        (RADIUS_NAMES, [0.0, 0.0, 0.1, 1.2, 0.0]),
+    ],
+    ids=["sigma_over_m", "interaction_radius"],
+)
+def test__jax_grad_finite_in_nfw_limit(names, theta, quantity):
+    gradient = gradient_from(ag.mp.KaplinghatCoredNFWSph, names, quantity, theta)
 
     assert np.all(np.isfinite(gradient))
 
 
 @requires_jax
+@pytest.mark.usefixtures("fast_jax_compiles")
 def test__jit_constructs_profile_from_traced_parameters():
     import jax
     import jax.numpy as jnp

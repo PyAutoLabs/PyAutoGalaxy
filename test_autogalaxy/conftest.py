@@ -66,7 +66,7 @@ def make_fast_jax_compiles():
     For tests of the values and gradients of a program that runs only once or twice, where nearly all of the time is
     the compile. Only how XLA lowers the program changes, not the program JAX traces.
     """
-    import jax
+    jax = pytest.importorskip("jax")
 
     name = "jax_disable_most_optimizations"
     before = jax.config.read(name)
