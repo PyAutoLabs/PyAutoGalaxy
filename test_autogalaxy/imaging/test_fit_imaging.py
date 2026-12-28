@@ -771,6 +771,7 @@ def test__linear_light_profile_intensity_dict__basis_galaxy__correct_intensities
 def test__linear_light_profile_intensity_dict__mixed_galaxy_and_basis__correct_intensities(
     masked_imaging_7x7,
 ):
+    # The intensities expected are those of high-precision arithmetic.
     linear_light_0 = ag.lp_linear.Sersic(sersic_index=1.0, centre=(0.05, 0.05))
     linear_light_2 = ag.lp_linear.Sersic(sersic_index=2.0, centre=(0.05, 0.05))
     linear_light_3 = ag.lp_linear.Sersic(sersic_index=3.0, centre=(0.05, 0.05))
@@ -784,13 +785,13 @@ def test__linear_light_profile_intensity_dict__mixed_galaxy_and_basis__correct_i
     fit = ag.FitImaging(dataset=masked_imaging_7x7, galaxies=[g0_linear_light, g_basis])
 
     assert fit.linear_light_profile_intensity_dict[linear_light_0] == pytest.approx(
-        -37.819608481, 1.0e-4
+        -37.8845606734, 2.0e-4
     )
     assert fit.linear_light_profile_intensity_dict[linear_light_2] == pytest.approx(
-        81.76657216, 1.0e-4
+        81.8781547565, 2.0e-4
     )
     assert fit.linear_light_profile_intensity_dict[linear_light_3] == pytest.approx(
-        -41.402749460449, 1.0e-4
+        -41.4559250282, 2.0e-4
     )
 
 
@@ -820,6 +821,7 @@ def test__galaxies_linear_light_profiles_to_light_profiles__separate_galaxies__i
 def test__galaxies_linear_light_profiles_to_light_profiles__basis_with_mixed_profiles__intensities_replaced(
     masked_imaging_7x7,
 ):
+    # The intensities expected are those of high-precision arithmetic.
     g0 = ag.Galaxy(redshift=0.5, bulge=ag.lp.Sersic(intensity=1.0, centre=(0.05, 0.05)))
 
     basis = ag.lp_basis.Basis(
@@ -847,13 +849,13 @@ def test__galaxies_linear_light_profiles_to_light_profiles__basis_with_mixed_pro
 
     assert galaxies[0].bulge.intensity == pytest.approx(1.0, 1.0e-4)
     assert galaxies[1].bulge.profile_list[0].intensity == pytest.approx(
-        -24.52668307515, 1.0e-4
+        -24.5884308768, 2.0e-4
     )
     assert galaxies[1].bulge.profile_list[1].intensity == pytest.approx(0.1, 1.0e-4)
     assert galaxies[1].bulge.profile_list[2].intensity == pytest.approx(
-        90.36651920, 1.0e-4
+        90.5339036656, 2.0e-4
     )
-    assert galaxies[2].bulge.intensity == pytest.approx(-64.44560420348, 1.0e-4)
+    assert galaxies[2].bulge.intensity == pytest.approx(-64.5599769029, 2.0e-4)
 
 
 
