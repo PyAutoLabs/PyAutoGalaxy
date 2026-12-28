@@ -58,6 +58,23 @@ def set_config_path(request):
     )
 
 
+@pytest.fixture(name="fast_jax_compiles")
+def make_fast_jax_compiles():
+    """
+    XLA skips most of its optimization passes during the test, which about halves its compile times.
+
+    For tests of the values and gradients of a program that runs only once or twice, where nearly all of the time is
+    the compile. Only how XLA lowers the program changes, not the program JAX traces.
+    """
+    import jax
+
+    name = "jax_disable_most_optimizations"
+    before = jax.config.read(name)
+    jax.config.update(name, True)
+    yield
+    jax.config.update(name, before)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def remove_logs():
     yield
