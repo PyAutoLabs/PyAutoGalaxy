@@ -103,6 +103,9 @@ def make_fast_jax_compiles():
 
     For tests of the values and gradients of a program that runs only once or twice, where nearly all of the time is
     the compile. Only how XLA lowers the program changes, not the program JAX traces.
+
+    JAX keeps the programs compiled here, so a later test in the same process which calls the same compiled function
+    uses them too, although the option is restored.
     """
     jax = pytest.importorskip("jax")
 

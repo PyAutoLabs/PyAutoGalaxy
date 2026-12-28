@@ -70,6 +70,9 @@ class LightProfileSNR:
         The intensity is set using an input grid, meaning that for strong lensing calculations the ray-traced grid
         can be used such that the S/N accounts for the magnification of a source galaxy.
 
+        The PSF does not blur in light from outside the grid. If the brightest pixel is at the edge of the grid, its value
+        is therefore too low and the S/N of the simulated image is above the value requested.
+
         Parameters
         ----------
         grid
@@ -91,7 +94,7 @@ class LightProfileSNR:
         image_2d = self.image_2d_from(grid=grid)
         if psf is not None:
             with warnings.catch_warnings():
-                # Only the brightest pixel is used, and it needs light from outside the grid only at the grid's edge.
+                # Only the brightest pixel is used, and it lacks light only at the edge of the grid (see the docstring).
                 warnings.filterwarnings("ignore", message="No blurring_image provided")
                 image_2d = psf.convolved_image_from(image=image_2d, blurring_image=None)
 

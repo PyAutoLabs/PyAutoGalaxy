@@ -221,9 +221,7 @@ def test__gaussian_deflections__match_direct_quadrature():
         u = s[None, :] ** 2.0
         d = 1.0 - (1.0 - q**2.0) * u
         radii_squared = u * (x_frame[:, None] ** 2.0 + y_frame[:, None] ** 2.0 / d)
-        integrand = (
-            2.0 * s * weights * np.exp(-0.5 * q**2.0 * radii_squared / 0.8**2.0)
-        )
+        integrand = 2.0 * s * weights * np.exp(-0.5 * q**2.0 * radii_squared / 0.8**2.0)
 
         a_x = q * x_frame * np.sum(integrand / d**0.5, axis=1)
         a_y = q * y_frame * np.sum(integrand / d**1.5, axis=1)
@@ -235,9 +233,7 @@ def test__gaussian_deflections__match_direct_quadrature():
 
         def deflections_from(e):
             return jnp.asarray(
-                _gaussian((e[0], e[1]))
-                .deflections_yx_2d_from(grid=grid, xp=jnp)
-                .array
+                _gaussian((e[0], e[1])).deflections_yx_2d_from(grid=grid, xp=jnp).array
             )
 
         deflections = jax.jit(jax.vmap(deflections_from))(jnp.asarray(ELL_COMPS))
@@ -291,3 +287,27 @@ def test__gnfw_with_inner_slope_one__gradient_at_zero_is_that_of_the_nfw():
     )
 
     assert gnfw == pytest.approx(nfw, rel=1.0e-3)
+
+
+@pytest.mark.parametrize(
+    "profile_from", [_gnfw(1.0), _gaussian], ids=["gNFW", "Gaussian"]
+)
+def test__potential_outside_jit__does_not_compile_on_every_call(profile_from, caplog):
+    """
+    A `jax.lax.scan` outside `jax.jit` is compiled again for every call, and JAX keeps each program in memory.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    profile = profile_from((0.1, 0.2))
+    grid = ag.Grid2DIrregular(jnp.asarray(POINTS))
+
+    first = np.array(profile.potential_2d_from(grid=grid, xp=jnp))
+
+    with jax.log_compiles(), caplog.at_level("WARNING"):
+        second = np.array(profile.potential_2d_from(grid=grid, xp=jnp))
+
+    compiled = [r.getMessage() for r in caplog.records if "compil" in r.getMessage()]
+
+    assert compiled == []
+    assert second == pytest.approx(first, rel=1.0e-12)
