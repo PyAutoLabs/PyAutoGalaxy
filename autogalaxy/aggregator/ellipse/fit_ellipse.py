@@ -22,9 +22,8 @@ if TYPE_CHECKING:
 
 import autofit as af
 
+from autogalaxy.aggregator import agg_util
 from autogalaxy.aggregator.imaging.imaging import _imaging_from
-from autogalaxy.aggregator.ellipse.ellipses import _ellipses_from
-from autogalaxy.aggregator.ellipse.multipoles import _multipoles_from
 
 
 def _fit_ellipse_from(
@@ -45,9 +44,8 @@ def _fit_ellipse_from(
     This method combines all of these attributes and returns a `FitEllipse` object for a given non-linear search sample
     (e.g. the maximum likelihood model). This includes associating adapt images with their respective galaxies.
 
-    If multiple `FitEllipse` objects were fitted simultaneously via analysis summing, the `fit.child_values()` method
-    is instead used to load lists of the data, noise-map, PSF and mask and combine them into a list of
-    `FitEllipse` objects.
+    If multiple datasets were fitted simultaneously via a `FactorGraphModel`, the list has one entry per dataset, with
+    the fits of the ellipses of the model of that dataset.
 
     The settings of an inversion can be overwritten by inputting a `settings` object, for example
     if you want to use a grid with a different inversion solver.
@@ -65,35 +63,30 @@ def _fit_ellipse_from(
     from autogalaxy.ellipse.fit_ellipse import FitEllipse
 
     dataset_list = _imaging_from(fit=fit)
+    instance_list = agg_util.instance_list_from(fit=fit, instance=instance)
 
-    ellipse_list_list = _ellipses_from(fit=fit, instance=instance)
+    fit_list_list = []
 
-    # Every dataset has the one model, as in `_ellipses_from`.
-    dataset_model = getattr(
-        instance if instance is not None else fit.instance, "dataset_model", None
-    )
+    for dataset, instance in zip(dataset_list, instance_list):
+        ellipse_list = instance.ellipses
+        multipole_lists = getattr(instance, "multipoles", None)
 
-    try:
-        multipole_list_list = _multipoles_from(fit=fit, instance=instance)
-    except AttributeError:
-        multipole_list_list = [[None for i in ellipse_list_list[0]]]
+        if multipole_lists is None:
+            multipole_lists = [None] * len(ellipse_list)
 
-    fit_dataset_list = []
-
-    for dataset, ellipse_list, multipole_lists in zip(
-        dataset_list, ellipse_list_list, multipole_list_list
-    ):
-        for ellipse, multipole_list in zip(ellipse_list, multipole_lists):
-            fit_dataset_list.append(
+        fit_list_list.append(
+            [
                 FitEllipse(
                     dataset=dataset,
                     ellipse=ellipse,
                     multipole_list=multipole_list,
-                    dataset_model=dataset_model,
+                    dataset_model=getattr(instance, "dataset_model", None),
                 )
-            )
+                for ellipse, multipole_list in zip(ellipse_list, multipole_lists)
+            ]
+        )
 
-    return [fit_dataset_list]
+    return fit_list_list
 
 
 class FitEllipseAgg(af.AggBase):
@@ -121,9 +114,8 @@ class FitEllipseAgg(af.AggBase):
             For example, if the `aggregator` contains 3 model-fits, this class can be used to create a generator which
             creates instances of the corresponding 3 `FitEllipse` objects.
 
-            If multiple `Ellipse` objects were fitted simultaneously via analysis summing, the `fit.child_values()` method
-            is instead used to load lists of the data, noise-map, PSF and mask and combine them into a list of
-            `FitEllipse` objects.
+            If multiple datasets were fitted simultaneously via a `FactorGraphModel`, the list has one entry per dataset,
+            with the fits of the ellipses of the model of that dataset.
 
             This can be done manually, but this object provides a more concise API.
 
