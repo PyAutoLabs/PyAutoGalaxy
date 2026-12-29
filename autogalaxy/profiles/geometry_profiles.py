@@ -395,6 +395,18 @@ class EllProfile(SphProfile):
         magnitude = xp.sqrt(self.ell_comps[0] ** 2 + self.ell_comps[1] ** 2)
         return xp.maximum(magnitude - convert.ELL_COMPS_MAGNITUDE_CLAMP, 0.0)
 
+    def __model_valid__(self, xp=np):
+        """
+        Whether the magnitude of this profile's `ell_comps` is below 1, the rule by which `validate_ell_comps`
+        raises in `__init__`. It cannot raise under a JAX trace, so there PyAutoFit reads this instead and rejects
+        the model, as a NumPy fit does. It is `False` for NaN, as the guard raises for it.
+
+        The two minimums do not change the answer. Without them the compiler merges a product into the sum (a fused
+        multiply-add), whose other rounding gives another answer than NumPy within a few 1e-16 of a magnitude of 1.
+        """
+        ell_y, ell_x = self.ell_comps
+        return xp.minimum(ell_y * ell_y, 1.0) + xp.minimum(ell_x * ell_x, 1.0) < 1.0
+
     def axis_ratio(self, xp=np) -> float:
         """
         The ratio of the minor-axis to major-axis (b/a) of the ellipse defined by profile (0.0 > q > 1.0).

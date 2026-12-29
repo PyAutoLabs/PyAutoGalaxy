@@ -326,3 +326,79 @@ def test__b10__potential_agrees_between_elliptical_and_spherical_isothermal():
     )
 
     assert difference < 1.0e-2
+
+
+# ---------------------------------------------------------------------------
+# `__model_valid__`, which PyAutoFit applies in JAX fits
+# ---------------------------------------------------------------------------
+
+
+def _ell_comps_pairs():
+    """
+    Pairs over the whole square of two (-1, 1) priors, pairs within a few 1e-16 of a magnitude of 1, and NaN.
+    """
+    rng = np.random.default_rng(1)
+    angles = rng.uniform(0.0, 2.0 * np.pi, 2000)
+    radii = 1.0 + rng.integers(-3, 4, 2000) * 2.0**-53
+
+    return np.concatenate(
+        [
+            rng.uniform(-1.0, 1.0, (500, 2)),
+            np.stack([radii * np.sin(angles), radii * np.cos(angles)], axis=1),
+            [(0.6, 0.8), (1.0, 0.0), (0.0, -1.0), (0.0, 0.0)],
+            [(np.nan, 0.0), (0.0, np.nan), (np.inf, 0.0)],
+        ]
+    )
+
+
+def _is_accepted_by_guard(ell_comps):
+    try:
+        validate.validate_ell_comps(ell_comps=tuple(ell_comps))
+    except ag.exc.ModelParameterException:
+        return False
+    return True
+
+
+def _is_valid(ell_comps, xp=np):
+    profile = ag.lp.Sersic()
+    profile.ell_comps = ell_comps
+    return profile.__model_valid__(xp=xp)
+
+
+def test__model_valid__same_answer_as_the_guard():
+    pairs = _ell_comps_pairs()
+    accepted = [_is_accepted_by_guard(pair) for pair in pairs]
+
+    assert 500 < sum(accepted) < 2000
+    assert [bool(_is_valid(tuple(pair))) for pair in pairs] == accepted
+
+
+def test__model_valid__same_answer_as_the_guard_when_jitted():
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+
+    pairs = _ell_comps_pairs()
+    accepted = [_is_accepted_by_guard(pair) for pair in pairs]
+
+    is_valid = jax.jit(jax.vmap(lambda pair: _is_valid(tuple(pair), xp=jax.numpy)))
+
+    assert np.asarray(is_valid(pairs)).tolist() == accepted
+
+
+def test__model_valid__declared_by_every_elliptical_profile_of_a_model():
+    model = af.Collection(
+        galaxies=af.Collection(
+            lens=af.Model(
+                ag.Galaxy, redshift=0.5, bulge=ag.lp_linear.Sersic, mass=ag.mp.Isothermal
+            ),
+            source=af.Model(ag.Galaxy, redshift=1.0, bulge=ag.lp.Exponential),
+        ),
+        ellipse=ag.Ellipse,
+        shear=ag.mp.ExternalShear,
+    )
+
+    # `ExternalShear` is not elliptical but inherits the test, which always passes for it.
+    assert len(model.models_with_validity()) == 5
+    assert all(
+        bool(cls().__model_valid__()) for cls in (ag.mp.ExternalShear, ag.mp.PointMass)
+    )
