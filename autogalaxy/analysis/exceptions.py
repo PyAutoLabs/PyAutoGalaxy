@@ -8,7 +8,11 @@ import autoarray as aa
 
 #: The errors of a fit whose linear algebra fails for the parameters of one model, for example because a matrix
 #: is not positive-definite. The `log_likelihood_function` of a PyAutoGalaxy analysis passes these, and no other
-#: error, to `raise_fit_exception`, so that a mistake in the code or the inputs still stops the search.
+#: error, to `raise_fit_exception`, so any other error stops the search at once.
+#:
+#: Some mistakes in the inputs raise these too (e.g. a setting which an inversion does not support), for every model.
+#: PyAutoFit's `Fitness` therefore logs the first one, and raises it if no fit of the search has succeeded after
+#: `FAILED_FITS_BEFORE_RAISE` of them.
 FAILED_FIT_EXCEPTIONS = (np.linalg.LinAlgError, aa.exc.InversionException)
 
 
@@ -25,7 +29,8 @@ def raise_fit_exception(exception: Exception) -> NoReturn:
 
     The original exception is preserved as the ``__cause__`` (via ``raise ...
     from``), so the true failure remains visible in the traceback rather than
-    being masked behind a bare ``FitException``.
+    being masked behind a bare ``FitException``. ``autofit`` logs the first one in
+    a process, and raises it if no fit of the search ever succeeds.
 
     Set the environment variable ``PYAUTO_RAISE_ANALYSIS_EXCEPTIONS=1`` to
     re-raise the original exception unchanged instead of wrapping it. This is a

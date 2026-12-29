@@ -7,6 +7,7 @@ import pytest
 
 import autofit as af
 import autogalaxy as ag
+from autonerves import conf
 from autogalaxy.imaging.model import latent as _latent_module
 from autogalaxy.imaging.model.latent import (
     LATENT_FUNCTIONS,
@@ -189,13 +190,18 @@ def test_analysis_imaging_declares_latent_galaxy_and_keys_read_config():
 
 
 @pytest.mark.parametrize("use_jax", [False, True])
-def test_latent_samples_of_a_model_with_an_assertion(masked_imaging_7x7, use_jax):
+def test_latent_samples_of_a_model_with_an_assertion(
+    masked_imaging_7x7, use_jax, monkeypatch
+):
     """
     The latents of every sample are computed: under JAX a check of the assertion
     raises for all of them, and on NumPy for those which break it.
     """
     if use_jax:
         pytest.importorskip("jax")
+
+    # The config of the tests turns assertions off.
+    monkeypatch.setitem(conf.instance["general"]["test"], "exception_override", False)
 
     model = af.Collection(
         galaxies=af.Collection(
