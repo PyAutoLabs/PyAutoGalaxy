@@ -22,8 +22,10 @@ from autogalaxy.analysis.analysis.analysis import Analysis
 from autogalaxy.analysis.analysis.dataset import (
     AnalysisDataset,
     check_adapt_images_sky_frame_for,
+    check_noise_covariance_matrix_for,
     check_psf_for,
 )
+from autogalaxy.analysis.exceptions import FAILED_FIT_EXCEPTIONS, raise_fit_exception
 from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.imaging.model.analysis import AnalysisImaging
 from autogalaxy.imaging.model.analysis import dataset_hdu_list_from
@@ -171,6 +173,17 @@ class AnalysisImagingJoint(AnalysisDataset):
                 dataset=dataset, model=dataset_model, name=f"dataset {index}"
             )
 
+    def check_noise_covariance_matrix(self, model: af.Collection):
+        """
+        Raise if the model of any dataset has an inversion and that dataset has a noise covariance matrix.
+        """
+        for index, (dataset, dataset_model) in enumerate(
+            zip(self.dataset_list, getattr(model, "datasets", []))
+        ):
+            check_noise_covariance_matrix_for(
+                dataset=dataset, model=dataset_model, name=f"dataset {index}"
+            )
+
     def setup_key_and_note_from(self, model: af.Collection):
         """
         The rule key of `aa.Setup.auto`: `("multi_dataset", <mesh variant>)` when a rule exists for it, otherwise
@@ -243,6 +256,7 @@ class AnalysisImagingJoint(AnalysisDataset):
             The joint model, `af.Collection(datasets=af.Collection(*per_dataset_models))`.
         """
         self.check_psf(model=model)
+        self.check_noise_covariance_matrix(model=model)
         self.check_adapt_images_sky_frame()
 
         self.resolve_setup(model=model, log_banner=False)
@@ -278,7 +292,13 @@ class AnalysisImagingJoint(AnalysisDataset):
             A mesh shared by another factor of a `FactorGraphModel` which leads it (`shared_state_from`), used in
             place of the reference dataset's.
         """
-        return self.fit_from(instance=instance, preloads=shared).figure_of_merit
+        if self._use_jax:
+            return self.fit_from(instance=instance, preloads=shared).figure_of_merit
+
+        try:
+            return self.fit_from(instance=instance, preloads=shared).figure_of_merit
+        except FAILED_FIT_EXCEPTIONS as e:
+            raise_fit_exception(e)
 
     def shared_state_from(
         self, instance: af.ModelInstance

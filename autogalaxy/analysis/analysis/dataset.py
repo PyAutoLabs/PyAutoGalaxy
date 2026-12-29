@@ -205,6 +205,49 @@ def check_adapt_images_sky_frame_for(dataset, adapt_images):
             )
 
 
+def inversion_class_names_from(model) -> set:
+    """
+    The names of the classes in ``model`` which are fitted by an inversion: linear light profiles (also inside a
+    ``Basis``) and pixelizations. They are found whether they are free, fixed or instances.
+    """
+    from autogalaxy.profiles.light.linear import LightProfileLinear
+
+    classes = (LightProfileLinear, aa.Pixelization)
+
+    return {
+        component.cls.__name__
+        for component in model.models_with_type(classes, include_zero_dimension=True)
+    } | {
+        type(component).__name__
+        for _, component in model.attribute_tuples_with_type(
+            classes, ignore_children=False
+        )
+    }
+
+
+def check_noise_covariance_matrix_for(dataset, model, name: str = "dataset"):
+    """
+    Raise an ``AnalysisException`` if ``dataset`` has a noise covariance matrix and ``model`` has a linear light
+    profile or a pixelization, whose inversion assumes that the noise of every datum is independent.
+
+    It is called before the fit starts, for the reason given in ``check_psf_for``.
+    """
+    from autogalaxy import exc
+
+    if getattr(dataset, "noise_covariance_matrix", None) is None:
+        return
+
+    names = inversion_class_names_from(model=model)
+
+    if names:
+        raise exc.AnalysisException(
+            f"The model of the {name} has linear light profiles or a pixelization ({', '.join(sorted(names))}), "
+            f"which cannot be fitted to a dataset with a `noise_covariance_matrix`. Use standard light profiles, "
+            f"whose intensity is a free parameter (e.g. `lp.Sersic` instead of `lp_linear.Sersic`), or a dataset "
+            f"with only a noise-map."
+        )
+
+
 def check_psf_for(dataset, model, name: str = "dataset"):
     """
     Raise an ``AnalysisException`` if ``dataset`` is imaging without a PSF and ``model`` has a linear light profile
@@ -224,22 +267,11 @@ def check_psf_for(dataset, model, name: str = "dataset"):
         How the messages refer to the dataset, e.g. its index in a joint fit.
     """
     from autogalaxy import exc
-    from autogalaxy.profiles.light.linear import LightProfileLinear
 
     if not isinstance(dataset, aa.Imaging) or dataset.psf is not None:
         return
 
-    classes = (LightProfileLinear, aa.Pixelization)
-
-    names = {
-        component.cls.__name__
-        for component in model.models_with_type(classes, include_zero_dimension=True)
-    } | {
-        type(component).__name__
-        for _, component in model.attribute_tuples_with_type(
-            classes, ignore_children=False
-        )
-    }
+    names = inversion_class_names_from(model=model)
 
     if names:
         raise exc.AnalysisException(
@@ -371,6 +403,13 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         """
         check_psf_for(dataset=self.dataset, model=model)
 
+    def check_noise_covariance_matrix(self, model: af.Collection):
+        """
+        Raise an ``AnalysisException`` when the model has an inversion but the dataset has a noise covariance matrix
+        (``check_noise_covariance_matrix_for``).
+        """
+        check_noise_covariance_matrix_for(dataset=self.dataset, model=model)
+
     def modify_before_fit(self, paths: af.DirectoryPaths, model: af.Collection):
         """
         This function is called immediately before the non-linear search begins and performs final tasks and checks
@@ -396,6 +435,7 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         # `Estimate:` lines.
 
         self.check_psf(model=model)
+        self.check_noise_covariance_matrix(model=model)
         self.check_adapt_images_sky_frame()
 
         self.resolve_setup(model=model, log_banner=False)

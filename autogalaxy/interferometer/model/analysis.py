@@ -21,6 +21,7 @@ import autofit as af
 import autoarray as aa
 
 from autogalaxy.analysis.analysis.dataset import AnalysisDataset
+from autogalaxy.analysis.exceptions import FAILED_FIT_EXCEPTIONS, raise_fit_exception
 from autogalaxy.interferometer.model.result import ResultInterferometer
 from autogalaxy.interferometer.fit_interferometer import FitInterferometer
 from autogalaxy.interferometer.model.visualizer import VisualizerInterferometer
@@ -335,7 +336,13 @@ class AnalysisInterferometer(AnalysisDataset):
         float
             The log likelihood indicating how well this model instance fitted the interferometer data.
         """
-        return self.fit_from(instance=instance).figure_of_merit
+        if self._use_jax:
+            return self.fit_from(instance=instance).figure_of_merit
+
+        try:
+            return self.fit_from(instance=instance).figure_of_merit
+        except FAILED_FIT_EXCEPTIONS as e:
+            raise_fit_exception(e)
 
     def fit_from(self, instance: af.ModelInstance) -> FitInterferometer:
         """

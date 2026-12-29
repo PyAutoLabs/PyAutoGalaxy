@@ -579,3 +579,40 @@ def test__modify_before_fit__no_psf__factor_graph_with_a_linear_model_raises(
         graph.modify_before_fit(
             paths=af.DirectoryPaths(), model=graph.global_prior_model
         )
+
+
+# --- a dataset with a noise covariance matrix -----------------------------------------------
+
+
+def test__modify_before_fit__noise_covariance_matrix__linear_model_raises(
+    masked_imaging_covariance_7x7,
+):
+    # The likelihood raises an `InversionException` for every sample of such a model, which without JAX a search
+    # resamples, so the error must come before the fit.
+
+    dataset = masked_imaging_covariance_7x7
+
+    analysis = ag.AnalysisImaging(dataset=dataset, use_jax=False)
+    joint = ag.AnalysisImagingJoint(dataset_list=[dataset, dataset], use_jax=False)
+
+    def model_from(profile_cls):
+        return af.Collection(
+            galaxies=af.Collection(
+                galaxy=af.Model(ag.Galaxy, redshift=0.5, bulge=profile_cls)
+            )
+        )
+
+    model = model_from(ag.lp_linear.Sersic)
+
+    with pytest.raises(ag.exc.AnalysisException, match="noise_covariance_matrix"):
+        analysis.modify_before_fit(paths=af.DirectoryPaths(), model=model)
+
+    with pytest.raises(ag.exc.AnalysisException, match="dataset 0.*covariance_matrix"):
+        joint.modify_before_fit(
+            paths=af.DirectoryPaths(),
+            model=af.Collection(datasets=af.Collection(model, model.copy())),
+        )
+
+    analysis.modify_before_fit(
+        paths=af.DirectoryPaths(), model=model_from(ag.lp.Sersic)
+    )

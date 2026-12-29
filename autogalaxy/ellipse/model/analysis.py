@@ -22,6 +22,7 @@ from typing import List, Optional
 import autofit as af
 import autoarray as aa
 
+from autogalaxy.analysis.exceptions import FAILED_FIT_EXCEPTIONS, raise_fit_exception
 from autogalaxy.ellipse.fit_ellipse import FitEllipse, FitEllipseSummed
 from autogalaxy.ellipse.model.result import ResultEllipse
 from autogalaxy.ellipse.model.visualizer import VisualizerEllipse
@@ -113,7 +114,13 @@ class AnalysisEllipse(af.Analysis):
         float
             The log likelihood indicating how well this model instance fitted the imaging data.
         """
-        return self.fit_from(instance=instance).figure_of_merit
+        if self._use_jax:
+            return self.fit_from(instance=instance).figure_of_merit
+
+        try:
+            return self.fit_from(instance=instance).figure_of_merit
+        except FAILED_FIT_EXCEPTIONS as e:
+            raise_fit_exception(e)
 
     def fit_from(self, instance: af.ModelInstance) -> FitEllipseSummed:
         """
