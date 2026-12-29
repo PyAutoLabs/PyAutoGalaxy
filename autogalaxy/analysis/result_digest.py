@@ -30,7 +30,8 @@ logger = logging.getLogger(__name__)
 
 # Part of every digest: increase it when a change to the calculations below, or to what is cached, means that the
 # files written before cannot be used.
-_DIGEST_VERSION = 1
+# 2: the signal-to-noise maps of a PyAutoLens fit no longer include the background sky.
+_DIGEST_VERSION = 2
 
 # The digest of a dataset with at least this many bytes is kept for as long as the dataset exists. A smaller one takes
 # a few milliseconds and is computed every time, which also sees an array that was changed in place.
