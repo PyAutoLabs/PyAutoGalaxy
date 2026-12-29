@@ -116,6 +116,15 @@ def test__multipoles_from__graph__one_entry_per_dataset():
     ] == [[0.1, 0.1], [0.2, 0.2]]
 
 
+def test__multipoles_from__dataset_without_multipoles__is_none(graph_instance):
+    fit = SimpleNamespace(children=[None, None], instance=graph_instance)
+
+    without, with_multipoles = _multipoles_from(fit=fit, instance=None)
+
+    assert without is None
+    assert with_multipoles[0][0].multipole_comps[0] == 0.1
+
+
 @pytest.mark.parametrize("multipole", [None, 0.1])
 def test__one_dataset(masked_imaging_7x7, monkeypatch, multipole):
     instance = _model_from(

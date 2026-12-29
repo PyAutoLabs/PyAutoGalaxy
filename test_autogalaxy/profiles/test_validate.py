@@ -567,3 +567,12 @@ def test__jax_fit_rejects_the_draws_which_a_numpy_fit_rejects():
 
         assert 50 < np.sum(via_numpy == -1.0e99) < 1950, name
         np.testing.assert_array_equal(via_numpy, via_jax, err_msg=name)
+
+
+@pytest.mark.parametrize("cls", [ag.Galaxy, ag.MassField])
+def test__model_valid__subclass_which_sets_no_redshift_is_valid(cls):
+    class NoRedshift(cls):
+        def __init__(self):
+            pass
+
+    assert NoRedshift().__model_valid__(xp=np)

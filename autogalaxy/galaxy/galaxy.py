@@ -82,7 +82,9 @@ class Galaxy(af.ModelObject, OperateImageList, MassProfileAggregate):
         Whether the constructor accepts the `redshift`. It cannot raise under a JAX trace, so there PyAutoFit
         reads this instead and rejects the model, as a NumPy fit does.
         """
-        return validate.is_valid_redshift(redshift=self.redshift, xp=xp)
+        return validate.is_valid_redshift(
+            redshift=getattr(self, "redshift", None), xp=xp
+        )
 
     def __hash__(self):
         return int(self.id)

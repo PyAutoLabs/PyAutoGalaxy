@@ -42,7 +42,7 @@ def _multipoles_from(
     sample (e.g. the maximum likelihood model).
 
     If multiple datasets were fitted simultaneously via a `FactorGraphModel`, the list has one entry per dataset, with
-    the multipoles of the model of that dataset.
+    the multipoles of the model of that dataset, or `None` if it has no multipoles.
 
     Parameters
     ----------
@@ -55,7 +55,7 @@ def _multipoles_from(
     """
 
     return [
-        instance.multipoles
+        getattr(instance, "multipoles", None)
         for instance in agg_util.instance_list_from(fit=fit, instance=instance)
     ]
 
@@ -81,7 +81,7 @@ class MultipolesAgg(af.AggBase):
     creates instances of the corresponding 3 `EllipseMultipole` objects.
 
     If multiple datasets were fitted simultaneously via a `FactorGraphModel`, the list has one entry per dataset, with
-    the multipoles of the model of that dataset.
+    the multipoles of the model of that dataset, or `None` if it has no multipoles.
 
     This can be done manually, but this object provides a more concise API.
 

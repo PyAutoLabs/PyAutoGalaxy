@@ -72,6 +72,10 @@ class PowerLawMultipole(MassProfile):
     constrain its support to exclude 2 when using ``m=1``; constructor guards
     do not impose constraints inside a JAX trace.
 
+    For ``m=1`` the deflections include a constant, which grows as the slope approaches 2.
+    It moves the whole source plane, so the centre of a source needs a prior wide enough
+    for it. :class:`PowerLawMultipoleElliptical` has another constant.
+
     Parameters
     ----------
     m : int
