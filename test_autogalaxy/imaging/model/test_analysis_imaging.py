@@ -332,6 +332,7 @@ def test__visualize__dataset_without_psf(imaging_7x7, tmp_path, plot_patch):
 import json
 import logging
 
+import numpy as np
 import pytest
 
 import autoarray as aa
@@ -604,9 +605,60 @@ def test__modify_before_fit__no_psf__linear_model_raises(
         analysis.modify_before_fit(paths=af.DirectoryPaths(), model=model)
 
     assert name in str(error.value)
+    assert "`Convolver.no_blur(pixel_scales=1.0)` as the PSF" in str(error.value)
 
     # An exception a search does not resample.
     assert not isinstance(error.value, af.exc.FitException)
+
+
+def _no_blur_model(kind):
+    if kind == "pixelization":
+        galaxy = ag.Galaxy(redshift=0.5, pixelization=_pixelization())
+    else:
+        bulge = {
+            "linear": ag.lp_linear.Sersic(sersic_index=1.0),
+            "basis": ag.lp_basis.Basis(
+                profile_list=[ag.lp_linear.Gaussian(sigma=s) for s in (0.5, 1.0)]
+            ),
+        }[kind]
+        galaxy = ag.Galaxy(redshift=0.5, bulge=bulge)
+
+    return af.Collection(galaxies=af.Collection(galaxy=galaxy))
+
+
+@pytest.mark.parametrize("use_jax", [False, True])
+@pytest.mark.parametrize("kind", ["linear", "basis", "pixelization"])
+def test__no_blur_kernel__linear_model_is_fitted_without_blurring(
+    imaging_7x7, mask_2d_7x7, kind, use_jax
+):
+    """
+    The kernel which the error for a dataset without a PSF names.
+    """
+    if use_jax:
+        pytest.importorskip("jax")
+
+    dataset = ag.Imaging(
+        data=imaging_7x7.data + ag.Array2D.no_mask(np.eye(7), pixel_scales=1.0),
+        noise_map=imaging_7x7.noise_map,
+        psf=ag.Convolver.no_blur(pixel_scales=1.0),
+    ).apply_mask(mask=mask_2d_7x7)
+
+    model = _no_blur_model(kind=kind)
+
+    analysis = ag.AnalysisImaging(dataset=dataset, use_jax=use_jax)
+    analysis.modify_before_fit(paths=af.DirectoryPaths(), model=model)
+
+    fit = analysis.fit_from(instance=model.instance_from_prior_medians())
+
+    mapping_matrix = np.asarray(fit.inversion.mapping_matrix)
+
+    assert np.asarray(fit.inversion.operated_mapping_matrix) == pytest.approx(
+        mapping_matrix, abs=1.0e-10
+    )
+    assert np.asarray(fit.model_data.array) == pytest.approx(
+        mapping_matrix @ np.asarray(fit.inversion.reconstruction), abs=1.0e-8
+    )
+    assert np.isfinite(float(fit.figure_of_merit))
 
 
 def test__modify_before_fit__no_psf__standard_and_operated_profiles_are_logged(
