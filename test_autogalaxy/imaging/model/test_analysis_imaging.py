@@ -52,6 +52,113 @@ def test__register_fit_imaging_pytrees__registers_fit_galaxies_and_dataset_model
     assert Galaxies in _pytree_registered_classes
 
 
+def _adapt_images_from(dataset, value):
+    name = str(("galaxies", "source"))
+
+    return ag.AdaptImages(
+        galaxy_name_image_dict={
+            name: ag.Array2D.full(
+                fill_value=value,
+                shape_native=dataset.mask.shape_native,
+                pixel_scales=dataset.mask.pixel_scales,
+            ).apply_mask(mask=dataset.mask)
+        },
+        galaxy_name_image_plane_mesh_grid_dict={
+            name: ag.Grid2DIrregular(values=[(0.0, value), (1.0, 2.0), (-1.0, 0.5)])
+        },
+    )
+
+
+def _database_paths_from(session, tmp_path):
+    return af.DatabasePaths(
+        session=session,
+        name="database",
+        path_prefix=str(tmp_path),
+        is_identifier_in_paths=False,
+    )
+
+
+def test__save_attributes__stores_adapt_images_in_database(
+    masked_imaging_7x7, tmp_path
+):
+    import numpy as np
+
+    from autofit.database import open_database
+    from autogalaxy.aggregator import agg_util
+
+    dataset = masked_imaging_7x7
+    model = af.Collection(
+        galaxies=af.Collection(source=af.Model(ag.Galaxy, redshift=0.5))
+    )
+
+    def analysis_from(value):
+        return ag.AnalysisImaging(
+            dataset=dataset,
+            adapt_images=_adapt_images_from(dataset=dataset, value=value),
+            use_jax=False,
+        )
+
+    def stored_from(paths):
+        paths.fit.model = model
+        (adapt_images,) = agg_util.adapt_images_from(fit=paths.fit)
+        ((_, image),) = adapt_images.galaxy_image_dict.items()
+        ((_, mesh_grid),) = adapt_images.galaxy_image_plane_mesh_grid_dict.items()
+        return np.asarray(image.array), np.asarray(mesh_grid.array)
+
+    with open_database(str(tmp_path / "fits.sqlite")) as session:
+        paths = _database_paths_from(session=session, tmp_path=tmp_path)
+
+        analysis_from(value=3.0).save_attributes(paths=paths)
+        session.commit()
+        session.expire_all()
+
+        image, mesh_grid = stored_from(paths=paths)
+
+        assert image == pytest.approx(3.0 * np.ones(9))
+        assert mesh_grid == pytest.approx(np.array([(0.0, 3.0), (1.0, 2.0), (-1.0, 0.5)]))
+
+        # Before the fit has any samples they are replaced, afterwards kept.
+        analysis_from(value=4.0).save_attributes(paths=paths)
+        assert stored_from(paths=paths)[0] == pytest.approx(4.0 * np.ones(9))
+
+        paths.fit.is_complete = True
+        analysis_from(value=5.0).save_attributes(paths=paths)
+        assert stored_from(paths=paths)[0] == pytest.approx(4.0 * np.ones(9))
+
+
+def test__save_attributes__joint__stores_adapt_images_of_every_dataset_in_database(
+    masked_imaging_7x7, tmp_path
+):
+    from autofit.database import open_database
+
+    dataset = masked_imaging_7x7
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=[dataset, dataset, dataset],
+        adapt_images_list=[
+            _adapt_images_from(dataset=dataset, value=1.0),
+            None,
+            _adapt_images_from(dataset=dataset, value=3.0),
+        ],
+        use_jax=False,
+    )
+
+    with open_database(str(tmp_path / "fits.sqlite")) as session:
+        paths = _database_paths_from(session=session, tmp_path=tmp_path)
+        analysis.save_attributes(paths=paths)
+
+        assert paths.fit.value(name="adapt_images") is None
+        assert paths.fit.value(name="dataset_1.adapt_images") is None
+
+        for index, value in ((0, 1.0), (2, 3.0)):
+            adapt_hdu = paths.fit.value(name=f"dataset_{index}.adapt_images")[1]
+            assert adapt_hdu.data.max() == pytest.approx(value)
+            assert (
+                paths.fit.value(name=f"dataset_{index}.adapt_image_plane_mesh_grids")
+                is not None
+            )
+
+
 def test__save_attributes__registers_dataset_fits_in_database(masked_imaging_7x7, tmp_path):
     import numpy as np
 

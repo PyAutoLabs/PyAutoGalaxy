@@ -245,7 +245,7 @@ def adapt_images_from(
 
     adapt_images_list = []
 
-    for fit in fit_list:
+    for index, fit in enumerate(fit_list):
         # Per fit, not from the parent of a combined fit: each child keeps its own adapt images (under
         # ``analyses/analysis_<i>/image``), which the parent need not hold. A fit without them gives ``None``.
         adapt_hdu_list = fit.value(name="adapt_images")
@@ -291,11 +291,19 @@ def adapt_images_from(
                     value.header["EXTNAME"].lower()
                 ] = adapt_image_plane_mesh_grid
 
-        # A child of a combined fit read from the database stores no model of its own, so its adapt images are
-        # updated from the combined fit's model.
-        model = fit.model if fit.model is not None else parent_fit.model
+        if fit.model is not None:
+            instance = fit.model.instance_from_prior_medians(ignore_assertions=True)
+        else:
+            # A child of a combined fit stores no model of its own. The names of its adapt images are the paths of
+            # the galaxies in the model of its analysis: an entry of the combined fit's model for a graph, otherwise
+            # the combined fit's model itself.
+            instance = parent_fit.model.instance_from_prior_medians(
+                ignore_assertions=True
+            )
+            instance_list = instance_list_from(fit=parent_fit, instance=instance)
 
-        instance = model.instance_from_prior_medians(ignore_assertions=True)
+            if len(instance_list) == len(fit_list):
+                instance = instance_list[index]
 
         adapt_images = AdaptImages(
             galaxy_name_image_dict=galaxy_name_image_dict,

@@ -123,3 +123,61 @@ def test__adapt_images_from__database_child_without_model__uses_parent_model(
             adapt_images_reloaded.galaxy_name_image_dict["('galaxies', 'source')"].array
             == source_image.array
         ).all()
+
+
+def test__adapt_images_from__children_of_a_graph__use_the_model_of_their_analysis(
+    masked_imaging_7x7, tmp_path
+):
+    """
+    The names of the adapt images are the paths of the galaxies in the model of each analysis, which is one entry
+    of the model of the graph, so they are matched to the galaxies of that entry.
+    """
+    name = "('galaxies', 'source')"
+
+    children = []
+    for index in range(2):
+        output_path = tmp_path / str(index)
+        output_path.mkdir()
+
+        adapt_images = ag.AdaptImages(
+            galaxy_name_image_dict={name: (index + 1.0) * masked_imaging_7x7.data},
+            galaxy_name_image_plane_mesh_grid_dict={
+                name: ag.Grid2DIrregular(values=[(float(index), 0.2), (0.3, -0.4)])
+            },
+        )
+        children.append(
+            _fake_fit(
+                values=_written_values_from(
+                    adapt_images=adapt_images, output_path=output_path
+                ),
+                model=None,
+            )
+        )
+
+    factor_graph = af.FactorGraphModel(
+        *[
+            af.AnalysisFactor(
+                prior_model=_rectangular_adapt_model(),
+                analysis=ag.AnalysisImaging(dataset=masked_imaging_7x7, use_jax=False),
+            )
+            for _ in range(2)
+        ],
+        use_jax=False,
+    )
+
+    parent = SimpleNamespace(
+        children=children,
+        value=lambda name: None,
+        model=factor_graph.global_prior_model,
+    )
+
+    adapt_images_list = agg_util.adapt_images_from(fit=parent)
+
+    for index, adapt_images in enumerate(adapt_images_list):
+        assert adapt_images.galaxy_path_list == [name]
+
+        (image,) = adapt_images.galaxy_image_dict.values()
+        (mesh_grid,) = adapt_images.galaxy_image_plane_mesh_grid_dict.values()
+
+        assert (image.array == (index + 1.0) * masked_imaging_7x7.data.array).all()
+        assert mesh_grid.in_list[0] == (float(index), 0.2)

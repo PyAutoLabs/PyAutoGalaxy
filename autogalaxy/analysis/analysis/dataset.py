@@ -565,6 +565,46 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
                     hdu.data = hdu.data.astype(">f8", copy=False)
             paths.save_fits(name="dataset", fits=hdu_list)
 
+    def _adapt_images_by_prefix(self) -> dict:
+        """
+        The adapt images that ``_save_adapt_images_to_database`` stores, by the prefix of the names they get.
+        """
+        return {"": self.adapt_images}
+
+    def _save_adapt_images_to_database(self, paths: af.AbstractPaths):
+        """
+        Store the adapt images in the row of a fit which is written to a database, or an aggregator could not rebuild
+        a fit whose mesh or regularization uses them.
+
+        Directory paths need nothing here: the aggregator, and the scraper of a database, read the FITS files which
+        the visualizer writes to the ``image`` folder.
+
+        As for the dataset, those beside a fit (e.g. of a resumed search) are kept.
+        """
+        if not isinstance(paths, af.DatabasePaths):
+            return
+
+        from autogalaxy.galaxy.plot.adapt_plots import adapt_images_hdu_list_dict_from
+
+        for prefix, adapt_images in self._adapt_images_by_prefix().items():
+            if adapt_images is None:
+                continue
+
+            for name, hdu_list in adapt_images_hdu_list_dict_from(adapt_images).items():
+                name = f"{prefix}{name}"
+
+                if any(fits.name == name for fits in paths.fit.fits) and (
+                    _output_holds_fit(paths)
+                ):
+                    continue
+
+                # PyAutoFit reloads database HDU data as big-endian float64.
+                for hdu in hdu_list:
+                    if hdu.data is not None:
+                        hdu.data = hdu.data.astype(">f8", copy=False)
+
+                paths.save_fits(name=name, fits=hdu_list)
+
     def save_attributes(self, paths: af.DirectoryPaths):
         """
         Before the model-fit via the non-linear search begins, this routine saves attributes of the `Analysis` object
@@ -584,7 +624,8 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
 
         The following .fits files are also output via the plotter interface:
 
-        - The adapt image's model image and galaxy images, if used.
+        - The adapt image's model image and galaxy images, if used. Database paths register them with the
+          search's database fit here.
 
         It is common for these attributes to be loaded by many of the template aggregator functions given in the
         `aggregator` modules. For example, when using the database tools to reperform a fit, this will by default
@@ -607,6 +648,8 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         )
 
         self.save_setup(paths=paths)
+
+        self._save_adapt_images_to_database(paths=paths)
 
     def save_results(self, paths: af.DirectoryPaths, result: ResultDataset):
         """

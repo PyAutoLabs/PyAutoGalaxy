@@ -428,6 +428,15 @@ class AnalysisImagingJoint(AnalysisDataset):
 
         _FIT_IMAGING_JOINT_PYTREES_REGISTERED = True
 
+    def _adapt_images_by_prefix(self) -> dict:
+        """
+        The adapt images of every dataset, with the names that the aggregator loads those of a joint fit by.
+        """
+        return {
+            f"dataset_{index}.": adapt_images
+            for index, adapt_images in enumerate(self.adapt_images_list)
+        }
+
     def save_attributes(self, paths: af.AbstractPaths):
         """
         Before the fit, save the settings, cosmology and setup (`AnalysisDataset.save_attributes`), every dataset
