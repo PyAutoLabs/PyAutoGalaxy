@@ -39,6 +39,27 @@ from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
 logger = logging.getLogger(__name__)
 
 
+def _is_instance_of_analysis(instance) -> bool:
+    """
+    Whether an entry of the instance of a ``FactorGraphModel`` is that of an analysis, which has a dataset, as
+    opposed to that of a factor which only relates parameters:
+
+    - a ``HierarchicalFactor`` gives one entry per drawn variable, with the distribution and the variable;
+    - a factor with a closed form (e.g. ``LinearGaussianFactor``) gives one entry with parameter values only.
+    """
+    if not isinstance(instance, af.ModelInstance):
+        return True
+
+    items = instance.child_items
+
+    if set(items) == {"distribution_model", "drawn_prior"}:
+        return False
+
+    return not items or not all(
+        isinstance(value, (int, float)) for value in items.values()
+    )
+
+
 def instance_list_from(
     fit: af.Fit, instance: Optional[af.ModelInstance] = None
 ) -> List[af.ModelInstance]:
@@ -51,12 +72,14 @@ def instance_list_from(
     - A single `Analysis` object was fitted, in which case the instance is a single object and converted to a list.
 
     - Multiple `Analysis` objects were fitted via a `FactorGraphModel`, in which case the instance is a list of
-    objects and all but the last object (which is the overall `FactorGraphModel` are returned.
+    objects and those of an `Analysis` are returned. The last object (which is the overall `FactorGraphModel`) and
+    those of factors without a dataset (e.g. a `HierarchicalFactor`) are left out.
 
     - A single instance is manually input, in which case it is converted to a list.
 
     - Multiple `Analysis` objects were fitted via a `FactorGraphModel`, in which case the instance is a list of
-    objects and all but the last object (which is the overall `FactorGraphModel` are returned.
+    objects and those of an `Analysis` are returned. The last object (which is the overall `FactorGraphModel`) and
+    those of factors without a dataset (e.g. a `HierarchicalFactor`) are left out.
 
     Parameters
     ----------
@@ -75,14 +98,13 @@ def instance_list_from(
     if instance is None:
         if len(fit.children) == 0:
             return [fit.instance]
-        return fit.instance[
-            0:-1
-        ]  # [0:-1] excludes the last instance, which is the `FactorGraphModel` object itself.
+        entries = fit.instance[0:-1]
+    elif isinstance(list(instance.child_items.values())[-1], af.FactorGraphModel):
+        entries = list(instance.child_items.values())[0:-1]
+    else:
+        return [instance]
 
-    if isinstance(list(instance.child_items.values())[-1], af.FactorGraphModel):
-        return list(instance.child_items.values())[0:-1]
-
-    return [instance]
+    return [entry for entry in entries if _is_instance_of_analysis(entry)]
 
 
 def mask_header_from(fit, name="dataset"):
