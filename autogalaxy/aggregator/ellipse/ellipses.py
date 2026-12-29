@@ -14,7 +14,6 @@ Two public objects are provided:
   exposes a generator of ellipse lists, one per stored model-fit.
 """
 from __future__ import annotations
-import logging
 from typing import TYPE_CHECKING, Optional, List
 
 if TYPE_CHECKING:
@@ -22,8 +21,7 @@ if TYPE_CHECKING:
 
 import autofit as af
 
-
-logger = logging.getLogger(__name__)
+from autogalaxy.aggregator import agg_util
 
 
 def _ellipses_from(fit: af.Fit, instance: af.ModelInstance) -> List[List[Ellipse]]:
@@ -40,9 +38,8 @@ def _ellipses_from(fit: af.Fit, instance: af.ModelInstance) -> List[List[Ellipse
     This method combines all of these attributes and returns a list of `Ellipse` object for a given non-linear search
     sample (e.g. the maximum likelihood model).
 
-    If multiple `Ellipse` objects were fitted simultaneously via analysis summing, the `fit.child_values()` method
-    is instead used to load lists of ellipses. This is necessary if each analysis has different ellipses (e.g. certain
-    parameters vary across each dataset and `Analysis` object).
+    If multiple datasets were fitted simultaneously via a `FactorGraphModel`, the list has one entry per dataset, with
+    the ellipses of the model of that dataset.
 
     Parameters
     ----------
@@ -54,25 +51,10 @@ def _ellipses_from(fit: af.Fit, instance: af.ModelInstance) -> List[List[Ellipse
         randomly from the PDF).
     """
 
-    if instance is not None:
-        ellipses = instance.ellipses
-    else:
-        ellipses = fit.instance.ellipses
-
-    if fit.children is not None:
-        if len(fit.children) > 0:
-            logger.info(
-                """
-                Using database for a fit with multiple summed Analysis objects.
-
-                Ellipse objects do not fully support this yet (e.g. variables across Analysis objects may not be correct)
-                so proceed with caution!
-                """
-            )
-
-            return [ellipses] * len(fit.children)
-
-    return [ellipses]
+    return [
+        instance.ellipses
+        for instance in agg_util.instance_list_from(fit=fit, instance=instance)
+    ]
 
 
 class EllipsesAgg(af.AggBase):
@@ -95,9 +77,8 @@ class EllipsesAgg(af.AggBase):
     For example, if the `aggregator` contains 3 model-fits, this class can be used to create a generator which
     creates instances of the corresponding 3 `Ellipse` objects.
 
-    If multiple `Ellipse` objects were fitted simultaneously via analysis summing, the `fit.child_values()` method
-    is instead used to load lists of ellipses. This is necessary if each analysis has different ellipses (e.g. certain
-    parameters vary across each dataset and `Analysis` object).
+    If multiple datasets were fitted simultaneously via a `FactorGraphModel`, the list has one entry per dataset, with
+    the ellipses of the model of that dataset.
 
     This can be done manually, but this object provides a more concise API.
 

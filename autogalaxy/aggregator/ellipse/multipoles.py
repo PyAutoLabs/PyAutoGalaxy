@@ -15,7 +15,6 @@ Two public objects are provided:
   that exposes a generator of multipole lists, one per stored model-fit.
 """
 from __future__ import annotations
-import logging
 from typing import TYPE_CHECKING, Optional, List
 
 if TYPE_CHECKING:
@@ -23,8 +22,7 @@ if TYPE_CHECKING:
 
 import autofit as af
 
-
-logger = logging.getLogger(__name__)
+from autogalaxy.aggregator import agg_util
 
 
 def _multipoles_from(
@@ -43,9 +41,8 @@ def _multipoles_from(
     This method combines all of these attributes and returns a list of `EllipseMultipole` object for a given non-linear search
     sample (e.g. the maximum likelihood model).
 
-    If multiple `EllipseMultipole` objects were fitted simultaneously via analysis summing, the `fit.child_values()` method
-    is instead used to load lists of multipoles. This is necessary if each analysis has different multipoles (e.g. certain
-    parameters vary across each dataset and `Analysis` object).
+    If multiple datasets were fitted simultaneously via a `FactorGraphModel`, the list has one entry per dataset, with
+    the multipoles of the model of that dataset.
 
     Parameters
     ----------
@@ -57,25 +54,10 @@ def _multipoles_from(
         randomly from the PDF).
     """
 
-    if instance is not None:
-        multipoles = instance.multipoles
-    else:
-        multipoles = fit.instance.multipoles
-
-    if fit.children is not None:
-        if len(fit.children) > 0:
-            logger.info(
-                """
-                Using database for a fit with multiple summed Analysis objects.
-
-                EllipseMultipole objects do not fully support this yet (e.g. variables across Analysis objects may not be correct)
-                so proceed with caution!
-                """
-            )
-
-            return [multipoles] * len(fit.children)
-
-    return [multipoles]
+    return [
+        instance.multipoles
+        for instance in agg_util.instance_list_from(fit=fit, instance=instance)
+    ]
 
 
 class MultipolesAgg(af.AggBase):
@@ -98,9 +80,8 @@ class MultipolesAgg(af.AggBase):
     For example, if the `aggregator` contains 3 model-fits, this class can be used to create a generator which
     creates instances of the corresponding 3 `EllipseMultipole` objects.
 
-    If multiple `EllipseMultipole` objects were fitted simultaneously via analysis summing, the `fit.child_values()` method
-    is instead used to load lists of multipoles. This is necessary if each analysis has different multipoles (e.g. certain
-    parameters vary across each dataset and `Analysis` object).
+    If multiple datasets were fitted simultaneously via a `FactorGraphModel`, the list has one entry per dataset, with
+    the multipoles of the model of that dataset.
 
     This can be done manually, but this object provides a more concise API.
 

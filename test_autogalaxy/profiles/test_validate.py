@@ -15,6 +15,8 @@ concreteness gate the guards branch on (`autoarray.validate.is_concrete_scalar`)
 rather than by importing JAX into the library unit tests.
 """
 
+from functools import partial
+
 import numpy as np
 import pytest
 
@@ -398,7 +400,170 @@ def test__model_valid__declared_by_every_elliptical_profile_of_a_model():
     )
 
     # `ExternalShear` is not elliptical but inherits the test, which always passes for it.
-    assert len(model.models_with_validity()) == 5
+    # The two galaxies declare the test of their redshift.
+    assert len(model.models_with_validity()) == 7
     assert all(
         bool(cls().__model_valid__()) for cls in (ag.mp.ExternalShear, ag.mp.PointMass)
     )
+
+
+NOT_POSITIVE_FINITE = (np.nan, -np.inf, np.inf, -1.0, -1.0e-300, -0.0, 0.0)
+
+
+class SersicOfLogIndex(ag.lp.Sersic):
+    """A subclass with other parameters than its parent."""
+
+    def __init__(self, centre=(0.0, 0.0), log_index=0.5):
+        super().__init__(centre=centre, sersic_index=10.0**log_index - 1.0)
+
+
+class OwnConstructor(ag.lp.Sersic):
+    """A subclass which does not call the constructor of its parents."""
+
+    def __init__(self, sersic_index=1.0):
+        self.index = sersic_index
+
+
+@pytest.mark.parametrize(
+    "cls, name, values",
+    [
+        *[
+            (cls, "sersic_index", NOT_POSITIVE_FINITE + (1.0e-300, 0.5, 4.0))
+            for cls in (
+                ag.lp.Sersic,
+                ag.lp.SersicCoreSph,
+                ag.lp_linear.SersicSph,
+                ag.lp_snr.Sersic,
+                ag.mp.Sersic,
+                ag.mp.SersicGradientSph,
+                ag.lmp.Sersic,
+                ag.lmp_linear.SersicCore,
+            )
+        ],
+        *[
+            (cls, "scale_radius", NOT_POSITIVE_FINITE + (1.0e-50, 0.5, 30.0))
+            for cls in (
+                ag.mp.NFW,
+                ag.mp.gNFWSph,
+                ag.mp.cNFW,
+                ag.mp.NFWTruncatedSph,
+                ag.mp.KaplinghatCoredNFWSph,
+                ag.mp.YangSIDMSph,
+            )
+        ],
+        # These profiles compute the scale radius from their own parameters.
+        (ag.mp.NFWMCRLudlowSph, "mass_at_200", (np.nan, -1.0e9, 0.0, 1.0e8, 1.0e13)),
+        (ag.mp.cNFWMCRLudlow, "redshift_object", (np.nan, -1.0, 0.0, 0.2, 0.5)),
+        *[
+            (cls, "redshift", (np.nan, -np.inf, np.inf, -1.0e-300, -0.0, 0.0, 0.5))
+            for cls in (ag.Galaxy, ag.MassField)
+        ],
+        (ag.mp.PowerLawMultipole, "slope", (1.5, 2.0, 2.5)),
+        (partial(ag.mp.PowerLawMultipole, m=1), "slope", (1.5, 2.0, 2.5)),
+        (
+            ag.mp.PowerLawMultipoleElliptical,
+            "slope",
+            (np.nan, -np.inf, np.inf, 0.0, 1.0, 1.0 + 1e-15, 2.0, 3.0, 4.0),
+        ),
+        (
+            ag.mp.PowerLawMultipoleElliptical,
+            "einstein_radius",
+            NOT_POSITIVE_FINITE + (1.0e-300, 1.0),
+        ),
+        (SersicOfLogIndex, "log_index", (np.nan, -0.1, 0.0, 0.1, 1.0)),
+        # No limit is declared for these.
+        (OwnConstructor, "sersic_index", (np.nan, -1.0, 1.0)),
+        (ag.lp.Sersic, "effective_radius", (np.nan, -1.0, 1.0)),
+        (ag.mp.PointMass, "einstein_radius", (np.nan, -1.0, 1.0)),
+    ],
+)
+def test__model_valid__jax_rejects_what_the_constructor_rejects(cls, name, values):
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+
+    def is_accepted(value):
+        try:
+            with np.errstate(all="ignore"):
+                instance = cls(**{name: np.float64(value)})
+        except ag.exc.ModelParameterException:
+            return False
+        assert instance.__model_valid__()
+        return True
+
+    accepted = [is_accepted(value) for value in values]
+
+    is_valid = jax.jit(
+        lambda value: jax.numpy.asarray(
+            cls(**{name: value}).__model_valid__(xp=jax.numpy)
+        )
+    )
+    assert [bool(is_valid(value)) for value in values] == accepted
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        ag.lp.Sersic(ell_comps=None),
+        ag.lp.Sersic(ell_comps=(0, 0), sersic_index=1),
+        ag.lp.Sersic(ell_comps=[0.1, 0.2], sersic_index=np.float32(1.0)),
+        ag.lp.Sersic(ell_comps=np.array([0.1, 0.2]), sersic_index=np.array(-1.0)),
+        ag.Galaxy(redshift=None),
+    ],
+)
+def test__model_valid__fixed_values_which_the_constructor_accepts(profile):
+    jnp = pytest.importorskip("jax").numpy
+
+    assert profile.__model_valid__()
+    assert profile.__model_valid__(xp=jnp)
+
+
+def test__jax_fit_rejects_the_draws_which_a_numpy_fit_rejects():
+    """
+    2,000 draws of each limit, from priors which reach the values it rejects.
+    """
+    jax = pytest.importorskip("jax")
+    jax.config.update("jax_enable_x64", True)
+
+    halo = af.Model(ag.mp.NFW, ell_comps=(0.1, 0.0))
+    halo.scale_radius = af.UniformPrior(lower_limit=-2.0, upper_limit=10.0)
+    bulge = af.Model(ag.lp_linear.Sersic, centre=(0.0, 0.0), effective_radius=1.0)
+    bulge.sersic_index = af.GaussianPrior(mean=2.0, sigma=1.5)
+    galaxy = af.Model(ag.Galaxy, redshift=0.5, bulge=bulge, halo=halo)
+    galaxy.redshift = af.UniformPrior(lower_limit=-0.2, upper_limit=1.0)
+
+    models = {
+        "all": af.Collection(galaxies=af.Collection(galaxy=galaxy)),
+        "scale_radius": af.Collection(halo=halo),
+        "sersic_index": af.Collection(bulge=bulge),
+        "redshift": af.Collection(galaxy=af.Model(ag.Galaxy, redshift=galaxy.redshift)),
+    }
+
+    class Analysis(af.Analysis):
+        def log_likelihood_function(self, instance):
+            return 1.0
+
+    rng = np.random.default_rng(1)
+
+    for name, model in models.items():
+        vectors = np.array(
+            [
+                model.vector_from_unit_vector(unit_vector)
+                for unit_vector in rng.uniform(size=(2000, model.prior_count))
+            ]
+        )
+
+        fitness = [
+            Fitness(
+                model=model,
+                analysis=Analysis(use_jax=use_jax),
+                paths=None,
+                fom_is_log_likelihood=True,
+                resample_figure_of_merit=-1.0e99,
+            )
+            for use_jax in (False, True)
+        ]
+        via_numpy = np.array([fitness[0](vector) for vector in vectors])
+        via_jax = np.asarray(jax.jit(jax.vmap(fitness[1].call))(vectors))
+
+        assert 50 < np.sum(via_numpy == -1.0e99) < 1950, name
+        np.testing.assert_array_equal(via_numpy, via_jax, err_msg=name)

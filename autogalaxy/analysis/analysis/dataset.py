@@ -274,11 +274,16 @@ def check_psf_for(dataset, model, name: str = "dataset"):
     names = inversion_class_names_from(model=model)
 
     if names:
+        pixel_scales = dataset.pixel_scales
+        if len(set(pixel_scales)) == 1:
+            pixel_scales = pixel_scales[0]
+
         raise exc.AnalysisException(
             f"The model of the imaging {name} has linear light profiles or a pixelization "
             f"({', '.join(sorted(names))}), which cannot be fitted to imaging without a PSF. Give the dataset a PSF "
             f"(the `psf` input of `Imaging`, or `psf_path` of `Imaging.from_fits`), or use standard light profiles, "
-            f"whose intensity is a free parameter (e.g. `lp.Sersic` instead of `lp_linear.Sersic`)."
+            f"whose intensity is a free parameter (e.g. `lp.Sersic` instead of `lp_linear.Sersic`). To fit without "
+            f"blurring, use `Convolver.no_blur(pixel_scales={pixel_scales})` as the PSF."
         )
 
     logger.info(

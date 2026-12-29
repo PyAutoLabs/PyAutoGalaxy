@@ -401,11 +401,11 @@ class EllProfile(SphProfile):
         raises in `__init__`. It cannot raise under a JAX trace, so there PyAutoFit reads this instead and rejects
         the model, as a NumPy fit does. It is `False` for NaN, as the guard raises for it.
 
-        The two minimums do not change the answer. Without them the compiler merges a product into the sum (a fused
-        multiply-add), whose other rounding gives another answer than NumPy within a few 1e-16 of a magnitude of 1.
+        A profile with another limit extends this method (see `autogalaxy.profiles.validate`).
         """
-        ell_y, ell_x = self.ell_comps
-        return xp.minimum(ell_y * ell_y, 1.0) + xp.minimum(ell_x * ell_x, 1.0) < 1.0
+        return validate.is_valid_ell_comps(
+            ell_comps=getattr(self, "ell_comps", None), xp=xp
+        )
 
     def axis_ratio(self, xp=np) -> float:
         """
