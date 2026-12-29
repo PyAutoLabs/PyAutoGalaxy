@@ -62,9 +62,8 @@ class PowerLawMultipole(MassProfile):
         k_m = \sqrt{{\epsilon_1^{\rm mp}}^2 + {\epsilon_2^{\rm mp}}^2}, \qquad
         \phi_m = \frac{1}{m} \arctan\!\frac{\epsilon_2^{\rm mp}}{\epsilon_1^{\rm mp}}
 
-    The pure deflection-only nature of the perturbation means the convergence
-    integrates to zero over all angular positions; the net mass contribution is
-    therefore zero.
+    The convergence integrates to zero over all angular positions, so the net mass
+    contribution is zero.
 
     The ``m=1, slope=2`` combination is not supported by this power-law
     expression: its denominator vanishes. The isothermal dipole requires a
@@ -245,26 +244,17 @@ class PowerLawMultipole(MassProfile):
             a_r * xp.cos(polar_angle_grid) - a_angle * xp.sin(polar_angle_grid),
         )
 
-    @aa.decorators.to_vector_yx
-    @aa.decorators.transform
-    def deflections_yx_2d_from(
-        self, grid: aa.type.Grid1D2DLike, xp=np, **kwargs
-    ) -> np.ndarray:
-        r"""
-        Calculate the deflection angles on a grid of (y,x) arc-second coordinates.
+    def _polar_terms_from(self, grid: aa.type.Grid1D2DLike, xp=np) -> Tuple:
+        """
+        The terms which the deflection angles and the potential share, for a grid in the frame of the profile.
 
-        The polar angle enters only through :math:`\cos\phi`, :math:`\sin\phi` and
-        :math:`e^{i m \phi} = ((x + i y) / r)^m`, which are formed directly from the Cartesian coordinates
-        rather than through ``arctan2``. The deflection scales as :math:`r^{2 - \gamma}` with a direction-dependent
-        amplitude, so at the centre it tends to a direction-dependent limit (``slope = 2``), diverges or goes to 0;
-        by convention it is 0 at exactly the centre (PyAutoGalaxy#769). The radius is replaced by 1 there before
-        the square root and the power, and the deflection selected afterwards (a double-`where`), so value and JAX
-        gradient are finite at the centre.
+        The radius is replaced by 1 at exactly the centre, where the caller selects the value (see
+        `deflections_yx_2d_from`).
 
-        Parameters
-        ----------
-        grid
-            The grid of (y,x) arc-second coordinates the deflection angles are computed on.
+        Returns
+        -------
+        cos(phi), sin(phi), cos(m (phi - angle_m)), sin(m (phi - angle_m)), the radial term of the deflection
+        angles, the radius and whether each coordinate is exactly the centre.
         """
         y = grid.array[:, 0]
         x = grid.array[:, 1]
@@ -295,6 +285,41 @@ class PowerLawMultipole(MassProfile):
             * radius_safe ** (2.0 - self.slope)
             / (self.m**2.0 - (3.0 - self.slope) ** 2.0)
             * k_m
+        )
+
+        return (
+            cos_phi,
+            sin_phi,
+            cos_m_delta,
+            sin_m_delta,
+            radial_term,
+            radius_safe,
+            is_centre,
+        )
+
+    @aa.decorators.to_vector_yx
+    @aa.decorators.transform
+    def deflections_yx_2d_from(
+        self, grid: aa.type.Grid1D2DLike, xp=np, **kwargs
+    ) -> np.ndarray:
+        r"""
+        Calculate the deflection angles on a grid of (y,x) arc-second coordinates.
+
+        The polar angle enters only through :math:`\cos\phi`, :math:`\sin\phi` and
+        :math:`e^{i m \phi} = ((x + i y) / r)^m`, which are formed directly from the Cartesian coordinates
+        rather than through ``arctan2``. The deflection scales as :math:`r^{2 - \gamma}` with a direction-dependent
+        amplitude, so at the centre it tends to a direction-dependent limit (``slope = 2``), diverges or goes to 0;
+        by convention it is 0 at exactly the centre (PyAutoGalaxy#769). The radius is replaced by 1 there before
+        the square root and the power, and the deflection selected afterwards (a double-`where`), so value and JAX
+        gradient are finite at the centre.
+
+        Parameters
+        ----------
+        grid
+            The grid of (y,x) arc-second coordinates the deflection angles are computed on.
+        """
+        cos_phi, sin_phi, cos_m_delta, sin_m_delta, radial_term, _, is_centre = (
+            self._polar_terms_from(grid=grid, xp=xp)
         )
 
         a_r = -(3.0 - self.slope) * radial_term * cos_m_delta
@@ -350,15 +375,23 @@ class PowerLawMultipole(MassProfile):
         return xp.zeros_like(radii)
 
     @aa.decorators.to_array
+    @aa.decorators.transform
     def potential_2d_from(
         self, grid: aa.type.Grid2DLike, xp=np, **kwargs
     ) -> np.ndarray:
-        """
-        Calculate the potential on a grid of (y,x) arc-second coordinates.
+        r"""
+        Calculate the potential on a grid of (y,x) arc-second coordinates, which is 0 at exactly the centre.
+
+        The potential is :math:`\psi(r, \phi) = r^{3 - \gamma} F(\phi)`, so it follows from the radial deflection
+        angle as :math:`\psi = r \, \alpha_r / (3 - \gamma)`.
 
         Parameters
         ----------
         grid
-            The grid of (y,x) arc-second coordinates the deflection angles are computed on.
+            The grid of (y,x) arc-second coordinates the potential is computed on.
         """
-        return xp.zeros(shape=grid.shape[0])
+        _, _, cos_m_delta, _, radial_term, radius, is_centre = self._polar_terms_from(
+            grid=grid, xp=xp
+        )
+
+        return xp.where(is_centre, 0.0, -radius * radial_term * cos_m_delta)
