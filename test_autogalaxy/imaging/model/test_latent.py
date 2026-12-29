@@ -186,3 +186,59 @@ def test_analysis_imaging_declares_latent_galaxy_and_keys_read_config():
     keys = ag.AnalysisImaging.Latent.keys(analysis)
     assert keys == ["total_galaxy_0_flux", "total_galaxy_0_flux_mujy"]
     assert set(keys).issubset(LATENT_FUNCTIONS.keys())
+
+
+@pytest.mark.parametrize("use_jax", [False, True])
+def test_latent_samples_of_a_model_with_an_assertion(masked_imaging_7x7, use_jax):
+    """
+    The latents of every sample are computed: under JAX a check of the assertion
+    raises for all of them, and on NumPy for those which break it.
+    """
+    if use_jax:
+        pytest.importorskip("jax")
+
+    model = af.Collection(
+        galaxies=af.Collection(
+            galaxy=af.Model(
+                ag.Galaxy,
+                redshift=0.5,
+                bulge=ag.lp.ExponentialSph,
+            )
+        )
+    )
+    bulge = model.galaxies.galaxy.bulge
+    bulge.centre = (0.0, 0.0)
+    model.add_assertion(bulge.intensity > bulge.effective_radius)
+
+    # The last one breaks the assertion, so a search gives it no weight.
+    vectors = [[2.0, 1.0], [3.0, 1.0], [1.0, 2.0]]
+
+    samples = af.SamplesPDF(
+        model=model,
+        sample_list=af.Sample.from_lists(
+            model=model,
+            parameter_lists=vectors,
+            log_likelihood_list=[1.0, 1.0, -1.0e99],
+            log_prior_list=[0.0, 0.0, 0.0],
+            weight_list=[0.5, 0.5, 0.0],
+        ),
+    )
+
+    analysis = ag.AnalysisImaging(dataset=masked_imaging_7x7, use_jax=use_jax)
+    latent_samples = analysis.compute_latent_samples(samples)
+
+    fluxes = [
+        sample.kwargs[("total_galaxy_0_flux",)] for sample in latent_samples.sample_list
+    ]
+    expected = [
+        float(
+            total_galaxy_0_flux(
+                fit=analysis.fit_from(
+                    instance=model.instance_from_vector(vector, ignore_assertions=True)
+                )
+            )
+        )
+        for vector in vectors
+    ]
+
+    assert fluxes == pytest.approx(expected, rel=1.0e-5)

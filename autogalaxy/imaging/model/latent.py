@@ -163,6 +163,27 @@ def latent_keys_enabled(yaml_config: Optional[Dict[str, bool]] = None) -> List[s
     return enabled
 
 
+def latent_instance_from(model, parameters, xp=np):
+    """
+    Build the model instance a latent function is evaluated on, on either backend.
+
+    The model's assertions are not checked. They have done their work when the search rejected the samples that break
+    one, and here they would only lose latent output:
+
+    - Under JAX the check applies a Python ``not`` to a traced boolean, which raises ``TracerBoolConversionError``.
+      The latent engine turns a raise into a NaN row, for **every** sample, so a model with any assertion (e.g. an
+      ordered two-basis MGE) wrote no latent output at all (PyAutoFit#1583).
+    - On NumPy a sample that breaks an assertion (a rejected one, of zero weight) raises ``af.exc.FitException``, so
+      it was left out of the latent samples with a warning, but not under JAX.
+
+    ``xp`` is threaded through so that the instance is built on the backend of the latents.
+
+    Subclasses of ``LatentGalaxy`` and PyAutoLens's ``LatentLens`` that build their own instance (rather than
+    composing ``variables``) must go through this helper.
+    """
+    return model.instance_from_vector(vector=parameters, ignore_assertions=True, xp=xp)
+
+
 class LatentGalaxy(af.Latent):
     """
     Latent-variable catalogue for galaxy imaging fits, declared on
@@ -191,7 +212,7 @@ class LatentGalaxy(af.Latent):
         if not keys:
             raise NotImplementedError
         xp = analysis._xp
-        instance = model.instance_from_vector(vector=parameters)
+        instance = latent_instance_from(model=model, parameters=parameters, xp=xp)
         fit = analysis.fit_from(instance=instance)
         magzero = analysis.kwargs.get("magzero", None)
         context = {"fit": fit, "magzero": magzero, "xp": xp}
