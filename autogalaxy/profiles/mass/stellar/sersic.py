@@ -247,6 +247,15 @@ class AbstractSersic(MassProfile, MassProfileCSE, StellarProfile):
         validate.validate_sersic_index(sersic_index=sersic_index)
         self.sersic_index = sersic_index
 
+    def __model_valid__(self, xp=np):
+        """
+        Whether the `sersic_index` is also one which the constructor accepts (see `EllProfile.__model_valid__`).
+        """
+        return xp.logical_and(
+            super().__model_valid__(xp=xp),
+            validate.is_valid_sersic_index(getattr(self, "sersic_index", None), xp=xp),
+        )
+
     def convergence_amplitude(self):
         r"""
         The amplitude multiplying the unit Sersic function in this profile's convergence,

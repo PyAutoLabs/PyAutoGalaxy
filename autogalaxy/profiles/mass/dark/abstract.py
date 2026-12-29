@@ -236,6 +236,15 @@ class AbstractgNFW(MassProfile, DarkProfile):
         self.scale_radius = scale_radius
         self.inner_slope = inner_slope
 
+    def __model_valid__(self, xp=np):
+        """
+        Whether the `scale_radius` is also one which the constructor accepts (see `EllProfile.__model_valid__`).
+        """
+        return xp.logical_and(
+            super().__model_valid__(xp=xp),
+            validate.is_valid_scale_radius(getattr(self, "scale_radius", None), xp=xp),
+        )
+
     @aa.over_sample
     @aa.decorators.to_array
     @aa.decorators.transform

@@ -149,6 +149,18 @@ class PowerLawMultipole(MassProfile):
 
         self.multipole_comps = multipole_comps
 
+    def __model_valid__(self, xp=np):
+        """
+        Whether the constructor also accepts the `slope`, which cannot be 2 for m = 1 (see
+        `EllProfile.__model_valid__`).
+        """
+        is_valid = super().__model_valid__(xp=xp)
+
+        if getattr(self, "m", None) != 1:
+            return is_valid
+
+        return xp.logical_and(is_valid, getattr(self, "slope", None) != 2.0)
+
     def k_m_and_angle_m_from(self, xp=np) -> Tuple[float, float]:
         """
         Return the multipole normalization ``k_m`` and orientation angle ``angle_m``.
