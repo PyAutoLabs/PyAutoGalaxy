@@ -154,6 +154,45 @@ def test__jax_grad_of_image__sersic_multipole__centre_on_pixel_centre__is_finite
     assert np.all(gradient[:2] != 0.0)
 
 
+@pytest.mark.parametrize("name", PROFILES)
+def test__jax_hessian_of_image__centre_on_pixel_centre__is_not_a_finite_wrong_number(
+    name,
+):
+    """
+    The second derivative cannot be computed through the radius at the centre. It must be NaN there, because a finite
+    value would miss the curvature of the central pixel without a sign of it. One pixel away from the centre it is
+    right.
+    """
+    import jax
+    import jax.numpy as jnp
+
+    cls, kwargs = PROFILES[name]
+    grid, centre = grid_with_pixel_on_centre()
+
+    def total(vector):
+        profile = cls(**{**kwargs, "centre": (vector[0], vector[1])})
+        return jnp.sum(profile.image_2d_from(grid=grid, xp=jnp).array ** 2)
+
+    with jax.enable_x64(True):
+        for hessian in (jax.hessian(total), jax.jit(jax.jacrev(jax.grad(total)))):
+            assert np.all(np.isnan(np.diag(hessian(jnp.array(centre)))))
+
+        off_centre = np.array(centre) + np.array([0.03, 0.02])
+        hessian = np.asarray(jax.hessian(total)(jnp.array(off_centre)))
+
+        finite_difference = np.array(
+            [
+                finite_difference_from(
+                    lambda vector: float(jax.grad(total)(jnp.array(vector))[i]),
+                    off_centre,
+                )
+                for i in range(2)
+            ]
+        )
+
+    assert hessian == pytest.approx(finite_difference, rel=1.0e-4, abs=1.0e-6)
+
+
 @pytest.mark.parametrize("over_sample_size", [1, 3])
 def test__jax_grad_of_operated_mapping_matrix__centre_on_pixel_centre__matches_finite_difference(
     over_sample_size, psf_3x3

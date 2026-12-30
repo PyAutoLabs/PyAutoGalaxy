@@ -217,16 +217,16 @@ class SphProfile(GeometryProfile):
     @staticmethod
     def _radii_from_squared(radii_squared, xp=np):
         """
-        The square root of the squared radii, whose JAX gradient is zero and not NaN at the profile centre.
+        The square root of the squared radii, whose first JAX derivative is zero and not NaN at the profile centre.
 
         The derivative of ``sqrt`` is infinite at zero, and the chain rule multiplies it by the zero derivative of
-        the square, which gives NaN. As in ``_safe_radial_grid_from`` the square root is evaluated on a safe input
-        first and its value selected after (a double-``where``), so no infinite derivative is ever evaluated.
+        the square, which gives NaN. The derivative is therefore written out, with a value of zero at the centre. The
+        value is the square root itself for both NumPy and JAX.
 
-        NumPy has no gradient, so it uses the square root directly.
-
-        Only the first derivative is right at the centre. The second derivative with respect to the centre, for
-        example from ``jax.hessian``, misses the curvature of a coordinate which is exactly there.
+        Second derivatives with respect to the centre, for example from ``jax.hessian``, are NaN if a coordinate is
+        exactly there. They cannot be computed through the radius, and a constant as the derivative at the centre
+        would give a finite number which misses the curvature of that coordinate. The derivative there is therefore
+        the square root, which is zero but whose own derivative is not finite.
 
         Parameters
         ----------
@@ -236,10 +236,25 @@ class SphProfile(GeometryProfile):
         if xp is np:
             return np.sqrt(radii_squared)
 
-        is_centre = radii_squared == 0.0
-        return xp.where(
-            is_centre, 0.0, xp.sqrt(xp.where(is_centre, 1.0, radii_squared))
-        )
+        import jax
+
+        @jax.custom_jvp
+        def radii_from(squared):
+            return xp.sqrt(squared)
+
+        @radii_from.defjvp
+        def radii_jvp_from(primals, tangents):
+            (squared,), (squared_dot,) = primals, tangents
+
+            is_centre = squared == 0.0
+            derivative = xp.where(
+                is_centre,
+                xp.sqrt(xp.where(is_centre, squared, 1.0)),
+                0.5 / xp.sqrt(xp.where(is_centre, 1.0, squared)),
+            )
+            return radii_from(squared), derivative * squared_dot
+
+        return radii_from(radii_squared)
 
     def _safe_radial_grid_from(self, grid: aa.type.Grid2DLike, xp=np):
         """
