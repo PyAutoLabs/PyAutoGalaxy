@@ -1,10 +1,12 @@
 import numpy as np
 import pytest
 
+import autofit as af
 import autoarray as aa
 import autogalaxy as ag
 
 from autogalaxy.profiles.light.linear import LightProfileLinear
+from autogalaxy.profiles.light.linear import abstract as linear_abstract
 from autogalaxy.profiles.light.linear import (
     LightProfileLinearObjFuncList,
 )
@@ -209,14 +211,106 @@ def test__lp_instance_from__linear_operated_profile__returns_operated_profile(na
             assert getattr(lp_solved, parameter) == getattr(lp_linear, parameter)
 
 
-def test__standard_lp_parent__operated_profile_without_operated_counterpart__raises():
-    class ExponentialOperated(
-        ag.lp_linear.Exponential, ag.lp_operated.LightProfileOperated
-    ):
+class ExponentialOperated(ag.lp_linear.Exponential, ag.lp_operated.LightProfileOperated):
+    """
+    An operated linear light profile of a user, which has no counterpart in `lp_operated`.
+    """
+
+
+@pytest.fixture(name="blurred_twice_messages")
+def make_blurred_twice_messages(monkeypatch, caplog):
+    """
+    The logged messages that a solved light profile is convolved twice, which are otherwise logged once per process.
+    """
+    monkeypatch.setattr(linear_abstract, "_NO_OPERATED_COUNTERPART_WARNED", set())
+    caplog.set_level("WARNING", logger=linear_abstract.__name__)
+
+    return lambda: [
+        record.getMessage()
+        for record in caplog.records
+        if "convolved with the PSF twice" in record.getMessage()
+    ]
+
+
+def test__standard_lp_parent__operated_profile_without_counterpart__standard_profile_and_warning(
+    blurred_twice_messages,
+):
+    for _ in range(2):
+        assert ExponentialOperated().standard_lp_parent is ag.lp.Exponential
+
+    (message,) = blurred_twice_messages()
+
+    assert "set `standard_lp_parent` on ExponentialOperated" in message
+
+
+def test__standard_lp_parent__counterpart_has_same_name_but_is_another_profile__not_used(
+    blurred_twice_messages,
+):
+    """
+    `lp_operated.Gaussian` does not derive from this `Gaussian`, so it does not describe the same light.
+    """
+    standard = type("Gaussian", (ag.lp.Exponential,), {})
+    linear = type("Gaussian", (standard, LightProfileLinear), {})
+    linear_operated = type(
+        "Gaussian", (linear, ag.lp_operated.LightProfileOperated), {}
+    )
+
+    assert linear_operated().standard_lp_parent is standard
+    assert len(blurred_twice_messages()) == 1
+
+
+def test__standard_lp_parent__operated_profile_which_defines_it__used_without_warning(
+    blurred_twice_messages,
+):
+    """
+    The remedy which the warning names.
+    """
+
+    class SolvedOperated(ag.lp.Exponential, ag.lp_operated.LightProfileOperated):
         pass
 
-    with pytest.raises(ag.exc.ProfileException):
-        ExponentialOperated().standard_lp_parent
+    class LinearOperated(ExponentialOperated):
+        standard_lp_parent = SolvedOperated
+
+    lp_linear = LinearOperated(effective_radius=0.8)
+
+    lp_solved = lp_linear.lp_instance_from(
+        linear_light_profile_intensity_dict={lp_linear: 3.0}
+    )
+
+    assert not blurred_twice_messages()
+    assert type(lp_solved) is SolvedOperated
+    assert lp_solved.intensity == 3.0
+    assert lp_solved.effective_radius == 0.8
+
+
+def test__standard_lp_parent__subclass_of_linear_operated_profile__returns_operated_profile():
+    class CustomGaussian(ag.lp_linear_operated.Gaussian):
+        pass
+
+    assert CustomGaussian().standard_lp_parent is ag.lp_operated.Gaussian
+
+
+def test__visualize__operated_profile_without_counterpart__does_not_stop_the_fit(
+    masked_imaging_7x7, tmp_path, blurred_twice_messages
+):
+    """
+    A search visualizes the solved galaxies while it runs, so an exception there would stop it.
+    """
+    analysis = ag.AnalysisImaging(dataset=masked_imaging_7x7, use_jax=False)
+    instance = af.ModelInstance(
+        {
+            "galaxies": af.ModelInstance(
+                {"galaxy": ag.Galaxy(redshift=0.5, light=ExponentialOperated())}
+            )
+        }
+    )
+    paths = af.DirectoryPaths(name="custom_operated", path_prefix=str(tmp_path))
+
+    analysis.visualize(paths=paths, instance=instance, during_analysis=True)
+
+    # It is logged although the fit switches off `warnings.warn`.
+    assert len(blurred_twice_messages()) == 1
 
 
 def test__point_source_lp_instance_from__returns_standard_point_source():

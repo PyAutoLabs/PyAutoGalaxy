@@ -16,6 +16,8 @@ intensities to be penalized by a smoothness prior.
 import functools
 import inspect
 import itertools
+import logging
+
 import numpy as np
 from typing import Dict, List, Optional
 
@@ -29,6 +31,36 @@ from autogalaxy.profiles.light.operated.abstract import (
 from autogalaxy.profiles.light.abstract import LightProfile
 
 from autogalaxy import exc
+
+logger = logging.getLogger(__name__)
+
+# The operated linear light profile classes whose lack of an operated counterpart is already logged in this process.
+_NO_OPERATED_COUNTERPART_WARNED: set = set()
+
+
+def _no_operated_counterpart_warn(linear_cls, standard_cls):
+    """
+    Warn, once per process for each class, that a solved operated linear light profile is converted to a light profile
+    which is not operated.
+
+    A search visualizes the solved light profiles while it runs, so an exception would stop it. The message is logged
+    because a fit switches off the messages of `warnings.warn`.
+    """
+    if linear_cls in _NO_OPERATED_COUNTERPART_WARNED:
+        return
+
+    logger.warning(
+        "The linear light profile %s is a LightProfileOperated, but `lp_operated` has no counterpart of %s. With its "
+        "solved intensity it is converted to %s, which is not operated, so images of the solved light profile are "
+        "convolved with the PSF twice. The fit itself is not affected. To correct the images, set "
+        "`standard_lp_parent` on %s to a class which inherits from %s and `lp_operated.LightProfileOperated`.",
+        linear_cls.__name__,
+        standard_cls.__name__,
+        standard_cls.__name__,
+        linear_cls.__name__,
+        standard_cls.__name__,
+    )
+    _NO_OPERATED_COUNTERPART_WARNED.add(linear_cls)
 
 
 @functools.lru_cache(maxsize=1)
@@ -126,7 +158,9 @@ class LightProfileLinear(LightProfile):
         a linear light profile and a mass profile rather than that class.
 
         A linear operated light profile maps to the operated light profile of the same name (for example
-        `lp_linear_operated.Gaussian` -> `lp_operated.Gaussian`), whose image already includes the PSF.
+        `lp_linear_operated.Gaussian` -> `lp_operated.Gaussian`), whose image already includes the PSF. A custom
+        profile without such a counterpart maps to its standard light profile with a warning, unless its class sets
+        `standard_lp_parent` itself.
 
         Returns
         -------
@@ -157,15 +191,15 @@ class LightProfileLinear(LightProfile):
         # The standard profile is not an operated one, so its image would be convolved with the PSF a second time.
         from autogalaxy.profiles.light import operated as lp_operated
 
-        try:
-            return getattr(lp_operated, cls.__name__)
-        except AttributeError:
-            raise exc.ProfileException(
-                f"""
-                The linear light profile {self.__class__.__name__} is a LightProfileOperated, but there is no operated
-                light profile `lp_operated.{cls.__name__}` which it can be converted to.
-                """
-            )
+        operated_cls = getattr(lp_operated, cls.__name__, None)
+
+        # A class of the same name which does not derive from the standard profile describes other light.
+        if operated_cls is not None and issubclass(operated_cls, cls):
+            return operated_cls
+
+        _no_operated_counterpart_warn(linear_cls=type(self), standard_cls=cls)
+
+        return cls
 
     def parameters_dict_from(self, intensity: float) -> Dict[str, float]:
         """
