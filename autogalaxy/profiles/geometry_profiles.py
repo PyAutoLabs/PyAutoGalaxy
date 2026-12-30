@@ -214,6 +214,33 @@ class SphProfile(GeometryProfile):
 
         return xp.multiply(radius[:, None], xp.vstack((sin_theta, cos_theta)).T)
 
+    @staticmethod
+    def _radii_from_squared(radii_squared, xp=np):
+        """
+        The square root of the squared radii, whose JAX gradient is zero and not NaN at the profile centre.
+
+        The derivative of ``sqrt`` is infinite at zero, and the chain rule multiplies it by the zero derivative of
+        the square, which gives NaN. As in ``_safe_radial_grid_from`` the square root is evaluated on a safe input
+        first and its value selected after (a double-``where``), so no infinite derivative is ever evaluated.
+
+        NumPy has no gradient, so it uses the square root directly.
+
+        Only the first derivative is right at the centre. The second derivative with respect to the centre, for
+        example from ``jax.hessian``, misses the curvature of a coordinate which is exactly there.
+
+        Parameters
+        ----------
+        radii_squared
+            The square of the radius of every coordinate, which is exactly zero at the profile centre.
+        """
+        if xp is np:
+            return np.sqrt(radii_squared)
+
+        is_centre = radii_squared == 0.0
+        return xp.where(
+            is_centre, 0.0, xp.sqrt(xp.where(is_centre, 1.0, radii_squared))
+        )
+
     def _safe_radial_grid_from(self, grid: aa.type.Grid2DLike, xp=np):
         """
         Return the radial distance of each (y,x) coordinate from the profile centre twice: as the
@@ -498,11 +525,12 @@ class EllProfile(SphProfile):
         grid
             The (y, x) coordinates in the reference frame of the elliptical profile.
         """
-        return xp.sqrt(
+        return self._radii_from_squared(
             xp.add(
                 xp.square(grid.array[:, 1]),
                 xp.square(xp.divide(grid.array[:, 0], self.axis_ratio(xp))),
-            )
+            ),
+            xp=xp,
         )
 
     @aa.decorators.to_array
