@@ -97,6 +97,56 @@ def test__fermat_potential_from():
     )
 
 
+class _Tracer:
+    """The part of a PyAutoLens ``Tracer`` which ``LensCalc`` uses, without multi-plane ray-tracing."""
+
+    def __init__(self, planes):
+        self.planes = planes
+
+    def deflections_yx_2d_from(self, grid, xp=np):
+        return self.planes[0].deflections_yx_2d_from(grid=grid, xp=xp)
+
+    def deflections_between_planes_from(self, grid, xp=np, plane_i=0, plane_j=-1):
+        return self.deflections_yx_2d_from(grid=grid, xp=xp)
+
+    def potential_2d_from(self, grid, xp=np):
+        return sum(plane.potential_2d_from(grid=grid, xp=xp) for plane in self.planes)
+
+
+def test__fermat_potential_from__tracer__only_if_the_deflections_have_a_potential():
+    grid = ag.Grid2DIrregular([(0.7, 0.5), (1.0, 1.0)])
+
+    planes = [
+        ag.Galaxies([ag.Galaxy(redshift=z, mass=ag.mp.IsothermalSph((0.0, 0.0), z))])
+        for z in (0.5, 1.0, 2.0)
+    ]
+    expected = LensCalc.from_mass_obj(planes[0]).fermat_potential_from(grid=grid)
+
+    def lens_calcs_from(tracer):
+        return (
+            LensCalc.from_tracer(tracer),
+            LensCalc.from_tracer(tracer, plane_j=1),
+            LensCalc.from_tracer(tracer, use_multi_plane=False),
+            LensCalc.from_mass_obj(tracer),
+        )
+
+    # The mass of the second plane does not deflect light on its way to it.
+    for lens_calc in lens_calcs_from(_Tracer(planes=planes[:2])):
+        assert lens_calc.fermat_potential_from(grid=grid) == pytest.approx(
+            np.array(expected), rel=1.0e-12
+        )
+
+    refused = [
+        *lens_calcs_from(_Tracer(planes=planes)),
+        LensCalc.from_tracer(_Tracer(planes=planes[:2]), plane_j=0),
+        LensCalc.from_tracer(_Tracer(planes=planes[:2]), plane_i=1),
+        LensCalc.from_tracer(_Tracer(planes=planes[:1])),
+    ]
+    for lens_calc in refused:
+        with pytest.raises(ValueError, match="Tracer.time_delays_from"):
+            lens_calc.fermat_potential_from(grid=grid)
+
+
 def test__hessian_from__diagonal_grid__correct_values():
     grid = ag.Grid2DIrregular(values=[(0.5, 0.5), (1.0, 1.0)])
 

@@ -61,6 +61,15 @@ class AbstractSersic(LightProfile):
         validate.validate_sersic_index(sersic_index=sersic_index)
         self.sersic_index = sersic_index
 
+    def __model_valid__(self, xp=np):
+        """
+        Whether the `sersic_index` is also one which the constructor accepts (see `EllProfile.__model_valid__`).
+        """
+        return xp.logical_and(
+            super().__model_valid__(xp=xp),
+            validate.is_valid_sersic_index(getattr(self, "sersic_index", None), xp=xp),
+        )
+
     @property
     def elliptical_effective_radius(self) -> float:
         """

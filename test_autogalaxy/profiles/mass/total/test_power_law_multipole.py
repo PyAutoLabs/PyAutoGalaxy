@@ -45,18 +45,75 @@ def test__convergence_2d_from(kwargs, expected, rel):
     assert convergence[0] == pytest.approx(expected, rel)
 
 
-def test__potential_2d_from():
+@pytest.mark.parametrize(
+    "m, slope", [(1, 1.6), (1, 2.3), (3, 2.0), (4, 2.0), (4, 2.2), (4, 1.7)]
+)
+def test__potential_2d_from__its_gradient_is_the_deflections(m, slope):
     mp = ag.mp.PowerLawMultipole(
-        m=4,
+        m=m,
         centre=(0.1, 0.2),
-        einstein_radius=2.0,
+        einstein_radius=1.5,
+        slope=slope,
+        multipole_comps=(0.1, 0.2),
+    )
+
+    points = np.array([[1.0, 0.0], [-0.7, 1.3], [0.4, -2.0], [-1.1, -0.6]])
+    step = 1.0e-5
+
+    def derivative(axis):
+        offset = step * np.eye(2)[axis]
+        upper, lower = (
+            mp.potential_2d_from(grid=ag.Grid2DIrregular(points + sign * offset)).array
+            for sign in (1.0, -1.0)
+        )
+        return (upper - lower) / (2.0 * step)
+
+    gradient = np.stack([derivative(axis=0), derivative(axis=1)], axis=-1)
+    deflections = mp.deflections_yx_2d_from(grid=ag.Grid2DIrregular(points)).array
+
+    assert np.abs(deflections).max() > 1.0e-2
+    np.testing.assert_allclose(gradient, deflections, atol=1.0e-9, rtol=0)
+
+
+@pytest.mark.parametrize("m", [3, 4])
+def test__potential_2d_from__matches_elliptical_multipole_of_a_circle(m):
+    # For m = 1 the deflections of the two profiles differ by a constant, which only moves the source.
+    kwargs = dict(
+        m=m,
+        centre=(0.1, 0.2),
+        einstein_radius=1.5,
         slope=2.2,
         multipole_comps=(0.1, 0.2),
     )
 
-    potential = mp.potential_2d_from(grid=ag.Grid2DIrregular([[1.0, 0.0]]))
+    np.testing.assert_allclose(
+        ag.mp.PowerLawMultipole(**kwargs).potential_2d_from(grid=grid).array,
+        ag.mp.PowerLawMultipoleElliptical(**kwargs).potential_2d_from(grid=grid).array,
+        atol=1.0e-10,
+        rtol=0,
+    )
 
-    assert potential[0] == pytest.approx(0.0, 1e-3)
+
+def test__potential_2d_from__is_zero_at_the_centre_with_a_finite_gradient():
+    jax = pytest.importorskip("jax")
+    import jax.numpy as jnp
+
+    def potential(centre_x, xp):
+        mp = ag.mp.PowerLawMultipole(
+            m=4, centre=(0.1, centre_x), slope=2.2, multipole_comps=(0.1, 0.2)
+        )
+        points = ag.Grid2DIrregular([(0.1, 0.2), (1.0, 0.0)])
+        return mp.potential_2d_from(grid=points, xp=xp).array
+
+    expected = potential(0.2, xp=np)
+
+    assert expected[0] == 0.0
+    assert expected[1] != 0.0
+    np.testing.assert_allclose(
+        jax.jit(lambda x: potential(x, xp=jnp))(0.2), expected, atol=1.0e-12, rtol=0
+    )
+    assert np.isfinite(jax.jacfwd(lambda x: potential(x, xp=jnp))(0.2)).all()
+
 
 
 def test__convergence_func__returns_zero_monopole():

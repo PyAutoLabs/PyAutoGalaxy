@@ -63,32 +63,25 @@ def subplot_adapt_images(
     _save_subplot(fig, output_path, "adapt_images", output_format)
 
 
-def fits_adapt_images(adapt_images, output_path) -> None:
-    """Write FITS files for the adapt images and image-plane mesh grids.
+def adapt_images_hdu_list_dict_from(adapt_images) -> dict:
+    """
+    The FITS HDU lists from which the aggregator rebuilds adapt images (``agg_util.adapt_images_from``), by the name
+    it loads them with:
 
-    Writes up to two FITS files into *output_path*:
-
-    * ``adapt_images.fits`` — one HDU per galaxy adapt image, plus a
-      ``mask`` extension, written when
+    * ``adapt_images`` — one HDU per galaxy adapt image, plus a ``mask`` extension, if
       ``adapt_images.galaxy_name_image_dict`` is not ``None``.
-    * ``adapt_image_plane_mesh_grids.fits`` — one HDU per galaxy
-      image-plane mesh grid, written when
-      ``adapt_images.galaxy_name_image_plane_mesh_grid_dict`` is not
-      ``None``.
+    * ``adapt_image_plane_mesh_grids`` — one HDU per galaxy image-plane mesh grid, if
+      ``adapt_images.galaxy_name_image_plane_mesh_grid_dict`` is not ``None``.
 
     Parameters
     ----------
     adapt_images : AdaptImages
-        The adapt images container holding per-galaxy image and mesh-grid
-        dictionaries.
-    output_path : str or Path
-        Directory in which to write the FITS files.
+        The adapt images container holding per-galaxy image and mesh-grid dictionaries.
     """
     import numpy as np
-    from pathlib import Path
     from autonerves.fitsable import hdu_list_for_output_from
 
-    output_path = Path(output_path)
+    hdu_list_dict = {}
 
     if adapt_images.galaxy_name_image_dict is not None:
         from autoarray.structures.arrays.orientation import (
@@ -122,7 +115,7 @@ def fits_adapt_images(adapt_images, output_path) -> None:
                 for name in adapt_images.galaxy_name_image_dict
             ],
         )
-        hdu_list.writeto(output_path / "adapt_images.fits", overwrite=True)
+        hdu_list_dict["adapt_images"] = hdu_list
 
     if adapt_images.galaxy_name_image_plane_mesh_grid_dict is not None:
         mesh_grid_list = [
@@ -133,4 +126,35 @@ def fits_adapt_images(adapt_images, output_path) -> None:
             values_list=[np.array([1])] + mesh_grid_list,
             ext_name_list=[""] + list(adapt_images.galaxy_name_image_plane_mesh_grid_dict.keys()),
         )
-        hdu_list.writeto(output_path / "adapt_image_plane_mesh_grids.fits", overwrite=True)
+        hdu_list_dict["adapt_image_plane_mesh_grids"] = hdu_list
+
+    return hdu_list_dict
+
+
+def fits_adapt_images(adapt_images, output_path) -> None:
+    """Write FITS files for the adapt images and image-plane mesh grids.
+
+    Writes up to two FITS files into *output_path*:
+
+    * ``adapt_images.fits`` — one HDU per galaxy adapt image, plus a
+      ``mask`` extension, written when
+      ``adapt_images.galaxy_name_image_dict`` is not ``None``.
+    * ``adapt_image_plane_mesh_grids.fits`` — one HDU per galaxy
+      image-plane mesh grid, written when
+      ``adapt_images.galaxy_name_image_plane_mesh_grid_dict`` is not
+      ``None``.
+
+    Parameters
+    ----------
+    adapt_images : AdaptImages
+        The adapt images container holding per-galaxy image and mesh-grid
+        dictionaries.
+    output_path : str or Path
+        Directory in which to write the FITS files.
+    """
+    from pathlib import Path
+
+    output_path = Path(output_path)
+
+    for name, hdu_list in adapt_images_hdu_list_dict_from(adapt_images).items():
+        hdu_list.writeto(output_path / f"{name}.fits", overwrite=True)

@@ -25,6 +25,7 @@ from autogalaxy.analysis.analysis.dataset import (
     AnalysisDataset,
     dataset_sky_frame_list_from,
 )
+from autogalaxy.analysis.exceptions import FAILED_FIT_EXCEPTIONS, raise_fit_exception
 from autogalaxy.imaging.model.latent import LatentGalaxy
 from autogalaxy.imaging.model.result import ResultImaging
 from autogalaxy.imaging.model.visualizer import VisualizerImaging
@@ -144,7 +145,13 @@ class AnalysisImaging(AnalysisDataset):
         float
             The log likelihood indicating how well this model instance fitted the imaging data.
         """
-        return self.fit_from(instance=instance).figure_of_merit
+        if self._use_jax:
+            return self.fit_from(instance=instance).figure_of_merit
+
+        try:
+            return self.fit_from(instance=instance).figure_of_merit
+        except FAILED_FIT_EXCEPTIONS as e:
+            raise_fit_exception(e)
 
     def fit_from(self, instance: af.ModelInstance) -> FitImaging:
         """

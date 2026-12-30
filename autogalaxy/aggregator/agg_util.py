@@ -39,6 +39,27 @@ from autogalaxy.analysis.adapt_images.adapt_images import AdaptImages
 logger = logging.getLogger(__name__)
 
 
+def _is_instance_of_analysis(instance) -> bool:
+    """
+    Whether an entry of the instance of a ``FactorGraphModel`` is that of an analysis, which has a dataset, as
+    opposed to that of a factor which only relates parameters:
+
+    - a ``HierarchicalFactor`` gives one entry per drawn variable, with the distribution and the variable;
+    - a factor with a closed form (e.g. ``LinearGaussianFactor``) gives one entry with parameter values only.
+    """
+    if not isinstance(instance, af.ModelInstance):
+        return True
+
+    items = instance.child_items
+
+    if set(items) == {"distribution_model", "drawn_prior"}:
+        return False
+
+    return not items or not all(
+        isinstance(value, (int, float)) for value in items.values()
+    )
+
+
 def instance_list_from(
     fit: af.Fit, instance: Optional[af.ModelInstance] = None
 ) -> List[af.ModelInstance]:
@@ -51,12 +72,14 @@ def instance_list_from(
     - A single `Analysis` object was fitted, in which case the instance is a single object and converted to a list.
 
     - Multiple `Analysis` objects were fitted via a `FactorGraphModel`, in which case the instance is a list of
-    objects and all but the last object (which is the overall `FactorGraphModel` are returned.
+    objects and those of an `Analysis` are returned. The last object (which is the overall `FactorGraphModel`) and
+    those of factors without a dataset (e.g. a `HierarchicalFactor`) are left out.
 
     - A single instance is manually input, in which case it is converted to a list.
 
     - Multiple `Analysis` objects were fitted via a `FactorGraphModel`, in which case the instance is a list of
-    objects and all but the last object (which is the overall `FactorGraphModel` are returned.
+    objects and those of an `Analysis` are returned. The last object (which is the overall `FactorGraphModel`) and
+    those of factors without a dataset (e.g. a `HierarchicalFactor`) are left out.
 
     Parameters
     ----------
@@ -75,14 +98,13 @@ def instance_list_from(
     if instance is None:
         if len(fit.children) == 0:
             return [fit.instance]
-        return fit.instance[
-            0:-1
-        ]  # [0:-1] excludes the last instance, which is the `FactorGraphModel` object itself.
+        entries = fit.instance[0:-1]
+    elif isinstance(list(instance.child_items.values())[-1], af.FactorGraphModel):
+        entries = list(instance.child_items.values())[0:-1]
+    else:
+        return [instance]
 
-    if isinstance(list(instance.child_items.values())[-1], af.FactorGraphModel):
-        return list(instance.child_items.values())[0:-1]
-
-    return [instance]
+    return [entry for entry in entries if _is_instance_of_analysis(entry)]
 
 
 def mask_header_from(fit, name="dataset"):
@@ -153,16 +175,22 @@ def check_sky_frames_of_fit(fit, dataset_list, adapt_images_list):
     - each set of adapt images (and every image's mask) must be in its dataset's frame
       (``check_adapt_images_sky_frame_for``), as checked before the fit.
 
-    A default fit (untagged, every frame ``"unknown"``) always passes.
+    A default fit (untagged, every frame ``"unknown"``) always passes. The tag of a model
+    (``regularized_light_tag_from``) says nothing about the dataset, so it is ignored.
     """
     from autogalaxy import exc
     from autogalaxy.analysis.analysis.dataset import (
+        REGULARIZED_LIGHT_TAG,
         check_adapt_images_sky_frame_for,
         sky_frame_identifier_tag_from,
         sky_frame_tag_from,
     )
 
     recorded = recorded_analysis_tag_from(fit)
+
+    if recorded is not None:
+        tags = [tag for tag in recorded.split(",") if tag != REGULARIZED_LIGHT_TAG]
+        recorded = ",".join(tags) or None
 
     for dataset, adapt_images in zip(dataset_list, adapt_images_list):
         rebuilt = (
@@ -223,7 +251,7 @@ def adapt_images_from(
 
     adapt_images_list = []
 
-    for fit in fit_list:
+    for index, fit in enumerate(fit_list):
         # Per fit, not from the parent of a combined fit: each child keeps its own adapt images (under
         # ``analyses/analysis_<i>/image``), which the parent need not hold. A fit without them gives ``None``.
         adapt_hdu_list = fit.value(name="adapt_images")
@@ -269,11 +297,19 @@ def adapt_images_from(
                     value.header["EXTNAME"].lower()
                 ] = adapt_image_plane_mesh_grid
 
-        # A child of a combined fit read from the database stores no model of its own, so its adapt images are
-        # updated from the combined fit's model.
-        model = fit.model if fit.model is not None else parent_fit.model
+        if fit.model is not None:
+            instance = fit.model.instance_from_prior_medians(ignore_assertions=True)
+        else:
+            # A child of a combined fit stores no model of its own. The names of its adapt images are the paths of
+            # the galaxies in the model of its analysis: an entry of the combined fit's model for a graph, otherwise
+            # the combined fit's model itself.
+            instance = parent_fit.model.instance_from_prior_medians(
+                ignore_assertions=True
+            )
+            instance_list = instance_list_from(fit=parent_fit, instance=instance)
 
-        instance = model.instance_from_prior_medians(ignore_assertions=True)
+            if len(instance_list) == len(fit_list):
+                instance = instance_list[index]
 
         adapt_images = AdaptImages(
             galaxy_name_image_dict=galaxy_name_image_dict,

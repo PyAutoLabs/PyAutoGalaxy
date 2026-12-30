@@ -607,6 +607,15 @@ class KaplinghatCoredNFWSph(MassProfile, DarkProfile):
             xp=xp,
         )
 
+    def __model_valid__(self, xp=np):
+        """
+        Whether the `scale_radius` is also one which the constructor accepts (see `EllProfile.__model_valid__`).
+        """
+        return xp.logical_and(
+            super().__model_valid__(xp=xp),
+            validate.is_valid_scale_radius(getattr(self, "scale_radius", None), xp=xp),
+        )
+
     @property
     def _radial_params(self):
         return (

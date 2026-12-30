@@ -395,6 +395,18 @@ class EllProfile(SphProfile):
         magnitude = xp.sqrt(self.ell_comps[0] ** 2 + self.ell_comps[1] ** 2)
         return xp.maximum(magnitude - convert.ELL_COMPS_MAGNITUDE_CLAMP, 0.0)
 
+    def __model_valid__(self, xp=np):
+        """
+        Whether the magnitude of this profile's `ell_comps` is below 1, the rule by which `validate_ell_comps`
+        raises in `__init__`. It cannot raise under a JAX trace, so there PyAutoFit reads this instead and rejects
+        the model, as a NumPy fit does. It is `False` for NaN, as the guard raises for it.
+
+        A profile with another limit extends this method (see `autogalaxy.profiles.validate`).
+        """
+        return validate.is_valid_ell_comps(
+            ell_comps=getattr(self, "ell_comps", None), xp=xp
+        )
+
     def axis_ratio(self, xp=np) -> float:
         """
         The ratio of the minor-axis to major-axis (b/a) of the ellipse defined by profile (0.0 > q > 1.0).

@@ -613,6 +613,26 @@ def area_within_padded_paths_from(paths, delta):
     return jnp.where(area > 0.0, area + jnp.pi * delta**2 / 6.0, area)
 
 
+def _potential_of_deflections_from(mass_obj):
+    """
+    Returns the ``potential_2d_from`` whose gradient is the ``deflections_yx_2d_from`` of a mass object, or ``None`` if
+    it has none.
+
+    The potential of a PyAutoLens ``Tracer`` is the sum over all of its planes, but its deflections are ray-traced to
+    the last plane. For two planes these are the deflections of the first plane. For more planes they are not the
+    gradient of a potential.
+    """
+    planes = getattr(mass_obj, "planes", None)
+
+    if planes is not None and len(planes) > 2:
+        return None
+
+    if planes is not None and len(planes) == 2:
+        mass_obj = planes[0]
+
+    return getattr(mass_obj, "potential_2d_from", None)
+
+
 class LensCalc:
     """
     Computes lensing quantities from a deflection-angle callable and an optional potential callable.
@@ -648,11 +668,12 @@ class LensCalc:
         """Construct from any object that has a ``deflections_yx_2d_from`` method.
 
         If the object also exposes ``potential_2d_from``, it is captured so that
-        ``fermat_potential_from`` is available on the returned instance.
+        ``fermat_potential_from`` is available on the returned instance. A PyAutoLens
+        ``Tracer`` with more than two planes has no such potential (see ``from_tracer``).
         """
         return cls(
             deflections_yx_2d_from=mass_obj.deflections_yx_2d_from,
-            potential_2d_from=getattr(mass_obj, "potential_2d_from", None),
+            potential_2d_from=_potential_of_deflections_from(mass_obj),
         )
 
     @classmethod
@@ -665,6 +686,11 @@ class LensCalc:
         The ``Tracer`` type is deliberately left unannotated: ``autogalaxy`` does not
         depend on ``autolens``, so no import of ``Tracer`` is performed here.  Callers
         (which live inside ``autolens``) are responsible for passing the correct object.
+
+        ``fermat_potential_from`` is only available if the deflections are those of one lens plane, so
+        for a tracer with two planes which are ``plane_i`` and ``plane_j``. The mass of the source plane
+        is not included. With more planes the deflections are not the gradient of a potential, and the time
+        delays are given by ``Tracer.time_delays_from``.
 
         Parameters
         ----------
@@ -684,10 +710,14 @@ class LensCalc:
             Index of the second plane used by ``deflections_between_planes_from``.
             Ignored when ``use_multi_plane=False``.  Defaults to ``-1`` (source plane).
         """
-        potential_2d_from = getattr(tracer, "potential_2d_from", None)
+        potential_2d_from = _potential_of_deflections_from(tracer)
 
         if use_multi_plane:
             from functools import partial
+
+            # Light is only deflected on its way from the first to the second plane.
+            if (plane_i, plane_j) not in ((0, 1), (0, -1)) or len(tracer.planes) < 2:
+                potential_2d_from = None
 
             return cls(
                 deflections_yx_2d_from=partial(
@@ -715,6 +745,10 @@ class LensCalc:
         - \( \boldsymbol{\theta} \) is the image-plane coordinate,
         - \( \boldsymbol{\beta} = \boldsymbol{\theta} - \boldsymbol{\alpha}(\boldsymbol{\theta}) \) is the source-plane coordinate,
         - \( \boldsymbol{\alpha} \) is the deflection angle at each image-plane coordinate.
+
+        This is the geometric term of one lens plane. With more, the light does not go straight from
+        \( \boldsymbol{\theta} \) to \( \boldsymbol{\beta} \) and every plane has a term of its own, which
+        PyAutoLens sums in `Tracer.time_delays_from`.
 
         Parameters
         ----------
@@ -761,7 +795,9 @@ class LensCalc:
         if self.potential_2d_from is None:
             raise ValueError(
                 "fermat_potential_from requires a potential_2d_from callable. "
-                "Construct LensCalc with potential_2d_from, or use from_mass_obj / from_tracer."
+                "Construct LensCalc with potential_2d_from, or use from_mass_obj / from_tracer. "
+                "The deflections between the planes of a tracer only have such a potential if it has two planes and "
+                "these are the first and the last. For more planes use Tracer.time_delays_from."
             )
         time_delay = self.time_delay_geometry_term_from(grid=grid, xp=xp)
         potential = self.potential_2d_from(grid=grid, xp=xp)

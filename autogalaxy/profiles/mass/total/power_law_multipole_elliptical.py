@@ -6,6 +6,7 @@ import autoarray as aa
 from autoarray.validate import is_concrete_scalar
 
 from autogalaxy import convert, exc
+from autogalaxy.profiles import validate
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 from autogalaxy.profiles.mass.total.elliptical_multipole_util import (
     OrdinaryFourierMultipole,
@@ -190,6 +191,21 @@ class PowerLawMultipoleElliptical(MassProfile):
         self.truncation = int(truncation)
         self.projection_grid = int(projection_grid)
         self.method = method
+
+    def __model_valid__(self, xp=np):
+        """
+        Whether the `slope` and `einstein_radius` are also ones which the constructor accepts (see
+        `EllProfile.__model_valid__`).
+        """
+        is_valid = xp.logical_and(
+            validate.is_valid_in_range(
+                getattr(self, "slope", None), lower=1.0, upper=3.0, xp=xp
+            ),
+            validate.is_valid_in_range(
+                getattr(self, "einstein_radius", None), lower=0.0, upper=np.inf, xp=xp
+            ),
+        )
+        return xp.logical_and(super().__model_valid__(xp=xp), is_valid)
 
     def einstein_radius_intermediate_from(self, xp=np):
         r"""

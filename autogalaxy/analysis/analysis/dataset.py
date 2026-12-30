@@ -205,6 +205,126 @@ def check_adapt_images_sky_frame_for(dataset, adapt_images):
             )
 
 
+def inversion_class_names_from(model) -> set:
+    """
+    The names of the classes in ``model`` which are fitted by an inversion: linear light profiles (also inside a
+    ``Basis``) and pixelizations. They are found whether they are free, fixed or instances.
+    """
+    from autogalaxy.profiles.light.linear import LightProfileLinear
+
+    classes = (LightProfileLinear, aa.Pixelization)
+
+    return {
+        component.cls.__name__
+        for component in model.models_with_type(classes, include_zero_dimension=True)
+    } | {
+        type(component).__name__
+        for _, component in model.attribute_tuples_with_type(
+            classes, ignore_children=False
+        )
+    }
+
+
+REGULARIZED_LIGHT_TAG = "evidence=regularized_light"
+
+
+def regularized_light_tag_from(*models) -> Optional[str]:
+    """
+    The identifier tag (``Analysis.identifier_tag_for_model``) of ``models`` which are fitted with one inversion, if its
+    log evidence was wrong up to December 2026, otherwise ``None``.
+
+    The evidence left out the regularization of a ``Basis`` of linear light profiles (e.g. an MGE) if the model also had
+    a pixelization and linear light without a regularization. With the tag, a finished fit of such a model has another
+    identifier and runs again, instead of being loaded with the wrong evidence. No other identifier changes.
+
+    Parameters
+    ----------
+    models
+        The models whose linear objects are in the inversion: that of the fitted dataset, or those of all datasets which
+        are solved together. They may be instances, and their components are found whether they are free, fixed or
+        instances.
+    """
+    from autofit.mapper.model import path_instances_of_class
+    from autogalaxy.galaxy.galaxy import Galaxy
+    from autogalaxy.profiles.basis import Basis
+    from autogalaxy.profiles.light.linear import LightProfileLinear
+
+    basis_list = [
+        basis
+        for model in models
+        for _, basis in path_instances_of_class(model, cls=Basis)
+    ] + [
+        basis
+        for model in models
+        if isinstance(model, af.AbstractPriorModel)
+        for basis in model.models_with_type(Basis, include_zero_dimension=True)
+    ]
+
+    # Few models have one, and only for these is an instance made.
+    if all(getattr(basis, "regularization", None) is None for basis in basis_list):
+        return None
+
+    instances = [
+        (
+            model.instance_from_prior_medians(ignore_assertions=True)
+            if isinstance(model, af.AbstractPriorModel)
+            else model
+        )
+        for model in models
+    ]
+
+    regularizations = []
+    has_pixelization = False
+
+    for _, galaxy in path_instances_of_class(
+        instances, cls=Galaxy, ignore_children=True
+    ):
+        has_pixelization |= galaxy.has(cls=aa.Pixelization)
+
+        regularizations += [
+            light_profile.regularization
+            for light_profile in galaxy.cls_list_from(cls=LightProfileLinear)
+        ]
+        regularizations += [
+            basis.regularization
+            for basis in galaxy.cls_list_from(cls=Basis)
+            if any(
+                isinstance(light_profile, LightProfileLinear)
+                for light_profile in basis.light_profile_list
+            )
+        ]
+
+    is_regularized = [regularization is not None for regularization in regularizations]
+
+    if has_pixelization and any(is_regularized) and not all(is_regularized):
+        return REGULARIZED_LIGHT_TAG
+
+    return None
+
+
+def check_noise_covariance_matrix_for(dataset, model, name: str = "dataset"):
+    """
+    Raise an ``AnalysisException`` if ``dataset`` has a noise covariance matrix and ``model`` has a linear light
+    profile or a pixelization, whose inversion assumes that the noise of every datum is independent.
+
+    It is called before the fit starts, for the reason given in ``check_psf_for``.
+    """
+    from autogalaxy import exc
+
+    if getattr(dataset, "noise_covariance_matrix", None) is None:
+        return
+
+    names = inversion_class_names_from(model=model)
+
+    if names:
+        raise exc.AnalysisException(
+            f"The model of the {name} has linear light profiles or a pixelization ({', '.join(sorted(names))}), "
+            f"which cannot be fitted to a dataset with a `noise_covariance_matrix`. Use standard light profiles, "
+            f"whose intensity is a free parameter (e.g. `lp.Sersic` instead of `lp_linear.Sersic`), or a dataset "
+            f"with only a noise-map."
+        )
+
+
 def check_psf_for(dataset, model, name: str = "dataset"):
     """
     Raise an ``AnalysisException`` if ``dataset`` is imaging without a PSF and ``model`` has a linear light profile
@@ -224,29 +344,23 @@ def check_psf_for(dataset, model, name: str = "dataset"):
         How the messages refer to the dataset, e.g. its index in a joint fit.
     """
     from autogalaxy import exc
-    from autogalaxy.profiles.light.linear import LightProfileLinear
 
     if not isinstance(dataset, aa.Imaging) or dataset.psf is not None:
         return
 
-    classes = (LightProfileLinear, aa.Pixelization)
-
-    names = {
-        component.cls.__name__
-        for component in model.models_with_type(classes, include_zero_dimension=True)
-    } | {
-        type(component).__name__
-        for _, component in model.attribute_tuples_with_type(
-            classes, ignore_children=False
-        )
-    }
+    names = inversion_class_names_from(model=model)
 
     if names:
+        pixel_scales = dataset.pixel_scales
+        if len(set(pixel_scales)) == 1:
+            pixel_scales = pixel_scales[0]
+
         raise exc.AnalysisException(
             f"The model of the imaging {name} has linear light profiles or a pixelization "
             f"({', '.join(sorted(names))}), which cannot be fitted to imaging without a PSF. Give the dataset a PSF "
             f"(the `psf` input of `Imaging`, or `psf_path` of `Imaging.from_fits`), or use standard light profiles, "
-            f"whose intensity is a free parameter (e.g. `lp.Sersic` instead of `lp_linear.Sersic`)."
+            f"whose intensity is a free parameter (e.g. `lp.Sersic` instead of `lp_linear.Sersic`). To fit without "
+            f"blurring, use `Convolver.no_blur(pixel_scales={pixel_scales})` as the PSF."
         )
 
     logger.info(
@@ -358,6 +472,12 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         """
         return sky_frame_identifier_tag_from(self.dataset)
 
+    def identifier_tag_for_model(self, model: af.Collection) -> Optional[str]:
+        """
+        A tag for the models whose log evidence was corrected (see ``regularized_light_tag_from``), otherwise ``None``.
+        """
+        return regularized_light_tag_from(model)
+
     def check_adapt_images_sky_frame(self):
         """
         Raise an ``AnalysisException`` when the adapt images are in another sky frame than the dataset
@@ -370,6 +490,13 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         Raise an ``AnalysisException`` when the model needs a PSF but the dataset has none (``check_psf_for``).
         """
         check_psf_for(dataset=self.dataset, model=model)
+
+    def check_noise_covariance_matrix(self, model: af.Collection):
+        """
+        Raise an ``AnalysisException`` when the model has an inversion but the dataset has a noise covariance matrix
+        (``check_noise_covariance_matrix_for``).
+        """
+        check_noise_covariance_matrix_for(dataset=self.dataset, model=model)
 
     def modify_before_fit(self, paths: af.DirectoryPaths, model: af.Collection):
         """
@@ -396,6 +523,7 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         # `Estimate:` lines.
 
         self.check_psf(model=model)
+        self.check_noise_covariance_matrix(model=model)
         self.check_adapt_images_sky_frame()
 
         self.resolve_setup(model=model, log_banner=False)
@@ -525,6 +653,46 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
                     hdu.data = hdu.data.astype(">f8", copy=False)
             paths.save_fits(name="dataset", fits=hdu_list)
 
+    def _adapt_images_by_prefix(self) -> dict:
+        """
+        The adapt images that ``_save_adapt_images_to_database`` stores, by the prefix of the names they get.
+        """
+        return {"": self.adapt_images}
+
+    def _save_adapt_images_to_database(self, paths: af.AbstractPaths):
+        """
+        Store the adapt images in the row of a fit which is written to a database, or an aggregator could not rebuild
+        a fit whose mesh or regularization uses them.
+
+        Directory paths need nothing here: the aggregator, and the scraper of a database, read the FITS files which
+        the visualizer writes to the ``image`` folder.
+
+        As for the dataset, those beside a fit (e.g. of a resumed search) are kept.
+        """
+        if not isinstance(paths, af.DatabasePaths):
+            return
+
+        from autogalaxy.galaxy.plot.adapt_plots import adapt_images_hdu_list_dict_from
+
+        for prefix, adapt_images in self._adapt_images_by_prefix().items():
+            if adapt_images is None:
+                continue
+
+            for name, hdu_list in adapt_images_hdu_list_dict_from(adapt_images).items():
+                name = f"{prefix}{name}"
+
+                if any(fits.name == name for fits in paths.fit.fits) and (
+                    _output_holds_fit(paths)
+                ):
+                    continue
+
+                # PyAutoFit reloads database HDU data as big-endian float64.
+                for hdu in hdu_list:
+                    if hdu.data is not None:
+                        hdu.data = hdu.data.astype(">f8", copy=False)
+
+                paths.save_fits(name=name, fits=hdu_list)
+
     def save_attributes(self, paths: af.DirectoryPaths):
         """
         Before the model-fit via the non-linear search begins, this routine saves attributes of the `Analysis` object
@@ -544,7 +712,8 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
 
         The following .fits files are also output via the plotter interface:
 
-        - The adapt image's model image and galaxy images, if used.
+        - The adapt image's model image and galaxy images, if used. Database paths register them with the
+          search's database fit here.
 
         It is common for these attributes to be loaded by many of the template aggregator functions given in the
         `aggregator` modules. For example, when using the database tools to reperform a fit, this will by default
@@ -567,6 +736,8 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         )
 
         self.save_setup(paths=paths)
+
+        self._save_adapt_images_to_database(paths=paths)
 
     def save_results(self, paths: af.DirectoryPaths, result: ResultDataset):
         """

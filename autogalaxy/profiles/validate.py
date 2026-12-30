@@ -19,12 +19,100 @@ constructor is handed a tracer rather than a number, and a plain Python
 every comparison on ``autoarray.validate.is_concrete_scalar`` and pass non-concrete
 values straight through, so these guards catch hand-written mistakes and cost
 nothing inside a trace.
+
+__JAX fits__
+
+A guard cannot reject a tracer, so each has a counterpart (``is_valid_*``) which returns
+the rule as a value. The class which calls the guard in its constructor calls the
+counterpart in ``__model_valid__``, which PyAutoFit reads in a JAX fit, so that it rejects
+the models which a NumPy fit rejects. The two must give the same answer for every value.
+
+A counterpart is given the attribute of the instance. A subclass whose constructor stores
+an attribute without calling the guard therefore overrides ``__model_valid__``.
 """
 
 import numpy as np
 
 from autoarray import validate
 from autogalaxy import exc
+
+
+def _is_checked(value, xp=np) -> bool:
+    """
+    Whether the guards check a value, taking a JAX array or tracer as the number it is in
+    a NumPy fit. They do not check ``None``, a ``bool`` or a NumPy array.
+    """
+    if validate.is_concrete_scalar(value):
+        return True
+
+    if xp is np:
+        return False
+
+    import jax
+
+    return isinstance(value, jax.Array)
+
+
+def is_valid_in_range(value, lower, upper, xp=np):
+    """
+    Whether ``lower < value < upper``, which is ``False`` for NaN.
+
+    Parameters
+    ----------
+    value
+        The value to test, which may be a JAX tracer.
+    lower
+        The lower limit, which is itself not valid.
+    upper
+        The upper limit, which is itself not valid.
+    """
+    if not _is_checked(value, xp=xp):
+        return True
+
+    return xp.logical_and(value > lower, value < upper)
+
+
+def is_valid_scale_radius(scale_radius, xp=np):
+    """
+    Whether ``validate_scale_radius`` accepts a scale radius, as a value JAX can trace.
+    """
+    return is_valid_in_range(value=scale_radius, lower=0.0, upper=np.inf, xp=xp)
+
+
+def is_valid_sersic_index(sersic_index, xp=np):
+    """
+    Whether ``validate_sersic_index`` accepts a Sersic index, as a value JAX can trace.
+    """
+    return is_valid_in_range(value=sersic_index, lower=0.0, upper=np.inf, xp=xp)
+
+
+def is_valid_redshift(redshift, xp=np):
+    """
+    Whether ``validate_redshift`` accepts a redshift, as a value JAX can trace.
+    """
+    if not _is_checked(redshift, xp=xp):
+        return True
+
+    return xp.logical_and(redshift >= 0.0, redshift < np.inf)
+
+
+def is_valid_ell_comps(ell_comps, xp=np):
+    """
+    Whether ``validate_ell_comps`` accepts elliptical components, as a value JAX can trace.
+
+    The two minimums do not change the answer. Without them the compiler merges a product
+    into the sum (a fused multiply-add), whose other rounding gives another answer than
+    NumPy within a few 1e-16 of a magnitude of 1.
+    """
+    try:
+        ell_y, ell_x = ell_comps
+    except (TypeError, ValueError):
+        return True
+
+    if not _is_checked(ell_y, xp=xp) or not _is_checked(ell_x, xp=xp):
+        return True
+
+    return xp.minimum(ell_y * ell_y, 1.0) + xp.minimum(ell_x * ell_x, 1.0) < 1.0
 
 
 def validate_scale_radius(scale_radius, name: str = "scale_radius"):

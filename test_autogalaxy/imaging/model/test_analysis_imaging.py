@@ -52,6 +52,113 @@ def test__register_fit_imaging_pytrees__registers_fit_galaxies_and_dataset_model
     assert Galaxies in _pytree_registered_classes
 
 
+def _adapt_images_from(dataset, value):
+    name = str(("galaxies", "source"))
+
+    return ag.AdaptImages(
+        galaxy_name_image_dict={
+            name: ag.Array2D.full(
+                fill_value=value,
+                shape_native=dataset.mask.shape_native,
+                pixel_scales=dataset.mask.pixel_scales,
+            ).apply_mask(mask=dataset.mask)
+        },
+        galaxy_name_image_plane_mesh_grid_dict={
+            name: ag.Grid2DIrregular(values=[(0.0, value), (1.0, 2.0), (-1.0, 0.5)])
+        },
+    )
+
+
+def _database_paths_from(session, tmp_path):
+    return af.DatabasePaths(
+        session=session,
+        name="database",
+        path_prefix=str(tmp_path),
+        is_identifier_in_paths=False,
+    )
+
+
+def test__save_attributes__stores_adapt_images_in_database(
+    masked_imaging_7x7, tmp_path
+):
+    import numpy as np
+
+    from autofit.database import open_database
+    from autogalaxy.aggregator import agg_util
+
+    dataset = masked_imaging_7x7
+    model = af.Collection(
+        galaxies=af.Collection(source=af.Model(ag.Galaxy, redshift=0.5))
+    )
+
+    def analysis_from(value):
+        return ag.AnalysisImaging(
+            dataset=dataset,
+            adapt_images=_adapt_images_from(dataset=dataset, value=value),
+            use_jax=False,
+        )
+
+    def stored_from(paths):
+        paths.fit.model = model
+        (adapt_images,) = agg_util.adapt_images_from(fit=paths.fit)
+        ((_, image),) = adapt_images.galaxy_image_dict.items()
+        ((_, mesh_grid),) = adapt_images.galaxy_image_plane_mesh_grid_dict.items()
+        return np.asarray(image.array), np.asarray(mesh_grid.array)
+
+    with open_database(str(tmp_path / "fits.sqlite")) as session:
+        paths = _database_paths_from(session=session, tmp_path=tmp_path)
+
+        analysis_from(value=3.0).save_attributes(paths=paths)
+        session.commit()
+        session.expire_all()
+
+        image, mesh_grid = stored_from(paths=paths)
+
+        assert image == pytest.approx(3.0 * np.ones(9))
+        assert mesh_grid == pytest.approx(np.array([(0.0, 3.0), (1.0, 2.0), (-1.0, 0.5)]))
+
+        # Before the fit has any samples they are replaced, afterwards kept.
+        analysis_from(value=4.0).save_attributes(paths=paths)
+        assert stored_from(paths=paths)[0] == pytest.approx(4.0 * np.ones(9))
+
+        paths.fit.is_complete = True
+        analysis_from(value=5.0).save_attributes(paths=paths)
+        assert stored_from(paths=paths)[0] == pytest.approx(4.0 * np.ones(9))
+
+
+def test__save_attributes__joint__stores_adapt_images_of_every_dataset_in_database(
+    masked_imaging_7x7, tmp_path
+):
+    from autofit.database import open_database
+
+    dataset = masked_imaging_7x7
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=[dataset, dataset, dataset],
+        adapt_images_list=[
+            _adapt_images_from(dataset=dataset, value=1.0),
+            None,
+            _adapt_images_from(dataset=dataset, value=3.0),
+        ],
+        use_jax=False,
+    )
+
+    with open_database(str(tmp_path / "fits.sqlite")) as session:
+        paths = _database_paths_from(session=session, tmp_path=tmp_path)
+        analysis.save_attributes(paths=paths)
+
+        assert paths.fit.value(name="adapt_images") is None
+        assert paths.fit.value(name="dataset_1.adapt_images") is None
+
+        for index, value in ((0, 1.0), (2, 3.0)):
+            adapt_hdu = paths.fit.value(name=f"dataset_{index}.adapt_images")[1]
+            assert adapt_hdu.data.max() == pytest.approx(value)
+            assert (
+                paths.fit.value(name=f"dataset_{index}.adapt_image_plane_mesh_grids")
+                is not None
+            )
+
+
 def test__save_attributes__registers_dataset_fits_in_database(masked_imaging_7x7, tmp_path):
     import numpy as np
 
@@ -225,6 +332,7 @@ def test__visualize__dataset_without_psf(imaging_7x7, tmp_path, plot_patch):
 import json
 import logging
 
+import numpy as np
 import pytest
 
 import autoarray as aa
@@ -497,9 +605,60 @@ def test__modify_before_fit__no_psf__linear_model_raises(
         analysis.modify_before_fit(paths=af.DirectoryPaths(), model=model)
 
     assert name in str(error.value)
+    assert "`Convolver.no_blur(pixel_scales=1.0)` as the PSF" in str(error.value)
 
     # An exception a search does not resample.
     assert not isinstance(error.value, af.exc.FitException)
+
+
+def _no_blur_model(kind):
+    if kind == "pixelization":
+        galaxy = ag.Galaxy(redshift=0.5, pixelization=_pixelization())
+    else:
+        bulge = {
+            "linear": ag.lp_linear.Sersic(sersic_index=1.0),
+            "basis": ag.lp_basis.Basis(
+                profile_list=[ag.lp_linear.Gaussian(sigma=s) for s in (0.5, 1.0)]
+            ),
+        }[kind]
+        galaxy = ag.Galaxy(redshift=0.5, bulge=bulge)
+
+    return af.Collection(galaxies=af.Collection(galaxy=galaxy))
+
+
+@pytest.mark.parametrize("use_jax", [False, True])
+@pytest.mark.parametrize("kind", ["linear", "basis", "pixelization"])
+def test__no_blur_kernel__linear_model_is_fitted_without_blurring(
+    imaging_7x7, mask_2d_7x7, kind, use_jax
+):
+    """
+    The kernel which the error for a dataset without a PSF names.
+    """
+    if use_jax:
+        pytest.importorskip("jax")
+
+    dataset = ag.Imaging(
+        data=imaging_7x7.data + ag.Array2D.no_mask(np.eye(7), pixel_scales=1.0),
+        noise_map=imaging_7x7.noise_map,
+        psf=ag.Convolver.no_blur(pixel_scales=1.0),
+    ).apply_mask(mask=mask_2d_7x7)
+
+    model = _no_blur_model(kind=kind)
+
+    analysis = ag.AnalysisImaging(dataset=dataset, use_jax=use_jax)
+    analysis.modify_before_fit(paths=af.DirectoryPaths(), model=model)
+
+    fit = analysis.fit_from(instance=model.instance_from_prior_medians())
+
+    mapping_matrix = np.asarray(fit.inversion.mapping_matrix)
+
+    assert np.asarray(fit.inversion.operated_mapping_matrix) == pytest.approx(
+        mapping_matrix, abs=1.0e-10
+    )
+    assert np.asarray(fit.model_data.array) == pytest.approx(
+        mapping_matrix @ np.asarray(fit.inversion.reconstruction), abs=1.0e-8
+    )
+    assert np.isfinite(float(fit.figure_of_merit))
 
 
 def test__modify_before_fit__no_psf__standard_and_operated_profiles_are_logged(
@@ -579,3 +738,40 @@ def test__modify_before_fit__no_psf__factor_graph_with_a_linear_model_raises(
         graph.modify_before_fit(
             paths=af.DirectoryPaths(), model=graph.global_prior_model
         )
+
+
+# --- a dataset with a noise covariance matrix -----------------------------------------------
+
+
+def test__modify_before_fit__noise_covariance_matrix__linear_model_raises(
+    masked_imaging_covariance_7x7,
+):
+    # The likelihood raises an `InversionException` for every sample of such a model, which without JAX a search
+    # resamples, so the error must come before the fit.
+
+    dataset = masked_imaging_covariance_7x7
+
+    analysis = ag.AnalysisImaging(dataset=dataset, use_jax=False)
+    joint = ag.AnalysisImagingJoint(dataset_list=[dataset, dataset], use_jax=False)
+
+    def model_from(profile_cls):
+        return af.Collection(
+            galaxies=af.Collection(
+                galaxy=af.Model(ag.Galaxy, redshift=0.5, bulge=profile_cls)
+            )
+        )
+
+    model = model_from(ag.lp_linear.Sersic)
+
+    with pytest.raises(ag.exc.AnalysisException, match="noise_covariance_matrix"):
+        analysis.modify_before_fit(paths=af.DirectoryPaths(), model=model)
+
+    with pytest.raises(ag.exc.AnalysisException, match="dataset 0.*covariance_matrix"):
+        joint.modify_before_fit(
+            paths=af.DirectoryPaths(),
+            model=af.Collection(datasets=af.Collection(model, model.copy())),
+        )
+
+    analysis.modify_before_fit(
+        paths=af.DirectoryPaths(), model=model_from(ag.lp.Sersic)
+    )
