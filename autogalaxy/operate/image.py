@@ -82,6 +82,33 @@ class OperateImage:
         """
         raise NotImplementedError
 
+    def has_operated_light_profile(self) -> bool:
+        """
+        Returns `True` if any light of this object comes from a `LightProfileOperated`, else `False`.
+
+        `has(cls=LightProfileOperated)` alone is not enough: it does not see an operated light profile which is inside
+        a `Basis`, or that this object is itself one.
+        """
+        from autogalaxy.profiles.basis import Basis
+        from autogalaxy.profiles.light.abstract import LightProfile
+        from autogalaxy.profiles.light.operated import LightProfileOperated
+
+        if isinstance(self, Basis):
+            return any(
+                light_profile.has_operated_light_profile()
+                for light_profile in self.light_profile_list
+            )
+
+        if isinstance(self, LightProfile):
+            return isinstance(self, LightProfileOperated)
+
+        if self.has(cls=LightProfileOperated):
+            return True
+
+        return self.has(cls=Basis) and any(
+            basis.has_operated_light_profile() for basis in self.cls_list_from(cls=Basis)
+        )
+
     @staticmethod
     def _binned_for_convolution(values, grid, psf, xp=np):
         """
@@ -215,10 +242,6 @@ class OperateImage:
         if psf is None:
             return self.image_2d_from(grid=grid, xp=xp)
 
-        from autogalaxy.profiles.light.operated import (
-            LightProfileOperated,
-        )
-
         evaluation_grid, evaluation_blurring_grid, convolution_mask = (
             self._psf_evaluation_grids_from(
                 grid=grid, blurring_grid=blurring_grid, psf=psf
@@ -250,7 +273,7 @@ class OperateImage:
             xp=xp,
         )
 
-        if self.has(cls=LightProfileOperated):
+        if self.has_operated_light_profile():
             image_2d_operated = self.image_2d_from(grid=grid, xp=xp, operated_only=True)
             return blurred_image_2d + image_2d_operated
 
@@ -333,9 +356,7 @@ class OperateImage:
                 xp=xp,
             )
 
-        from autogalaxy.profiles.light.operated import LightProfileOperated
-
-        if self.has(cls=LightProfileOperated):
+        if self.has_operated_light_profile():
             image_2d_operated = self.image_2d_from(
                 grid=padded_grid, xp=xp, operated_only=True
             )
