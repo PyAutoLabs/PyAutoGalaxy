@@ -187,10 +187,20 @@ class AnalysisImagingJoint(AnalysisDataset):
 
     def identifier_tag_for_model(self, model: af.Collection) -> Optional[str]:
         """
-        The tag of `regularized_light_tag_from` if the model of any dataset has it, otherwise `None`.
+        The tag of `regularized_light_tag_from` if any inversion of the fit has it, otherwise `None`.
+
+        The datasets of a band have one inversion, and so have those of all bands if a cross regularization couples them.
         """
-        for dataset_model in getattr(model, "datasets", []):
-            tag = regularized_light_tag_from(model=dataset_model)
+        is_coupled = getattr(model, "cross_regularization", None) is not None
+
+        models_of_inversion = {}
+        for band, dataset_model in zip(self.band_list, getattr(model, "datasets", [])):
+            models_of_inversion.setdefault(None if is_coupled else band, []).append(
+                dataset_model
+            )
+
+        for models in models_of_inversion.values():
+            tag = regularized_light_tag_from(*models)
             if tag is not None:
                 return tag
 

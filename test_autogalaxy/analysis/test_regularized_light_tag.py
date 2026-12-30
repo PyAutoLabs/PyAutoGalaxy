@@ -95,10 +95,10 @@ def test__tag__only_if_the_evidence_was_wrong(name, in_one_galaxy, masked_imagin
 
     tag = REGULARIZED_LIGHT_TAG if is_tagged else None
 
-    assert regularized_light_tag_from(model=model) == tag
-    assert regularized_light_tag_from(model=af.Collection(instance)) == tag
+    assert regularized_light_tag_from(model) == tag
+    assert regularized_light_tag_from(af.Collection(instance)) == tag
     assert (
-        regularized_light_tag_from(model=af.Collection(galaxies=instance.galaxies))
+        regularized_light_tag_from(af.Collection(galaxies=instance.galaxies))
         == tag
     )
 
@@ -144,15 +144,105 @@ def test__aggregator__rebuilds_a_tagged_fit(masked_imaging_7x7, tmp_path):
     assert dataset.data.shape_slim == masked_imaging_7x7.data.shape_slim
 
 
-def test__joint_fit__tag_of_any_dataset(masked_imaging_7x7):
-    analysis = ag.AnalysisImagingJoint(
-        dataset_list=[masked_imaging_7x7, masked_imaging_7x7]
+class Top:
+    """
+    A class of a user which holds the galaxies.
+    """
+
+    def __init__(self, galaxies):
+        self.galaxies = galaxies
+
+
+@pytest.mark.parametrize("name", ["mge_and_linear", "standard_light"])
+def test__tag__any_kind_of_model(name):
+    tag = REGULARIZED_LIGHT_TAG if MODELS[name][1] else None
+    model = _model(name)
+
+    assert regularized_light_tag_from(model.instance_from_prior_medians()) == tag
+    assert regularized_light_tag_from(af.Model(Top, galaxies=model.galaxies)) == tag
+
+
+def _joint_model(*galaxies_list, **kwargs):
+    return af.Collection(
+        datasets=af.Collection(
+            [
+                af.Collection(
+                    galaxies=af.Collection(
+                        **{
+                            name: af.Model(ag.Galaxy, redshift=0.5, part=component)
+                            for name, component in components.items()
+                        }
+                    )
+                )
+                for components in galaxies_list
+            ]
+        ),
+        **kwargs,
     )
 
-    for name, tag in (
-        ("mge_and_linear", REGULARIZED_LIGHT_TAG),
-        ("no_regularized_mge", None),
-    ):
-        base = _model(name)
-        model = af.Collection(datasets=af.Collection(base, base.copy()))
-        assert analysis.identifier_tag_for_model(model=model) == tag
+
+def test__joint_fit__tag_of_the_datasets_which_are_solved_together(masked_imaging_7x7):
+    source = _pixelization()
+    regularized = {"lens": _regularized(), "source": source}
+    linear = {"star": LINEAR, "source": source}
+
+    def tag_of(model, band_list=None):
+        analysis = ag.AnalysisImagingJoint(
+            dataset_list=[masked_imaging_7x7, masked_imaging_7x7],
+            band_list=band_list,
+            use_jax=False,
+        )
+        return analysis.identifier_tag_for_model(model=model)
+
+    both = _joint_model({**regularized, **linear}, linear)
+    neither = _joint_model(regularized, regularized)
+    split = _joint_model(regularized, linear)
+
+    assert tag_of(both) == tag_of(both, ["g", "r"]) == REGULARIZED_LIGHT_TAG
+    assert tag_of(neither) is None
+
+    # The light with and that without a regularization are in different datasets.
+    assert tag_of(split) == REGULARIZED_LIGHT_TAG
+    assert tag_of(split, ["g", "r"]) is None
+
+    coupled = _joint_model(
+        regularized,
+        linear,
+        cross_regularization=ag.reg.ColourDifference(flux_scale_list=[1.0, 1.0]),
+    )
+    assert tag_of(coupled, ["g", "r"]) == REGULARIZED_LIGHT_TAG
+
+    # A dataset whose model is an instance.
+    split.datasets[0] = split.datasets[0].instance_from_prior_medians()
+    assert tag_of(split) == REGULARIZED_LIGHT_TAG
+    assert tag_of(split, ["g", "r"]) is None
+
+
+@pytest.mark.parametrize("band_list", [None, ["g", "r"]])
+def test__joint_fit__tag_only_if_the_evidence_was_wrong(
+    band_list, masked_imaging_7x7, monkeypatch
+):
+    from autoarray.inversion.inversion.abstract import AbstractInversion
+
+    source = _pixelization()
+    model = _joint_model(
+        {"lens": _regularized(), "source": source}, {"star": LINEAR, "source": source}
+    )
+    instance = model.instance_from_prior_medians()
+
+    analysis = ag.AnalysisImagingJoint(
+        dataset_list=[masked_imaging_7x7, masked_imaging_7x7],
+        band_list=band_list,
+        use_jax=False,
+    )
+    evidence = analysis.fit_from(instance=instance).figure_of_merit
+
+    # What the evidence was computed from before the correction.
+    monkeypatch.setattr(
+        AbstractInversion, "regularized_indices", AbstractInversion.mapper_indices
+    )
+    before = analysis.fit_from(instance=instance).figure_of_merit
+
+    is_tagged = analysis.identifier_tag_for_model(model=model) is not None
+    assert is_tagged == (evidence != pytest.approx(before, rel=1.0e-8))
+    assert is_tagged == (band_list is None)

@@ -228,10 +228,10 @@ def inversion_class_names_from(model) -> set:
 REGULARIZED_LIGHT_TAG = "evidence=regularized_light"
 
 
-def regularized_light_tag_from(model) -> Optional[str]:
+def regularized_light_tag_from(*models) -> Optional[str]:
     """
-    The identifier tag (``Analysis.identifier_tag_for_model``) of a ``model`` whose log evidence was wrong up to
-    December 2026, otherwise ``None``.
+    The identifier tag (``Analysis.identifier_tag_for_model``) of ``models`` which are fitted with one inversion, if its
+    log evidence was wrong up to December 2026, otherwise ``None``.
 
     The evidence left out the regularization of a ``Basis`` of linear light profiles (e.g. an MGE) if the model also had
     a pixelization and linear light without a regularization. With the tag, a finished fit of such a model has another
@@ -239,28 +239,46 @@ def regularized_light_tag_from(model) -> Optional[str]:
 
     Parameters
     ----------
-    model
-        The model fitted to one dataset. Its components are found whether they are free, fixed or instances.
+    models
+        The models whose linear objects are in the inversion: that of the fitted dataset, or those of all datasets which
+        are solved together. They may be instances, and their components are found whether they are free, fixed or
+        instances.
     """
+    from autofit.mapper.model import path_instances_of_class
     from autogalaxy.galaxy.galaxy import Galaxy
     from autogalaxy.profiles.basis import Basis
     from autogalaxy.profiles.light.linear import LightProfileLinear
 
-    basis_list = model.models_with_type(Basis, include_zero_dimension=True) + [
+    basis_list = [
         basis
-        for _, basis in model.attribute_tuples_with_type(Basis, ignore_children=False)
+        for model in models
+        for _, basis in path_instances_of_class(model, cls=Basis)
+    ] + [
+        basis
+        for model in models
+        if isinstance(model, af.AbstractPriorModel)
+        for basis in model.models_with_type(Basis, include_zero_dimension=True)
     ]
 
     # Few models have one, and only for these is an instance made.
     if all(getattr(basis, "regularization", None) is None for basis in basis_list):
         return None
 
-    instance = model.instance_from_prior_medians(ignore_assertions=True)
+    instances = [
+        (
+            model.instance_from_prior_medians(ignore_assertions=True)
+            if isinstance(model, af.AbstractPriorModel)
+            else model
+        )
+        for model in models
+    ]
 
     regularizations = []
     has_pixelization = False
 
-    for _, galaxy in instance.attribute_tuples_with_type(Galaxy):
+    for _, galaxy in path_instances_of_class(
+        instances, cls=Galaxy, ignore_children=True
+    ):
         has_pixelization |= galaxy.has(cls=aa.Pixelization)
 
         regularizations += [
@@ -458,7 +476,7 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         """
         A tag for the models whose log evidence was corrected (see ``regularized_light_tag_from``), otherwise ``None``.
         """
-        return regularized_light_tag_from(model=model)
+        return regularized_light_tag_from(model)
 
     def check_adapt_images_sky_frame(self):
         """
