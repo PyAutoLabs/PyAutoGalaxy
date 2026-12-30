@@ -4,6 +4,7 @@ import pytest
 
 import autoarray as aa
 import autogalaxy as ag
+from autonerves.dictable import from_json, output_to_json
 
 
 def test__model_image__no_psf_blurring__correct_slim_values(masked_imaging_7x7_no_blur):
@@ -842,6 +843,44 @@ def test__basis_of_linear_and_linear_operated_profiles__fit_does_not_depend_on_t
     assert fit_list[0].figure_of_merit == pytest.approx(
         fit_list[1].figure_of_merit, 1.0e-8
     )
+
+
+@pytest.mark.parametrize("name", ["Gaussian", "Moffat", "Sersic"])
+@pytest.mark.parametrize("in_basis", [True, False])
+@pytest.mark.parametrize("with_ordinary_light", [True, False])
+def test__galaxies_linear_light_profiles_to_light_profiles__linear_operated_profiles__solved_galaxies_give_the_same_fit(
+    name, in_basis, with_ordinary_light, masked_imaging_7x7, tmp_path
+):
+    """
+    The solved galaxies are fitted and visualized in place of the linear ones, so they must give the same model image.
+    That needs the solved profile to be an operated one, which is not convolved with the PSF. The same holds after the
+    galaxies are written to and loaded from a .json file.
+    """
+    profile_list = [getattr(ag.lp_linear_operated, name)(centre=(0.05, 0.05))]
+
+    if with_ordinary_light:
+        profile_list.append(ag.lp_linear.Gaussian(centre=(0.05, 0.05), sigma=2.0))
+
+    if in_basis:
+        light = {"bulge": ag.lp_basis.Basis(profile_list=profile_list)}
+    else:
+        light = {f"light_{i}": profile for i, profile in enumerate(profile_list)}
+
+    fit = ag.FitImaging(
+        dataset=masked_imaging_7x7, galaxies=[ag.Galaxy(redshift=0.5, **light)]
+    )
+    galaxies = fit.galaxies_linear_light_profiles_to_light_profiles
+
+    output_to_json(obj=galaxies, file_path=tmp_path / "galaxies.json")
+
+    for solved in (galaxies, from_json(file_path=tmp_path / "galaxies.json")):
+        fit_solved = ag.FitImaging(dataset=masked_imaging_7x7, galaxies=solved)
+
+        assert not fit_solved.perform_inversion
+        assert fit_solved.model_data.array == pytest.approx(
+            fit.model_data.array, 1.0e-6
+        )
+        assert fit_solved.chi_squared == pytest.approx(fit.chi_squared, 1.0e-6)
 
 
 def test__galaxies_linear_light_profiles_to_light_profiles__separate_galaxies__intensities_replaced(

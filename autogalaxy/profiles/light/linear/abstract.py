@@ -125,6 +125,9 @@ class LightProfileLinear(LightProfile):
         A linear light and mass profile maps to the light and mass profile of the same name, because its parents are
         a linear light profile and a mass profile rather than that class.
 
+        A linear operated light profile maps to the operated light profile of the same name (for example
+        `lp_linear_operated.Gaussian` -> `lp_operated.Gaussian`), whose image already includes the PSF.
+
         Returns
         -------
         The parent class of the linear light profile that is not a linear light profile itself.
@@ -146,7 +149,23 @@ class LightProfileLinear(LightProfile):
             if issubclass(cls, LightProfile) and not issubclass(
                 cls, LightProfileLinear
             ):
-                return cls
+                break
+
+        if not isinstance(self, LightProfileOperated):
+            return cls
+
+        # The standard profile is not an operated one, so its image would be convolved with the PSF a second time.
+        from autogalaxy.profiles.light import operated as lp_operated
+
+        try:
+            return getattr(lp_operated, cls.__name__)
+        except AttributeError:
+            raise exc.ProfileException(
+                f"""
+                The linear light profile {self.__class__.__name__} is a LightProfileOperated, but there is no operated
+                light profile `lp_operated.{cls.__name__}` which it can be converted to.
+                """
+            )
 
     def parameters_dict_from(self, intensity: float) -> Dict[str, float]:
         """

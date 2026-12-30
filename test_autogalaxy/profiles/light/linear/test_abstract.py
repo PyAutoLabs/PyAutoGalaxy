@@ -180,6 +180,45 @@ def test__lp_instance_from__returns_instance_with_correct_intensity():
     assert lp_non_linear.intensity == 3.0
 
 
+LINEAR_OPERATED_NAMES = [
+    name
+    for name, cls in vars(ag.lp_linear_operated).items()
+    if isinstance(cls, type) and issubclass(cls, LightProfileLinear)
+]
+
+
+@pytest.mark.parametrize("name", LINEAR_OPERATED_NAMES)
+def test__lp_instance_from__linear_operated_profile__returns_operated_profile(name):
+    """
+    A solved profile which stopped being a `LightProfileOperated` would be convolved with the PSF a second time.
+    """
+    lp_linear = getattr(ag.lp_linear_operated, name)(
+        centre=(0.1, 0.2), ell_comps=(0.1, 0.05)
+    )
+
+    lp_solved = lp_linear.lp_instance_from(
+        linear_light_profile_intensity_dict={lp_linear: 3.0}
+    )
+
+    assert type(lp_solved) is getattr(ag.lp_operated, name)
+    assert not isinstance(lp_solved, LightProfileLinear)
+    assert lp_solved.intensity == 3.0
+
+    for parameter in lp_linear.parameters_dict_from(intensity=3.0):
+        if parameter != "intensity":
+            assert getattr(lp_solved, parameter) == getattr(lp_linear, parameter)
+
+
+def test__standard_lp_parent__operated_profile_without_operated_counterpart__raises():
+    class ExponentialOperated(
+        ag.lp_linear.Exponential, ag.lp_operated.LightProfileOperated
+    ):
+        pass
+
+    with pytest.raises(ag.exc.ProfileException):
+        ExponentialOperated().standard_lp_parent
+
+
 def test__point_source_lp_instance_from__returns_standard_point_source():
     lp_linear = ag.lp_linear.PointSource(centre=(1.0, 2.0))
 
