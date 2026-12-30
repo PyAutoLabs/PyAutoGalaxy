@@ -112,6 +112,52 @@ def test__operated_mapping_matrix_override__psf_none_returns_none(
     assert lp_linear_obj_func_list_operated.operated_mapping_matrix_override is None
 
 
+@pytest.mark.parametrize("operated_first", [True, False])
+@pytest.mark.parametrize("use_jax", [True, False])
+def test__operated_mapping_matrix_override__mixed_list__only_profiles_not_operated_are_convolved(
+    operated_first, use_jax, grid_2d_7x7, blurring_grid_2d_7x7, psf_3x3
+):
+    """
+    The list held by a `Basis` can mix the two types of profile. Whether a profile is convolved depends only on the
+    profile itself, not on the first one of the list.
+    """
+    if use_jax:
+        pytest.importorskip("jax")
+        import jax.numpy as xp
+    else:
+        xp = np
+
+    lp = ag.lp_linear.Gaussian(sigma=1.0)
+    lp_operated = ag.lp_linear_operated.Gaussian(sigma=0.5)
+    lp_1 = ag.lp_linear.Sersic(effective_radius=1.0)
+
+    light_profile_list = (
+        [lp_operated, lp, lp_1] if operated_first else [lp, lp_operated, lp_1]
+    )
+
+    lp_linear_obj_func_list = LightProfileLinearObjFuncList(
+        grid=grid_2d_7x7,
+        blurring_grid=blurring_grid_2d_7x7,
+        psf=psf_3x3,
+        light_profile_list=light_profile_list,
+        xp=xp,
+    )
+
+    matrix = np.array(lp_linear_obj_func_list.operated_mapping_matrix_override)
+
+    assert matrix.shape == (9, 3)
+
+    for column, light_profile in enumerate(light_profile_list):
+        if light_profile is lp_operated:
+            image = light_profile.image_2d_from(grid=grid_2d_7x7)
+        else:
+            image = light_profile.blurred_image_2d_from(
+                grid=grid_2d_7x7, blurring_grid=blurring_grid_2d_7x7, psf=psf_3x3
+            )
+
+        assert matrix[:, column] == pytest.approx(image.array, rel=1.0e-5)
+
+
 def test__lp_instance_from__returns_non_linear_instance_with_correct_type_and_centre():
     lp_linear = ag.lp_linear.Sersic(centre=(1.0, 2.0))
 

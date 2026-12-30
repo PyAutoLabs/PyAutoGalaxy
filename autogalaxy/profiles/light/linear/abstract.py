@@ -585,6 +585,46 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
 
         return [image_from(light_profile) for light_profile in light_profile_list]
 
+    def _operated_mapping_matrix_of_mixed_list_from(
+        self, operated_list: List[bool]
+    ) -> np.ndarray:
+        """
+        The `operated_mapping_matrix_override` of a list where only some light profiles are a `LightProfileOperated`,
+        which a `Basis` can hold.
+
+        The two types of profile are evaluated as one list each, so that only the profiles which are not already
+        operated on are convolved with the PSF, and their columns are put back in the order of the input list.
+
+        Parameters
+        ----------
+        operated_list
+            Whether each light profile of the list is a `LightProfileOperated`.
+
+        Returns
+        -------
+        A blurred mapping matrix of dimensions (total_mask_pixels, total_light_profiles).
+        """
+        index_groups = [
+            [index for index, value in enumerate(operated_list) if value is operated]
+            for operated in (False, True)
+        ]
+
+        matrix_list = [
+            LightProfileLinearObjFuncList(
+                grid=self.grid,
+                blurring_grid=self.blurring_grid,
+                psf=self.psf,
+                light_profile_list=[self.light_profile_list[i] for i in index_group],
+                settings=self.settings,
+                xp=self._xp,
+            ).operated_mapping_matrix_override
+            for index_group in index_groups
+        ]
+
+        column_order = np.argsort(np.concatenate(index_groups))
+
+        return self._xp.concatenate(matrix_list, axis=1)[:, column_order]
+
     @cached_property
     def operated_mapping_matrix_override(self) -> Optional[np.ndarray]:
         """
@@ -612,8 +652,18 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
             # (which is correct for both ordinary and operated light profiles).
             return None
 
-        if isinstance(self.light_profile_list[0], LightProfileOperated):
+        operated_list = [
+            isinstance(light_profile, LightProfileOperated)
+            for light_profile in self.light_profile_list
+        ]
+
+        if all(operated_list):
             return self.mapping_matrix
+
+        if any(operated_list):
+            return self._operated_mapping_matrix_of_mixed_list_from(
+                operated_list=operated_list
+            )
 
         if (
             self._xp is np

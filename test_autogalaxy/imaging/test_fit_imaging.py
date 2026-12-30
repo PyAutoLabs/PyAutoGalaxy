@@ -795,6 +795,55 @@ def test__linear_light_profile_intensity_dict__mixed_galaxy_and_basis__correct_i
     )
 
 
+def test__basis_of_linear_and_linear_operated_profiles__fit_does_not_depend_on_their_order(
+    masked_imaging_7x7,
+):
+    """
+    Only the profile which is not operated is convolved with the PSF, whichever of the two is the first of the basis.
+    The data is the image of the two profiles, so each fit recovers their intensities.
+    """
+    truth = ag.Galaxy(
+        redshift=0.5,
+        bulge=ag.lp.Gaussian(centre=(0.05, 0.05), intensity=2.0, sigma=1.0),
+        point=ag.lp_operated.Gaussian(centre=(0.05, 0.05), intensity=3.0, sigma=0.5),
+    )
+    image = truth.blurred_image_2d_from(
+        grid=masked_imaging_7x7.grids.lp,
+        blurring_grid=masked_imaging_7x7.grids.blurring,
+        psf=masked_imaging_7x7.psf,
+    )
+    dataset = copy.copy(masked_imaging_7x7)
+    dataset.data = image
+
+    linear = ag.lp_linear.Gaussian(centre=(0.05, 0.05), sigma=1.0)
+    linear_operated = ag.lp_linear_operated.Gaussian(centre=(0.05, 0.05), sigma=0.5)
+
+    fit_list = [
+        ag.FitImaging(
+            dataset=dataset,
+            galaxies=[
+                ag.Galaxy(
+                    redshift=0.5, bulge=ag.lp_basis.Basis(profile_list=profile_list)
+                )
+            ],
+        )
+        for profile_list in ([linear, linear_operated], [linear_operated, linear])
+    ]
+
+    for fit in fit_list:
+        assert fit.linear_light_profile_intensity_dict[linear] == pytest.approx(
+            2.0, 1.0e-4
+        )
+        assert fit.linear_light_profile_intensity_dict[
+            linear_operated
+        ] == pytest.approx(3.0, 1.0e-4)
+        assert fit.model_data.array == pytest.approx(image.array, 1.0e-4)
+
+    assert fit_list[0].figure_of_merit == pytest.approx(
+        fit_list[1].figure_of_merit, 1.0e-8
+    )
+
+
 def test__galaxies_linear_light_profiles_to_light_profiles__separate_galaxies__intensities_replaced(
     masked_imaging_7x7,
 ):
