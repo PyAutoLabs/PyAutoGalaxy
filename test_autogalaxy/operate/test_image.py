@@ -549,3 +549,54 @@ def test__blurred_image_2d_from__psf_must_be_given(grid_2d_7x7, blurring_grid_2d
         ag.lp.Sersic().blurred_image_2d_from(
             grid=grid_2d_7x7, blurring_grid=blurring_grid_2d_7x7
         )
+
+
+@pytest.mark.parametrize(
+    "light_from",
+    [
+        lambda operated, normal: operated,
+        lambda operated, normal: ag.lp_basis.Basis(profile_list=[operated]),
+        lambda operated, normal: ag.lp_basis.Basis(profile_list=[operated, normal]),
+        lambda operated, normal: ag.Galaxy(
+            redshift=0.5, bulge=ag.lp_basis.Basis(profile_list=[operated, normal])
+        ),
+        lambda operated, normal: ag.Galaxies(
+            [
+                ag.Galaxy(
+                    redshift=0.5, bulge=ag.lp_basis.Basis(profile_list=[operated])
+                ),
+                ag.Galaxy(redshift=0.5, bulge=normal),
+            ]
+        ),
+    ],
+)
+def test__blurred_image_2d_from__operated_light_is_never_left_out(
+    grid_2d_7x7, blurring_grid_2d_7x7, psf_3x3, light_from
+):
+    operated = ag.lp_operated.Gaussian(intensity=1.0)
+    normal = ag.lp.Sersic(intensity=1.0)
+
+    light = light_from(operated, normal)
+
+    expected = operated.image_2d_from(grid=grid_2d_7x7).array
+    if light.image_2d_from(grid=grid_2d_7x7, operated_only=False).array.any():
+        expected = expected + (
+            normal.blurred_image_2d_from(
+                grid=grid_2d_7x7, blurring_grid=blurring_grid_2d_7x7, psf=psf_3x3
+            ).array
+        )
+
+    assert light.has_operated_light_profile()
+    assert light.blurred_image_2d_from(
+        grid=grid_2d_7x7, blurring_grid=blurring_grid_2d_7x7, psf=psf_3x3
+    ).array == pytest.approx(expected, 1.0e-8)
+
+
+def test__has_operated_light_profile__false_without_one():
+    normal = ag.lp.Sersic()
+
+    assert not normal.has_operated_light_profile()
+    assert not ag.lp_basis.Basis(profile_list=[normal]).has_operated_light_profile()
+    assert not ag.Galaxy(
+        redshift=0.5, bulge=normal, mass=ag.mp.Isothermal()
+    ).has_operated_light_profile()

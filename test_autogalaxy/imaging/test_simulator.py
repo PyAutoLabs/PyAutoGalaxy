@@ -303,3 +303,78 @@ def test__simulator__simulate_imaging_from_galaxy__noise_map_matches_via_image()
     )
 
     assert dataset.noise_map == pytest.approx(imaging_via_image.noise_map, 1.0e-4)
+
+
+@pytest.mark.parametrize("use_real_space_convolution", [True, False])
+@pytest.mark.parametrize("convolve_over_sample_size", [1, 2])
+@pytest.mark.parametrize("in_basis", [False, True])
+def test__via_galaxies_from__operated_light_is_not_convolved(
+    in_basis, convolve_over_sample_size, use_real_space_convolution
+):
+    grid = ag.Grid2D.uniform(
+        shape_native=(21, 21), pixel_scales=0.1, over_sample_size=2
+    )
+    psf = ag.Convolver.from_gaussian(
+        convolve_over_sample_size=convolve_over_sample_size,
+        shape_native=(7, 7),
+        sigma=0.2,
+        pixel_scales=0.1 / convolve_over_sample_size,
+        normalize=True,
+    )
+    simulator = ag.SimulatorImaging(
+        psf=psf,
+        exposure_time=100.0,
+        background_sky_level=0.5,
+        use_real_space_convolution=use_real_space_convolution,
+        add_poisson_noise_to_data=False,
+        include_poisson_noise_in_noise_map=False,
+        noise_if_add_noise_false=1.0,
+    )
+
+    bulge = ag.lp.Sersic(intensity=0.4, effective_radius=0.5)
+    operated = ag.lp_operated.Gaussian(centre=(0.3, -0.2), intensity=1.0, sigma=0.2)
+
+    normal = simulator.via_galaxies_from(
+        galaxies=[ag.Galaxy(redshift=0.5, bulge=bulge)], grid=grid
+    )
+    dataset = simulator.via_galaxies_from(
+        galaxies=[
+            ag.Galaxy(redshift=0.5, bulge=bulge),
+            ag.Galaxy(
+                redshift=0.5,
+                point=ag.lp_basis.Basis(profile_list=[operated])
+                if in_basis
+                else operated,
+            ),
+        ],
+        grid=grid,
+    )
+
+    assert dataset.data.native.array == pytest.approx(
+        normal.data.native.array + operated.image_2d_from(grid=grid).native.array,
+        abs=1.0e-10,
+    )
+
+
+def test__via_galaxies_from__operated_light_is_in_the_poisson_noise():
+    grid = ag.Grid2D.uniform(shape_native=(11, 11), pixel_scales=0.1)
+    simulator = ag.SimulatorImaging(
+        psf=ag.Convolver.from_gaussian(
+            shape_native=(3, 3), sigma=0.1, pixel_scales=0.1, normalize=True
+        ),
+        exposure_time=100.0,
+        background_sky_level=0.5,
+        noise_seed=1,
+    )
+    operated = ag.lp_operated.Gaussian(intensity=5.0, sigma=0.2)
+
+    dataset = simulator.via_galaxies_from(
+        galaxies=[ag.Galaxy(redshift=0.5, point=operated)], grid=grid
+    )
+
+    # The noise of the pixel is that of its counts: the light, which is not convolved, and the sky.
+    counts = (dataset.data.native[5, 5] + 0.5) * 100.0
+    assert dataset.noise_map.native[5, 5] == pytest.approx(
+        np.sqrt(counts) / 100.0, 1.0e-4
+    )
+    assert dataset.data.native[5, 5] == pytest.approx(5.0, abs=1.0)
