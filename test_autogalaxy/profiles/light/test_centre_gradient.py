@@ -46,6 +46,11 @@ PROFILES = {
         ag.lp.Sersic,
         {**ELL, "effective_radius": 0.6, "sersic_index": 2.5},
     ),
+    # The image of this index is smooth at the centre, so its second derivative there is a finite number.
+    "lp.Sersic_index_0.5": (
+        ag.lp.Sersic,
+        {**ELL, "effective_radius": 0.6, "sersic_index": 0.5},
+    ),
     "lp.SersicSph": (ag.lp.SersicSph, {"effective_radius": 0.6, "sersic_index": 2.5}),
     "lp.DevVaucouleurs": (ag.lp.DevVaucouleurs, {**ELL, "effective_radius": 0.6}),
     "lp_linear.Gaussian": (ag.lp_linear.Gaussian, {**ELL, "sigma": 0.3}),
@@ -174,7 +179,14 @@ def test__jax_hessian_of_image__centre_on_pixel_centre__is_not_a_finite_wrong_nu
         return jnp.sum(profile.image_2d_from(grid=grid, xp=jnp).array ** 2)
 
     with jax.enable_x64(True):
-        for hessian in (jax.hessian(total), jax.jit(jax.jacrev(jax.grad(total)))):
+        # A constant which hides the centre can still be differentiated by some orders of the two derivatives.
+        for hessian in (
+            jax.hessian(total),
+            jax.jit(jax.jacrev(jax.grad(total))),
+            jax.jacrev(jax.jacfwd(total)),
+            jax.jacrev(jax.jacrev(total)),
+            jax.jacfwd(jax.jacfwd(total)),
+        ):
             assert np.all(np.isnan(np.diag(hessian(jnp.array(centre)))))
 
         off_centre = np.array(centre) + np.array([0.03, 0.02])
