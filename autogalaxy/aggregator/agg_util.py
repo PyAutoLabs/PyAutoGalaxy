@@ -175,16 +175,22 @@ def check_sky_frames_of_fit(fit, dataset_list, adapt_images_list):
     - each set of adapt images (and every image's mask) must be in its dataset's frame
       (``check_adapt_images_sky_frame_for``), as checked before the fit.
 
-    A default fit (untagged, every frame ``"unknown"``) always passes.
+    A default fit (untagged, every frame ``"unknown"``) always passes. The tag of a model
+    (``regularized_light_tag_from``) says nothing about the dataset, so it is ignored.
     """
     from autogalaxy import exc
     from autogalaxy.analysis.analysis.dataset import (
+        REGULARIZED_LIGHT_TAG,
         check_adapt_images_sky_frame_for,
         sky_frame_identifier_tag_from,
         sky_frame_tag_from,
     )
 
     recorded = recorded_analysis_tag_from(fit)
+
+    if recorded is not None:
+        tags = [tag for tag in recorded.split(",") if tag != REGULARIZED_LIGHT_TAG]
+        recorded = ",".join(tags) or None
 
     for dataset, adapt_images in zip(dataset_list, adapt_images_list):
         rebuilt = (

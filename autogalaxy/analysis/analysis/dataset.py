@@ -225,6 +225,65 @@ def inversion_class_names_from(model) -> set:
     }
 
 
+REGULARIZED_LIGHT_TAG = "evidence=regularized_light"
+
+
+def regularized_light_tag_from(model) -> Optional[str]:
+    """
+    The identifier tag (``Analysis.identifier_tag_for_model``) of a ``model`` whose log evidence was wrong up to
+    December 2026, otherwise ``None``.
+
+    The evidence left out the regularization of a ``Basis`` of linear light profiles (e.g. an MGE) if the model also had
+    a pixelization and linear light without a regularization. With the tag, a finished fit of such a model has another
+    identifier and runs again, instead of being loaded with the wrong evidence. No other identifier changes.
+
+    Parameters
+    ----------
+    model
+        The model fitted to one dataset. Its components are found whether they are free, fixed or instances.
+    """
+    from autogalaxy.galaxy.galaxy import Galaxy
+    from autogalaxy.profiles.basis import Basis
+    from autogalaxy.profiles.light.linear import LightProfileLinear
+
+    basis_list = model.models_with_type(Basis, include_zero_dimension=True) + [
+        basis
+        for _, basis in model.attribute_tuples_with_type(Basis, ignore_children=False)
+    ]
+
+    # Few models have one, and only for these is an instance made.
+    if all(getattr(basis, "regularization", None) is None for basis in basis_list):
+        return None
+
+    instance = model.instance_from_prior_medians(ignore_assertions=True)
+
+    regularizations = []
+    has_pixelization = False
+
+    for _, galaxy in instance.attribute_tuples_with_type(Galaxy):
+        has_pixelization |= galaxy.has(cls=aa.Pixelization)
+
+        regularizations += [
+            light_profile.regularization
+            for light_profile in galaxy.cls_list_from(cls=LightProfileLinear)
+        ]
+        regularizations += [
+            basis.regularization
+            for basis in galaxy.cls_list_from(cls=Basis)
+            if any(
+                isinstance(light_profile, LightProfileLinear)
+                for light_profile in basis.light_profile_list
+            )
+        ]
+
+    is_regularized = [regularization is not None for regularization in regularizations]
+
+    if has_pixelization and any(is_regularized) and not all(is_regularized):
+        return REGULARIZED_LIGHT_TAG
+
+    return None
+
+
 def check_noise_covariance_matrix_for(dataset, model, name: str = "dataset"):
     """
     Raise an ``AnalysisException`` if ``dataset`` has a noise covariance matrix and ``model`` has a linear light
@@ -394,6 +453,12 @@ class AnalysisDataset(AnalysisSetupMixin, Analysis):
         a known frame when ``SKY_FRAME_IN_IDENTIFIER`` is on (see ``sky_frame_identifier_tag_from``).
         """
         return sky_frame_identifier_tag_from(self.dataset)
+
+    def identifier_tag_for_model(self, model: af.Collection) -> Optional[str]:
+        """
+        A tag for the models whose log evidence was corrected (see ``regularized_light_tag_from``), otherwise ``None``.
+        """
+        return regularized_light_tag_from(model=model)
 
     def check_adapt_images_sky_frame(self):
         """

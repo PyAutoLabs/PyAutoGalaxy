@@ -24,6 +24,7 @@ from autogalaxy.analysis.analysis.dataset import (
     check_adapt_images_sky_frame_for,
     check_noise_covariance_matrix_for,
     check_psf_for,
+    regularized_light_tag_from,
 )
 from autogalaxy.analysis.exceptions import FAILED_FIT_EXCEPTIONS, raise_fit_exception
 from autogalaxy.cosmology.model import LensingCosmology
@@ -183,6 +184,17 @@ class AnalysisImagingJoint(AnalysisDataset):
             check_noise_covariance_matrix_for(
                 dataset=dataset, model=dataset_model, name=f"dataset {index}"
             )
+
+    def identifier_tag_for_model(self, model: af.Collection) -> Optional[str]:
+        """
+        The tag of `regularized_light_tag_from` if the model of any dataset has it, otherwise `None`.
+        """
+        for dataset_model in getattr(model, "datasets", []):
+            tag = regularized_light_tag_from(model=dataset_model)
+            if tag is not None:
+                return tag
+
+        return None
 
     def setup_key_and_note_from(self, model: af.Collection):
         """
