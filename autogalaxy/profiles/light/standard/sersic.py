@@ -187,7 +187,9 @@ class Sersic(AbstractSersic, LightProfile):
             ),
         )
 
-        return xp.sqrt(xp.divide(numerator, 1.0 - ell_comps_norm_squared))
+        return self._radii_from_squared(
+            xp.divide(numerator, 1.0 - ell_comps_norm_squared), xp=xp
+        )
 
     @aa.over_sample
     @aa.decorators.to_array

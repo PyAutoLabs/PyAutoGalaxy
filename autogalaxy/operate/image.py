@@ -577,16 +577,32 @@ class OperateImageList(OperateImage):
 
         padded_grid = grid.padded_grid_from(kernel_shape_native=psf.kernel.shape_native)
 
-        padded_image_2d_list = self.image_2d_list_from(grid=padded_grid)
+        padded_image_2d_not_operated_list = self.image_2d_list_from(
+            grid=padded_grid, operated_only=False
+        )
+        padded_image_2d_operated_list = self.image_2d_list_from(
+            grid=padded_grid, operated_only=True
+        )
 
         unmasked_blurred_image_list = []
 
-        for padded_image_2d in padded_image_2d_list:
+        for padded_image_2d_not_operated, padded_image_2d_operated in zip(
+            padded_image_2d_not_operated_list, padded_image_2d_operated_list
+        ):
             unmasked_blurred_array_2d = padded_grid.mask.unmasked_blurred_array_from(
-                padded_array=padded_image_2d, psf=psf, image_shape=grid.mask.shape
+                padded_array=padded_image_2d_not_operated,
+                psf=psf,
+                image_shape=grid.mask.shape,
             )
 
-            unmasked_blurred_image_list.append(unmasked_blurred_array_2d)
+            # An operated light profile already includes the PSF, so its image is not convolved.
+            unmasked_operated_array_2d = padded_grid.mask.trimmed_array_from(
+                padded_array=padded_image_2d_operated, image_shape=grid.mask.shape
+            )
+
+            unmasked_blurred_image_list.append(
+                unmasked_blurred_array_2d + unmasked_operated_array_2d
+            )
 
         return unmasked_blurred_image_list
 

@@ -282,6 +282,64 @@ def test__unmasked_blurred_image_2d_list_from():
     )
 
 
+def test__unmasked_blurred_image_2d_list_from__operated_profiles_are_not_convolved(
+    mask_2d_7x7, psf_3x3
+):
+    grid = ag.Grid2D.from_mask(mask=mask_2d_7x7, over_sample_size=1)
+
+    light = ag.lp.Gaussian(centre=(0.1, 0.2), intensity=1.0)
+    light_operated = ag.lp_operated.Gaussian(
+        centre=(0.1, 0.2), intensity=0.1, sigma=0.5
+    )
+
+    # The operated image is not convolved, so it is the image of the profile on the grid without a mask.
+    image_operated = light_operated.image_2d_from(
+        grid=ag.Grid2D.uniform(
+            shape_native=grid.shape_native,
+            pixel_scales=grid.pixel_scales,
+            over_sample_size=1,
+        )
+    )
+    image = light.unmasked_blurred_image_2d_from(grid=grid, psf=psf_3x3)
+
+    galaxy = ag.Galaxy(redshift=0.5, light=light, light_operated=light_operated)
+    image_list = galaxy.unmasked_blurred_image_2d_list_from(
+        grid=grid, psf=psf_3x3
+    )
+
+    assert len(image_list) == 2
+    assert image_list[0].native.array == pytest.approx(image.native.array, 1.0e-8)
+    assert sum(image_list).native.array == pytest.approx(
+        galaxy.unmasked_blurred_image_2d_from(
+            grid=grid, psf=psf_3x3
+        ).native.array,
+        1.0e-8,
+    )
+
+    assert image_list[1].native.array == pytest.approx(
+        image_operated.native.array, 1.0e-8
+    )
+
+    # One image per galaxy, where the galaxies are summed over both types of light profile.
+    galaxies = ag.Galaxies(
+        [galaxy, ag.Galaxy(redshift=0.5, light_operated=light_operated)]
+    )
+    image_list = galaxies.unmasked_blurred_image_2d_list_from(
+        grid=grid, psf=psf_3x3
+    )
+
+    assert len(image_list) == 2
+    assert image_list[1].native.array == pytest.approx(
+        image_operated.native.array, 1.0e-8
+    )
+    assert sum(image_list).native.array == pytest.approx(
+        galaxies.unmasked_blurred_image_2d_from(
+            grid=grid, psf=psf_3x3
+        ).native.array,
+        1.0e-8,
+    )
+
+
 def test__visibilities_list_from(grid_2d_7x7, transformer_7x7_7):
     lp_0 = ag.lp.Sersic(intensity=1.0)
     lp_1 = ag.lp.Sersic(intensity=2.0)

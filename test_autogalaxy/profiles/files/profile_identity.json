@@ -4366,7 +4366,7 @@
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), sigma: float = 1.0)",
-  "standard_lp_parent": "autogalaxy.profiles.light.standard.gaussian.Gaussian"
+  "standard_lp_parent": "autogalaxy.profiles.light.operated.gaussian.Gaussian"
  },
  "lp_linear_operated.Moffat": {
   "class_path": "autogalaxy.profiles.light.linear_operated.moffat.Moffat",
@@ -4422,7 +4422,7 @@
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), alpha: float = 0.5, beta: float = 2.0)",
-  "standard_lp_parent": "autogalaxy.profiles.light.standard.moffat.Moffat"
+  "standard_lp_parent": "autogalaxy.profiles.light.operated.moffat.Moffat"
  },
  "lp_linear_operated.Sersic": {
   "class_path": "autogalaxy.profiles.light.linear_operated.sersic.Sersic",
@@ -4479,7 +4479,7 @@
    }
   },
   "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), effective_radius: float = 0.6, sersic_index: float = 4.0)",
-  "standard_lp_parent": "autogalaxy.profiles.light.standard.sersic.Sersic"
+  "standard_lp_parent": "autogalaxy.profiles.light.operated.sersic.Sersic"
  },
  "lp_operated.Gaussian": {
   "class_path": "autogalaxy.profiles.light.operated.gaussian.Gaussian",

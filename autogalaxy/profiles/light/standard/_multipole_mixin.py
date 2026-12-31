@@ -68,7 +68,9 @@ class _LightProfileMultipoleMixin:
         )
         y = grid.array[:, 0]
         x = grid.array[:, 1]
-        theta = xp.arctan2(y, x)
+        # `arctan2` has a NaN gradient at the centre, where the angle is not defined and the radius is zero.
+        is_centre = xp.logical_and(y == 0.0, x == 0.0)
+        theta = xp.arctan2(y, xp.where(is_centre, 1.0, x))
         c3, s3 = self.multipole_3_comps
         c4, s4 = self.multipole_4_comps
         perturbation = (

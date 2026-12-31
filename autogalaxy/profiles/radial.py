@@ -55,9 +55,21 @@ def sersic(radii, effective_radius, sersic_index, sersic_constant, xp=np):
     xp
         The array module (`numpy` or `jax.numpy`).
     """
-    return xp.exp(
-        -sersic_constant * (((radii / effective_radius) ** (1.0 / sersic_index)) - 1)
-    )
+    if xp is np:
+        radii_power = (radii / effective_radius) ** (1.0 / sersic_index)
+    else:
+        # The derivative of the power is infinite at zero radius, which makes the gradient of every parameter NaN
+        # there. It is therefore evaluated on a safe radius, and its value of zero selected after. That zero is the
+        # radius itself and not a constant, which would hide that the radius has no second derivative there.
+        is_centre = radii == 0.0
+        radii_power = xp.where(
+            is_centre,
+            radii,
+            (xp.where(is_centre, 1.0, radii) / effective_radius)
+            ** (1.0 / sersic_index),
+        )
+
+    return xp.exp(-sersic_constant * (radii_power - 1))
 
 
 def sersic_core_intensity_prime(

@@ -16,6 +16,8 @@ intensities to be penalized by a smoothness prior.
 import functools
 import inspect
 import itertools
+import logging
+
 import numpy as np
 from typing import Dict, List, Optional
 
@@ -29,6 +31,36 @@ from autogalaxy.profiles.light.operated.abstract import (
 from autogalaxy.profiles.light.abstract import LightProfile
 
 from autogalaxy import exc
+
+logger = logging.getLogger(__name__)
+
+# The operated linear light profile classes whose lack of an operated counterpart is already logged in this process.
+_NO_OPERATED_COUNTERPART_WARNED: set = set()
+
+
+def _no_operated_counterpart_warn(linear_cls, standard_cls):
+    """
+    Warn, once per process for each class, that a solved operated linear light profile is converted to a light profile
+    which is not operated.
+
+    A search visualizes the solved light profiles while it runs, so an exception would stop it. The message is logged
+    because a fit switches off the messages of `warnings.warn`.
+    """
+    if linear_cls in _NO_OPERATED_COUNTERPART_WARNED:
+        return
+
+    logger.warning(
+        "The linear light profile %s is a LightProfileOperated, but `lp_operated` has no counterpart of %s. With its "
+        "solved intensity it is converted to %s, which is not operated, so images of the solved light profile are "
+        "convolved with the PSF twice. The fit itself is not affected. To correct the images, set "
+        "`standard_lp_parent` on %s to a class which inherits from %s and `lp_operated.LightProfileOperated`.",
+        linear_cls.__name__,
+        standard_cls.__name__,
+        standard_cls.__name__,
+        linear_cls.__name__,
+        standard_cls.__name__,
+    )
+    _NO_OPERATED_COUNTERPART_WARNED.add(linear_cls)
 
 
 @functools.lru_cache(maxsize=1)
@@ -125,6 +157,11 @@ class LightProfileLinear(LightProfile):
         A linear light and mass profile maps to the light and mass profile of the same name, because its parents are
         a linear light profile and a mass profile rather than that class.
 
+        A linear operated light profile maps to the operated light profile of the same name (for example
+        `lp_linear_operated.Gaussian` -> `lp_operated.Gaussian`), whose image already includes the PSF. A custom
+        profile without such a counterpart maps to its standard light profile with a warning, unless its class sets
+        `standard_lp_parent` itself.
+
         Returns
         -------
         The parent class of the linear light profile that is not a linear light profile itself.
@@ -146,7 +183,23 @@ class LightProfileLinear(LightProfile):
             if issubclass(cls, LightProfile) and not issubclass(
                 cls, LightProfileLinear
             ):
-                return cls
+                break
+
+        if not isinstance(self, LightProfileOperated):
+            return cls
+
+        # The standard profile is not an operated one, so its image would be convolved with the PSF a second time.
+        from autogalaxy.profiles.light import operated as lp_operated
+
+        operated_cls = getattr(lp_operated, cls.__name__, None)
+
+        # A class of the same name which does not derive from the standard profile describes other light.
+        if operated_cls is not None and issubclass(operated_cls, cls):
+            return operated_cls
+
+        _no_operated_counterpart_warn(linear_cls=type(self), standard_cls=cls)
+
+        return cls
 
     def parameters_dict_from(self, intensity: float) -> Dict[str, float]:
         """
@@ -585,6 +638,46 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
 
         return [image_from(light_profile) for light_profile in light_profile_list]
 
+    def _operated_mapping_matrix_of_mixed_list_from(
+        self, operated_list: List[bool]
+    ) -> np.ndarray:
+        """
+        The `operated_mapping_matrix_override` of a list where only some light profiles are a `LightProfileOperated`,
+        which a `Basis` can hold.
+
+        The two types of profile are evaluated as one list each, so that only the profiles which are not already
+        operated on are convolved with the PSF, and their columns are put back in the order of the input list.
+
+        Parameters
+        ----------
+        operated_list
+            Whether each light profile of the list is a `LightProfileOperated`.
+
+        Returns
+        -------
+        A blurred mapping matrix of dimensions (total_mask_pixels, total_light_profiles).
+        """
+        index_groups = [
+            [index for index, value in enumerate(operated_list) if value is operated]
+            for operated in (False, True)
+        ]
+
+        matrix_list = [
+            LightProfileLinearObjFuncList(
+                grid=self.grid,
+                blurring_grid=self.blurring_grid,
+                psf=self.psf,
+                light_profile_list=[self.light_profile_list[i] for i in index_group],
+                settings=self.settings,
+                xp=self._xp,
+            ).operated_mapping_matrix_override
+            for index_group in index_groups
+        ]
+
+        column_order = np.argsort(np.concatenate(index_groups))
+
+        return self._xp.concatenate(matrix_list, axis=1)[:, column_order]
+
     @cached_property
     def operated_mapping_matrix_override(self) -> Optional[np.ndarray]:
         """
@@ -612,8 +705,18 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
             # (which is correct for both ordinary and operated light profiles).
             return None
 
-        if isinstance(self.light_profile_list[0], LightProfileOperated):
+        operated_list = [
+            isinstance(light_profile, LightProfileOperated)
+            for light_profile in self.light_profile_list
+        ]
+
+        if all(operated_list):
             return self.mapping_matrix
+
+        if any(operated_list):
+            return self._operated_mapping_matrix_of_mixed_list_from(
+                operated_list=operated_list
+            )
 
         if (
             self._xp is np

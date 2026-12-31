@@ -1,10 +1,12 @@
 import numpy as np
 import pytest
 
+import autofit as af
 import autoarray as aa
 import autogalaxy as ag
 
 from autogalaxy.profiles.light.linear import LightProfileLinear
+from autogalaxy.profiles.light.linear import abstract as linear_abstract
 from autogalaxy.profiles.light.linear import (
     LightProfileLinearObjFuncList,
 )
@@ -112,6 +114,52 @@ def test__operated_mapping_matrix_override__psf_none_returns_none(
     assert lp_linear_obj_func_list_operated.operated_mapping_matrix_override is None
 
 
+@pytest.mark.parametrize("operated_first", [True, False])
+@pytest.mark.parametrize("use_jax", [True, False])
+def test__operated_mapping_matrix_override__mixed_list__only_profiles_not_operated_are_convolved(
+    operated_first, use_jax, grid_2d_7x7, blurring_grid_2d_7x7, psf_3x3
+):
+    """
+    The list held by a `Basis` can mix the two types of profile. Whether a profile is convolved depends only on the
+    profile itself, not on the first one of the list.
+    """
+    if use_jax:
+        pytest.importorskip("jax")
+        import jax.numpy as xp
+    else:
+        xp = np
+
+    lp = ag.lp_linear.Gaussian(sigma=1.0)
+    lp_operated = ag.lp_linear_operated.Gaussian(sigma=0.5)
+    lp_1 = ag.lp_linear.Sersic(effective_radius=1.0)
+
+    light_profile_list = (
+        [lp_operated, lp, lp_1] if operated_first else [lp, lp_operated, lp_1]
+    )
+
+    lp_linear_obj_func_list = LightProfileLinearObjFuncList(
+        grid=grid_2d_7x7,
+        blurring_grid=blurring_grid_2d_7x7,
+        psf=psf_3x3,
+        light_profile_list=light_profile_list,
+        xp=xp,
+    )
+
+    matrix = np.array(lp_linear_obj_func_list.operated_mapping_matrix_override)
+
+    assert matrix.shape == (9, 3)
+
+    for column, light_profile in enumerate(light_profile_list):
+        if light_profile is lp_operated:
+            image = light_profile.image_2d_from(grid=grid_2d_7x7)
+        else:
+            image = light_profile.blurred_image_2d_from(
+                grid=grid_2d_7x7, blurring_grid=blurring_grid_2d_7x7, psf=psf_3x3
+            )
+
+        assert matrix[:, column] == pytest.approx(image.array, rel=1.0e-5)
+
+
 def test__lp_instance_from__returns_non_linear_instance_with_correct_type_and_centre():
     lp_linear = ag.lp_linear.Sersic(centre=(1.0, 2.0))
 
@@ -132,6 +180,137 @@ def test__lp_instance_from__returns_instance_with_correct_intensity():
     )
 
     assert lp_non_linear.intensity == 3.0
+
+
+LINEAR_OPERATED_NAMES = [
+    name
+    for name, cls in vars(ag.lp_linear_operated).items()
+    if isinstance(cls, type) and issubclass(cls, LightProfileLinear)
+]
+
+
+@pytest.mark.parametrize("name", LINEAR_OPERATED_NAMES)
+def test__lp_instance_from__linear_operated_profile__returns_operated_profile(name):
+    """
+    A solved profile which stopped being a `LightProfileOperated` would be convolved with the PSF a second time.
+    """
+    lp_linear = getattr(ag.lp_linear_operated, name)(
+        centre=(0.1, 0.2), ell_comps=(0.1, 0.05)
+    )
+
+    lp_solved = lp_linear.lp_instance_from(
+        linear_light_profile_intensity_dict={lp_linear: 3.0}
+    )
+
+    assert type(lp_solved) is getattr(ag.lp_operated, name)
+    assert not isinstance(lp_solved, LightProfileLinear)
+    assert lp_solved.intensity == 3.0
+
+    for parameter in lp_linear.parameters_dict_from(intensity=3.0):
+        if parameter != "intensity":
+            assert getattr(lp_solved, parameter) == getattr(lp_linear, parameter)
+
+
+class ExponentialOperated(ag.lp_linear.Exponential, ag.lp_operated.LightProfileOperated):
+    """
+    An operated linear light profile of a user, which has no counterpart in `lp_operated`.
+    """
+
+
+@pytest.fixture(name="blurred_twice_messages")
+def make_blurred_twice_messages(monkeypatch, caplog):
+    """
+    The logged messages that a solved light profile is convolved twice, which are otherwise logged once per process.
+    """
+    monkeypatch.setattr(linear_abstract, "_NO_OPERATED_COUNTERPART_WARNED", set())
+    caplog.set_level("WARNING", logger=linear_abstract.__name__)
+
+    return lambda: [
+        record.getMessage()
+        for record in caplog.records
+        if "convolved with the PSF twice" in record.getMessage()
+    ]
+
+
+def test__standard_lp_parent__operated_profile_without_counterpart__standard_profile_and_warning(
+    blurred_twice_messages,
+):
+    for _ in range(2):
+        assert ExponentialOperated().standard_lp_parent is ag.lp.Exponential
+
+    (message,) = blurred_twice_messages()
+
+    assert "set `standard_lp_parent` on ExponentialOperated" in message
+
+
+def test__standard_lp_parent__counterpart_has_same_name_but_is_another_profile__not_used(
+    blurred_twice_messages,
+):
+    """
+    `lp_operated.Gaussian` does not derive from this `Gaussian`, so it does not describe the same light.
+    """
+    standard = type("Gaussian", (ag.lp.Exponential,), {})
+    linear = type("Gaussian", (standard, LightProfileLinear), {})
+    linear_operated = type(
+        "Gaussian", (linear, ag.lp_operated.LightProfileOperated), {}
+    )
+
+    assert linear_operated().standard_lp_parent is standard
+    assert len(blurred_twice_messages()) == 1
+
+
+def test__standard_lp_parent__operated_profile_which_defines_it__used_without_warning(
+    blurred_twice_messages,
+):
+    """
+    The remedy which the warning names.
+    """
+
+    class SolvedOperated(ag.lp.Exponential, ag.lp_operated.LightProfileOperated):
+        pass
+
+    class LinearOperated(ExponentialOperated):
+        standard_lp_parent = SolvedOperated
+
+    lp_linear = LinearOperated(effective_radius=0.8)
+
+    lp_solved = lp_linear.lp_instance_from(
+        linear_light_profile_intensity_dict={lp_linear: 3.0}
+    )
+
+    assert not blurred_twice_messages()
+    assert type(lp_solved) is SolvedOperated
+    assert lp_solved.intensity == 3.0
+    assert lp_solved.effective_radius == 0.8
+
+
+def test__standard_lp_parent__subclass_of_linear_operated_profile__returns_operated_profile():
+    class CustomGaussian(ag.lp_linear_operated.Gaussian):
+        pass
+
+    assert CustomGaussian().standard_lp_parent is ag.lp_operated.Gaussian
+
+
+def test__visualize__operated_profile_without_counterpart__does_not_stop_the_fit(
+    masked_imaging_7x7, tmp_path, blurred_twice_messages
+):
+    """
+    A search visualizes the solved galaxies while it runs, so an exception there would stop it.
+    """
+    analysis = ag.AnalysisImaging(dataset=masked_imaging_7x7, use_jax=False)
+    instance = af.ModelInstance(
+        {
+            "galaxies": af.ModelInstance(
+                {"galaxy": ag.Galaxy(redshift=0.5, light=ExponentialOperated())}
+            )
+        }
+    )
+    paths = af.DirectoryPaths(name="custom_operated", path_prefix=str(tmp_path))
+
+    analysis.visualize(paths=paths, instance=instance, during_analysis=True)
+
+    # It is logged although the fit switches off `warnings.warn`.
+    assert len(blurred_twice_messages()) == 1
 
 
 def test__point_source_lp_instance_from__returns_standard_point_source():

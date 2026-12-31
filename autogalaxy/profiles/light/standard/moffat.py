@@ -99,7 +99,7 @@ class Moffat(LightProfile):
         """
 
         return self.image_2d_via_radii_from(
-            self.eccentric_radii_grid_from(grid=grid, xp=xp, **kwargs)
+            self.eccentric_radii_grid_from(grid=grid, xp=xp, **kwargs), xp=xp
         )
 
 

@@ -214,6 +214,48 @@ class SphProfile(GeometryProfile):
 
         return xp.multiply(radius[:, None], xp.vstack((sin_theta, cos_theta)).T)
 
+    @staticmethod
+    def _radii_from_squared(radii_squared, xp=np):
+        """
+        The square root of the squared radii, whose first JAX derivative is zero and not NaN at the profile centre.
+
+        The derivative of ``sqrt`` is infinite at zero, and the chain rule multiplies it by the zero derivative of
+        the square, which gives NaN. The derivative is therefore written out, with a value of zero at the centre. The
+        value is the square root itself for both NumPy and JAX.
+
+        Second derivatives with respect to the centre, for example from ``jax.hessian``, are NaN if a coordinate is
+        exactly there. They cannot be computed through the radius, and a constant as the derivative at the centre
+        would give a finite number which misses the curvature of that coordinate. The derivative there is therefore
+        the square root, which is zero but whose own derivative is not finite.
+
+        Parameters
+        ----------
+        radii_squared
+            The square of the radius of every coordinate, which is exactly zero at the profile centre.
+        """
+        if xp is np:
+            return np.sqrt(radii_squared)
+
+        import jax
+
+        @jax.custom_jvp
+        def radii_from(squared):
+            return xp.sqrt(squared)
+
+        @radii_from.defjvp
+        def radii_jvp_from(primals, tangents):
+            (squared,), (squared_dot,) = primals, tangents
+
+            is_centre = squared == 0.0
+            derivative = xp.where(
+                is_centre,
+                xp.sqrt(xp.where(is_centre, squared, 1.0)),
+                0.5 / xp.sqrt(xp.where(is_centre, 1.0, squared)),
+            )
+            return radii_from(squared), derivative * squared_dot
+
+        return radii_from(radii_squared)
+
     def _safe_radial_grid_from(self, grid: aa.type.Grid2DLike, xp=np):
         """
         Return the radial distance of each (y,x) coordinate from the profile centre twice: as the
@@ -498,11 +540,12 @@ class EllProfile(SphProfile):
         grid
             The (y, x) coordinates in the reference frame of the elliptical profile.
         """
-        return xp.sqrt(
+        return self._radii_from_squared(
             xp.add(
                 xp.square(grid.array[:, 1]),
                 xp.square(xp.divide(grid.array[:, 0], self.axis_ratio(xp))),
-            )
+            ),
+            xp=xp,
         )
 
     @aa.decorators.to_array
