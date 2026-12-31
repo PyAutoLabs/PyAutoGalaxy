@@ -50,6 +50,19 @@ def chain_tracer_from(profile_list):
     )
 
 
+def chain_tracer_of_model_from(profile_list):
+    """
+    As `chain_tracer_from`, where the basis is an `af.Model`.
+    """
+    return SimpleNamespace(
+        galaxies=[
+            SimpleNamespace(
+                bulge=af.Model(ag.lp_basis.Basis, profile_list=profile_list)
+            )
+        ]
+    )
+
+
 def basis_no_linear_instance_from(lp_chain_tracer):
     model = chaining_util.basis_no_linear_from(
         name="bulge", lp_chain_tracer=lp_chain_tracer
@@ -208,15 +221,8 @@ def test__basis_no_linear_from__basis_is_a_model__keeps_its_free_parameters(
 
     model = chaining_util.basis_no_linear_from(
         name="bulge",
-        lp_chain_tracer=SimpleNamespace(
-            galaxies=[
-                SimpleNamespace(
-                    bulge=af.Model(
-                        ag.lp_basis.Basis,
-                        profile_list=[free, fixed, af.Model(ag.mp.Isothermal)],
-                    )
-                )
-            ]
+        lp_chain_tracer=chain_tracer_of_model_from(
+            profile_list=[free, fixed, af.Model(ag.mp.Isothermal)]
         ),
     )
 
@@ -226,6 +232,39 @@ def test__basis_no_linear_from__basis_is_a_model__keeps_its_free_parameters(
     assert model.profile_list[1].prior_count == 0
     assert model.profile_list[1].intensity == 2.0
     assert model.profile_list[1].sigma == 0.7
+
+
+@pytest.mark.parametrize(
+    "cls, prior_count",
+    [(ag.lp.GaussianSph, 4), (ag.lp.SersicSph, 5), (ag.lp.Exponential, 6)],
+)
+def test__basis_no_linear_from__model_whose_constructor_fixes_a_parameter__keeps_its_class(
+    cls, prior_count
+):
+    """
+    An `af.Model` has no attribute for a parameter which the constructor of its class fixes.
+    """
+    model = chaining_util.basis_no_linear_from(
+        name="bulge",
+        lp_chain_tracer=chain_tracer_of_model_from(profile_list=[af.Model(cls)]),
+    )
+
+    assert [profile.cls for profile in model.profile_list] == [cls]
+    assert model.prior_count == prior_count
+
+
+@pytest.mark.parametrize(
+    "cls", [ag.lp_linear.Gaussian, ag.lp_linear_operated.Gaussian, ag.lp_snr.Gaussian]
+)
+def test__basis_no_linear_from__model_without_an_intensity__raises(cls):
+    """
+    Nothing has solved for or set the `intensity` of a model, so its light is not known.
+    """
+    with pytest.raises(AttributeError, match="intensity"):
+        chaining_util.basis_no_linear_from(
+            name="bulge",
+            lp_chain_tracer=chain_tracer_of_model_from(profile_list=[af.Model(cls)]),
+        )
 
 
 def test__basis_no_linear_from__basis_without_light__raises():
@@ -258,6 +297,23 @@ def test__mass_light_dark_basis_from__operated_profile__raises(
             ),
             linear_lp_to_standard=linear_lp_to_standard,
             use_gradient=use_gradient,
+        )
+
+
+def test__mass_light_dark_basis_from__operated_profile_is_a_model__raises():
+    operated = af.Model(
+        ag.lp_operated.Gaussian,
+        centre=(0.0, 0.0),
+        ell_comps=(0.0, 0.0),
+        intensity=2.0,
+        sigma=0.5,
+    )
+
+    with pytest.raises(ag.exc.ProfileException, match="operated.gaussian.Gaussian"):
+        chaining_util.mass_light_dark_basis_from(
+            light_result=None,
+            name="bulge",
+            lp_chain_tracer=chain_tracer_of_model_from(profile_list=[operated]),
         )
 
 

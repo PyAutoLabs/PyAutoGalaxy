@@ -323,19 +323,33 @@ def lp_chain_tracer_from(light_result, settings_search):
     return lp_chain_tracer
 
 
+def _profile_cls_from(profile) -> type:
+    """
+    Returns the class of a profile, or the class an `af.Model` of a profile creates.
+    """
+    return profile.cls if isinstance(profile, af.Model) else type(profile)
+
+
 def _keeps_fixed_parameters(cls: type, profile) -> bool:
     """
     Returns whether every parameter which the constructor of a profile class fixes has that value in a profile.
 
     A constructor cannot be given a parameter it fixes, so a profile made from it would lose any other value. For example
     `lp_snr.Gaussian` fixes `intensity` to 0.0, and a simulation then sets it to give the input signal-to-noise ratio.
+
+    An `af.Model` has no attribute for a fixed parameter, so its value is the fixed one. The exception is `intensity`,
+    which is only fixed where it is solved for or set later, so for a model it is not known.
     """
+    is_model = isinstance(profile, af.Model)
+
     for parent in cls.__mro__:
         derivation = parent.__dict__.get("__derivation__")
 
         if derivation is not None:
             for name, value in derivation.fixed.items():
-                if not np.array_equal(getattr(profile, name, None), value):
+                default = value if is_model and name != "intensity" else None
+
+                if not np.array_equal(getattr(profile, name, default), value):
                     return False
 
     return True
@@ -354,10 +368,7 @@ def _light_cls_no_linear_from(light_profile) -> type:
     light_profile
         The light profile, or an `af.Model` of one.
     """
-    if isinstance(light_profile, af.Model):
-        light_cls = light_profile.cls
-    else:
-        light_cls = type(light_profile)
+    light_cls = _profile_cls_from(profile=light_profile)
 
     if issubclass(light_cls, lp_linear.LightProfileLinear):
         if isinstance(light_profile, af.Model):
@@ -394,6 +405,9 @@ def basis_no_linear_from(name: str, lp_chain_tracer) -> af.Model:
     mass profile is converted to its light profile alone, and a profile which has no light is left out
     (a basis which has no light at all raises an exception).
 
+    The basis of the `lp_chain_tracer` can also be an `af.Model`. A model of a linear light profile
+    (e.g. `lp_linear.Gaussian`) is refused with an `AttributeError`, because its `intensity` is not solved for yet.
+
     Parameters
     ----------
     name
@@ -423,9 +437,7 @@ def basis_no_linear_from(name: str, lp_chain_tracer) -> af.Model:
     lp_model_list = []
 
     for light_profile in lp_instance.profile_list:
-        profile_cls = getattr(light_profile, "cls", type(light_profile))
-
-        if not issubclass(profile_cls, LightProfile):
+        if not issubclass(_profile_cls_from(profile=light_profile), LightProfile):
             continue
 
         light_cls = _light_cls_no_linear_from(light_profile=light_profile)
@@ -582,10 +594,12 @@ def mass_light_dark_basis_from(
     profile_list = lp_instance.profile_list
 
     for light_profile in profile_list:
-        if isinstance(light_profile, LightProfileOperated):
+        profile_cls = _profile_cls_from(profile=light_profile)
+
+        if issubclass(profile_cls, LightProfileOperated):
             raise exc.ProfileException(
                 f"The basis `{name}` contains the operated light profile "
-                f"{type(light_profile).__module__}.{type(light_profile).__name__}, which cannot be converted to a "
+                f"{profile_cls.__module__}.{profile_cls.__name__}, which cannot be converted to a "
                 "light and mass profile: its image already includes the PSF, so it does not trace the mass, and a fit "
                 "to imaging would convolve it with the PSF twice. Fit the operated light profile outside this basis, as its "
                 "own component of the galaxy."
