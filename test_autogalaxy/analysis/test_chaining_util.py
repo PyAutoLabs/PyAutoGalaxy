@@ -155,6 +155,89 @@ def test__basis_no_linear_from__profile_without_light__is_left_out():
     assert [type(profile) for profile in basis.profile_list] == [ag.lp.Gaussian]
 
 
+SNR_NAMES = [
+    name
+    for name, cls in vars(ag.lp_snr).items()
+    if isinstance(cls, type) and issubclass(cls, ag.LightProfile)
+]
+
+
+@pytest.mark.parametrize("name", SNR_NAMES)
+def test__basis_no_linear_from__snr_profile__keeps_the_intensity_a_simulation_set(
+    name, grid_2d_7x7
+):
+    """
+    The constructor of a `lp_snr` profile fixes `intensity`, which a simulation sets afterwards.
+    """
+    light_profile = getattr(ag.lp_snr, name)(signal_to_noise_ratio=10.0)
+    light_profile.set_intensity_from(grid=grid_2d_7x7, exposure_time=100.0)
+
+    basis = basis_no_linear_instance_from(
+        lp_chain_tracer=chain_tracer_from(profile_list=[light_profile])
+    )
+
+    (profile,) = basis.profile_list
+
+    assert type(profile) is getattr(ag.lp, name)
+    assert profile.intensity == light_profile.intensity
+    assert basis.image_2d_from(grid=grid_2d_7x7).array == pytest.approx(
+        light_profile.image_2d_from(grid=grid_2d_7x7).array, 1.0e-8
+    )
+
+
+@pytest.mark.parametrize(
+    "module, expected_cls",
+    [
+        (ag.lp, ag.lp.Gaussian),
+        (ag.lp_operated, ag.lp_operated.Gaussian),
+        (ag.lmp, ag.lp.Gaussian),
+        (ag.lmp_linear, ag.lp.Gaussian),
+    ],
+)
+def test__basis_no_linear_from__basis_is_a_model__keeps_its_free_parameters(
+    module, expected_cls
+):
+    free = af.Model(module.Gaussian)
+    fixed = af.Model(
+        module.Gaussian,
+        centre=(0.1, 0.2),
+        ell_comps=(0.1, 0.0),
+        intensity=2.0,
+        sigma=0.7,
+    )
+
+    model = chaining_util.basis_no_linear_from(
+        name="bulge",
+        lp_chain_tracer=SimpleNamespace(
+            galaxies=[
+                SimpleNamespace(
+                    bulge=af.Model(
+                        ag.lp_basis.Basis,
+                        profile_list=[free, fixed, af.Model(ag.mp.Isothermal)],
+                    )
+                )
+            ]
+        ),
+    )
+
+    assert [profile.cls for profile in model.profile_list] == [expected_cls] * 2
+    assert model.prior_count == 6
+    assert model.profile_list[0].sigma is free.sigma
+    assert model.profile_list[1].prior_count == 0
+    assert model.profile_list[1].intensity == 2.0
+    assert model.profile_list[1].sigma == 0.7
+
+
+def test__basis_no_linear_from__basis_without_light__raises():
+    with pytest.raises(ag.exc.ProfileException, match="`bulge` contains no light"):
+        chaining_util.basis_no_linear_from(
+            name="bulge",
+            lp_chain_tracer=chain_tracer_from(
+                profile_list=[ag.mp.Isothermal(), ag.mp.Gaussian()]
+            ),
+        )
+
+
 @pytest.mark.parametrize("linear_lp_to_standard", [True, False])
 @pytest.mark.parametrize("use_gradient", [True, False])
 @pytest.mark.parametrize(
