@@ -1,4 +1,5 @@
 from __future__ import annotations
+import inspect
 from typing import TYPE_CHECKING, Optional
 from pathlib import Path
 
@@ -11,7 +12,9 @@ import autofit as af
 if TYPE_CHECKING:
     from autogalaxy.analysis.result import Result
 
+from autogalaxy import exc
 from autogalaxy.profiles.light.abstract import LightProfile
+from autogalaxy.profiles.light.operated.abstract import LightProfileOperated
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
 from autogalaxy.galaxy.galaxy import Galaxy
 from autogalaxy.profiles.basis import Basis
@@ -318,6 +321,29 @@ def lp_chain_tracer_from(light_result, settings_search):
     return lp_chain_tracer
 
 
+def _light_cls_no_linear_from(light_profile: LightProfile):
+    """
+    Returns the class which describes the light of a light profile, without a linear intensity and without mass.
+
+    A linear light profile gives its `standard_lp_parent` and a light and mass profile the light profile it is declared
+    on. Any other profile gives its own class, so an operated light profile stays an operated one.
+    """
+    if isinstance(light_profile, lp_linear.LightProfileLinear):
+        light_cls = light_profile.standard_lp_parent
+    else:
+        light_cls = type(light_profile)
+
+    if issubclass(light_cls, lmp.LightMassProfile):
+        return next(
+            cls
+            for cls in light_cls.__mro__
+            if issubclass(cls, LightProfile)
+            and not issubclass(cls, lmp.LightMassProfile)
+        )
+
+    return light_cls
+
+
 def basis_no_linear_from(name: str, lp_chain_tracer) -> af.Model:
     """
     Returns a basis containing standard light profiles from a basis (e.g. an MGE) in the LIGHT PIPELINE result,
@@ -329,29 +355,25 @@ def basis_no_linear_from(name: str, lp_chain_tracer) -> af.Model:
     This is used to fix the lens light subtraction in the TOTAL MASS PIPELINE, as opposed to continue using
     linear light profiles which solve for the intensities for each iteration of the pipeline.
 
-    These profiles will have been converted from standard light profiles / linear light profiles to light and mass
-    profiles, where their light profile parameters (e.g. their `centre`, `ell_comps`) are used to set up the parameters
-    of the light and mass profile.
+    Every parameter of every profile (e.g. its `centre`, `ell_comps`, `intensity`) is fixed to its value in
+    the `lp_chain_tracer`, whose intensities are those solved for by the maximum log likelihood linear fit.
 
-    If a linear light profile is passed in, the function will return a light and mass profile where its `intensity` is
-    fixed to the solved for value of the maximum log likelihood linear fit.
-
-    The light and mass profiles can also be switched to variants which have a radial gradient in their mass-to-light
-    conversion, by setting the `include_mass_to_light_gradient` parameter to `True`.
-
+    Each profile keeps the light it describes: a Sersic stays a Sersic, and an operated light profile, whose image
+    already includes the PSF, stays an operated light profile (see `LightProfileLinear.standard_lp_parent`). A light and
+    mass profile is converted to its light profile alone, and a profile which has no light is left out.
 
     Parameters
     ----------
-    light_result
-        The result of the light pipeline, which determines the light and mass profiles used in the LIGHT DARK
-        MASS PIPELINE.
     name
         The name of the light profile in the light pipeline's galaxy model that the model is being created for
         (e.g. `bulge`).
+    lp_chain_tracer
+        The tracer of the light pipeline's result, where linear light profiles are converted to light profiles with
+        their solved for intensities (see `lp_chain_tracer_from`).
 
     Returns
     -------
-    The light and mass profile for a basis (e.g. an MGE) whose priors are initialized from a previous result.
+    The basis (e.g. an MGE) of standard light profiles, which has no free parameters.
     """
 
     try:
@@ -365,17 +387,15 @@ def basis_no_linear_from(name: str, lp_chain_tracer) -> af.Model:
     if lp_instance is None:
         return None
 
-    profile_list = lp_instance.profile_list
-
     lp_model_list = []
 
-    for i, light_profile in enumerate(profile_list):
-        lp_model = af.Model(lp.Gaussian)
+    for light_profile in lp_instance.light_profile_list:
+        light_cls = _light_cls_no_linear_from(light_profile=light_profile)
 
-        lp_model.centre = light_profile.centre
-        lp_model.ell_comps = light_profile.ell_comps
-        lp_model.intensity = light_profile.intensity
-        lp_model.sigma = light_profile.sigma
+        lp_model = af.Model(light_cls)
+
+        for arg in inspect.getfullargspec(light_cls).args[1:]:
+            setattr(lp_model, arg, getattr(light_profile, arg))
 
         lp_model_list += [lp_model]
 
@@ -490,6 +510,10 @@ def mass_light_dark_basis_from(
     The light and mass profiles can also be switched to variants which have a radial gradient in their mass-to-light
     conversion, by setting the `include_mass_to_light_gradient` parameter to `True`.
 
+    A basis which contains an operated light profile raises an exception. The image of such a profile already includes
+    the PSF (e.g. it is the emission of a point source), so it does not trace the mass, and there is no operated light
+    and mass profile.
+
     Parameters
     ----------
     light_result
@@ -513,6 +537,16 @@ def mass_light_dark_basis_from(
         return None
 
     profile_list = lp_instance.profile_list
+
+    for light_profile in profile_list:
+        if isinstance(light_profile, LightProfileOperated):
+            raise exc.ProfileException(
+                f"The basis `{name}` contains the operated light profile "
+                f"{type(light_profile).__module__}.{type(light_profile).__name__}, which cannot be converted to a "
+                "light and mass profile: its image already includes the PSF, so it does not trace the mass and "
+                "would be convolved with the PSF twice. Fit the operated light profile outside this basis, as its "
+                "own component of the galaxy."
+            )
 
     lmp_model_list = []
 
