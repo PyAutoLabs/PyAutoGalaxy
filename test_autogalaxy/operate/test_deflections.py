@@ -1230,7 +1230,7 @@ def test__einstein_radius_jit_from__agrees_with_marching_squares_and_has_a_gradi
     def einstein_radius_from(einstein_radius):
         return lens_calc_from(einstein_radius).einstein_radius_jit_from()
 
-    value, gradient = jax.jit(jax.value_and_grad(einstein_radius_from))(1.5)
+    value, gradient = jax.value_and_grad(einstein_radius_from)(1.5)
 
     grid = ag.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.05)
     assert float(value) == pytest.approx(

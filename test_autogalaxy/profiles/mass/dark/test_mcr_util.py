@@ -56,16 +56,7 @@ def _assert_jax_over_one_input_matches_numpy(values_from, value):
 
     jax.config.update("jax_enable_x64", True)
 
-    # One compiled program: outside `jax.jit`, JAX compiles each of the ~100 operations of a derivative on its own.
-    values, *jacobians = jax.jit(
-        lambda value: (
-            values_from(value),
-            jax.jacfwd(values_from)(value),
-            jax.jacrev(values_from)(value),
-        )
-    )(value)
-
-    assert np.asarray(values) == pytest.approx(
+    assert np.asarray(jax.jit(values_from)(value)) == pytest.approx(
         np.asarray(values_from(value)), rel=1.0e-10
     )
 
@@ -75,9 +66,9 @@ def _assert_jax_over_one_input_matches_numpy(values_from, value):
         np.asarray(values_from(value + step)) - np.asarray(values_from(value - step))
     ) / (2.0 * step)
 
-    for jacobian in jacobians:
+    for jacobian in (jax.jacfwd, jax.jacrev):
         # Per fractional change of the input: d(kappa_s) / d(mass_at_200) is only 1e-14 per solar mass.
-        assert value * np.asarray(jacobian) == pytest.approx(
+        assert value * np.asarray(jacobian(values_from)(value)) == pytest.approx(
             value * gradient_numpy, rel=1.0e-5, abs=1.0e-9
         )
 

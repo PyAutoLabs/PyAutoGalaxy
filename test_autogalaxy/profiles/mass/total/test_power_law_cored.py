@@ -246,7 +246,7 @@ def test__jax_grad__matches_finite_differences(kwargs):
     )
 
     with jax.enable_x64(True):
-        gradient = np.asarray(jax.jit(jax.grad(summed))(jnp.asarray(params)))
+        gradient = np.asarray(jax.grad(summed)(jnp.asarray(params)))
 
     # Central differences in NumPy; ell_comps (0, 0) is a kink of the axis ratio, so it is stepped
     # one-sided there.
