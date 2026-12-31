@@ -61,14 +61,12 @@ def test__masked_zero_slots__value_and_gradients_match_no_padding(
         def summed(grid, params, mask):
             return jnp.sum(profile_cls.vmapped_deflections_from(grid, params, mask))
 
-        value_padded = summed(grid, padded, mask_padded)
-        value_real = summed(grid, real, mask_real)
-        d_grid_padded, d_params_padded = jax.grad(summed, argnums=(0, 1))(
+        value_and_grad = jax.jit(jax.value_and_grad(summed, argnums=(0, 1)))
+
+        value_padded, (d_grid_padded, d_params_padded) = value_and_grad(
             grid, padded, mask_padded
         )
-        d_grid_real, d_params_real = jax.grad(summed, argnums=(0, 1))(
-            grid, real, mask_real
-        )
+        value_real, (d_grid_real, d_params_real) = value_and_grad(grid, real, mask_real)
 
     assert np.isfinite(np.asarray(d_grid_padded)).all()
     assert np.isfinite(np.asarray(d_params_padded)).all()
@@ -93,12 +91,14 @@ def test__all_slots_masked__deflections_and_gradients_are_zero(
         params = jnp.zeros((3, len(real_params[0])))
         mask = jnp.array([False, False, False])
 
-        def summed(grid, params):
+        def summed(grid, params, mask):
             return jnp.sum(profile_cls.vmapped_deflections_from(grid, params, mask))
 
-        d_grid, d_params = jax.grad(summed, argnums=(0, 1))(grid, params)
+        value, (d_grid, d_params) = jax.jit(
+            jax.value_and_grad(summed, argnums=(0, 1))
+        )(grid, params, mask)
 
-    assert float(summed(grid, params)) == 0.0
+    assert float(value) == 0.0
     assert np.all(np.asarray(d_grid) == 0.0)
     assert np.all(np.asarray(d_params) == 0.0)
 
@@ -119,10 +119,11 @@ def test__cnfw_sph__vmapped_gradients_finite_and_match_finite_differences():
     def summed(grid, params):
         return jnp.sum(ag.mp.cNFWSph.vmapped_deflections_from(grid, params, mask))
 
+    gradient_from = jax.jit(jax.grad(summed, argnums=(0, 1)))
+    summed = jax.jit(summed)
+
     with jax.enable_x64(True):
-        d_grid, d_params = jax.grad(summed, argnums=(0, 1))(
-            jnp.array(grid), jnp.array(params)
-        )
+        d_grid, d_params = gradient_from(jnp.array(grid), jnp.array(params))
 
         # Not smaller: the closed forms lose precision within ~1e-6 of the scale radius,
         # which a smaller central difference amplifies.

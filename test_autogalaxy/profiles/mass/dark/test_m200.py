@@ -185,6 +185,9 @@ def test__gradients_match_finite_differences():
         )
         return jnp.stack([jnp.log(halo.kappa_s), jnp.log(halo.scale_radius)])
 
+    jacobian_from = jax.jit(jax.jacfwd(native_from))
+    native_from = jax.jit(native_from)
+
     vector = jnp.asarray([13.0, 0.5, 1.3])
     step = 1.0e-5
 
@@ -200,7 +203,7 @@ def test__gradients_match_finite_differences():
         axis=1,
     )
 
-    assert np.asarray(jax.jacfwd(native_from)(vector)) == pytest.approx(
+    assert np.asarray(jacobian_from(vector)) == pytest.approx(
         differences, abs=1e-6
     )
 

@@ -1230,7 +1230,7 @@ def test__einstein_radius_jit_from__agrees_with_marching_squares_and_has_a_gradi
     def einstein_radius_from(einstein_radius):
         return lens_calc_from(einstein_radius).einstein_radius_jit_from()
 
-    value, gradient = jax.value_and_grad(einstein_radius_from)(1.5)
+    value, gradient = jax.jit(jax.value_and_grad(einstein_radius_from))(1.5)
 
     grid = ag.Grid2D.uniform(shape_native=(100, 100), pixel_scales=0.05)
     assert float(value) == pytest.approx(
@@ -1315,12 +1315,16 @@ def test__hessian_from__jax__matches_the_derivative_of_every_point_alone(mass, u
 
     hessian = jax.jit(lambda: lens_calc.hessian_from(grid=grid, xp=jnp))()
 
-    for i, (y, x) in enumerate(np.array(grid.array)):
-        (yy, xy), (yx, xx) = np.array(
-            jax.jacfwd(lens_calc.deflections_yx_scalar, argnums=(0, 1))(
-                jnp.array(y), jnp.array(x), (0.37, 0.37)
-            )
+    # Compiled once and called with one coordinate at a time.
+    jacobian_from = jax.jit(
+        jax.jacfwd(
+            lambda y, x: lens_calc.deflections_yx_scalar(y, x, (0.37, 0.37)),
+            argnums=(0, 1),
         )
+    )
+
+    for i, (y, x) in enumerate(np.array(grid.array)):
+        (yy, xy), (yx, xx) = np.array(jacobian_from(jnp.array(y), jnp.array(x)))
 
         assert [float(component[i]) for component in hessian] == pytest.approx(
             [yy, xy, yx, xx], rel=1.0e-10, abs=1.0e-12

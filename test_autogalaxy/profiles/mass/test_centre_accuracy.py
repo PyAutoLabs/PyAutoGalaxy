@@ -1267,7 +1267,7 @@ def test__ell_comps_gradient_finite_at_zero_and_matches_finite_difference(profil
         return xp.sum(xp.asarray(deflections.array if xp is jnp else deflections))
 
     with jax.enable_x64(True):
-        gradient = jax.grad(lambda e: summed(e, jnp))
+        gradient = jax.jit(jax.grad(lambda e: summed(e, jnp)))
         at_zero = np.asarray(gradient(jnp.zeros(2, dtype=jnp.float64)))
         e0 = np.array([2.0e-3, -1.0e-3])
         at_small_e = np.asarray(gradient(jnp.asarray(e0)))
@@ -1329,7 +1329,7 @@ def test__dpie_ell_comps_gradient_at_and_near_zero_matches_finite_difference_lim
         return (4.0 * central(h) - central(2.0 * h)) / 3.0
 
     with jax.enable_x64(True):
-        gradient = jax.grad(lambda e: summed(e, jnp))
+        gradient = jax.jit(jax.grad(lambda e: summed(e, jnp)))
 
         for e in [
             np.zeros(2),
