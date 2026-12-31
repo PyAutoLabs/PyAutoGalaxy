@@ -2,9 +2,7 @@
 from autogalaxy.profiles.light.standard.sersic_core import SersicCore
 
 
-class ExponentialCore(
-    SersicCore, fixed={"sersic_index": 1.0}, defaults={"radius_break": 0.01}
-):
+class ExponentialCore(SersicCore, fixed={"sersic_index": 1.0}):
     """
     The elliptical cored-Exponential light profile.
     """

@@ -15,7 +15,7 @@ class SersicCore(Sersic):
         ell_comps: Tuple[float, float] = (0.0, 0.0),
         effective_radius: float = 0.6,
         sersic_index: float = 4.0,
-        radius_break: float = 0.01,
+        radius_break: float = 0.025,
         intensity: float = 0.05,
         gamma: float = 0.25,
         alpha: float = 3.0,
