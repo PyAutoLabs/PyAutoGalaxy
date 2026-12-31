@@ -181,10 +181,11 @@ def test__jax_hessian_of_image__centre_on_pixel_centre__is_not_a_finite_wrong_nu
         return jnp.sum(profile.image_2d_from(grid=grid, xp=jnp).array ** 2)
 
     with jax.enable_x64(True):
-        # A constant which hides the centre can still be differentiated by some orders of the two derivatives.
+        # Compiled whole: outside `jax.jit`, JAX compiles each operation of a derivative on its own.
         hessian_from = jax.jit(jax.hessian(total))
         gradient_from = jax.jit(jax.grad(total))
 
+        # A constant which hides the centre can still be differentiated by some orders of the two derivatives.
         for hessian in (
             hessian_from,
             jax.jit(jax.jacrev(jax.jacfwd(total))),
