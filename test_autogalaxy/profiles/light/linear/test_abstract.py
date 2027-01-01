@@ -799,6 +799,91 @@ def test__mapping_matrix__two_basis_mge_is_grouped_by_ell_comps():
         )
 
 
+def _parameter_from(value, parameter_type):
+    if parameter_type == "jax":
+        return pytest.importorskip("jax.numpy").asarray(value)
+
+    return parameter_type(value)
+
+
+@pytest.mark.parametrize(
+    "parameter_type", [float, np.float64, np.float32, np.array, "jax"]
+)
+def test__mapping_matrix__numpy_path_groups_every_type_of_parameter(parameter_type):
+    """
+    Every profile holds its own objects, so the groups can only come from their values. An array of one value
+    (e.g. a JAX array) cannot be hashed.
+    """
+    grid, blurring_grid, psf = _shared_geometry_grids()
+
+    def func_list_from(parameter_type):
+        return LightProfileLinearObjFuncList(
+            grid=grid,
+            blurring_grid=blurring_grid,
+            psf=psf,
+            light_profile_list=[
+                ag.lp_linear.Gaussian(
+                    centre=tuple(
+                        _parameter_from(value, parameter_type) for value in (0.1, -0.2)
+                    ),
+                    ell_comps=tuple(
+                        _parameter_from(value, parameter_type) for value in ell_comps
+                    ),
+                    sigma=sigma,
+                )
+                for ell_comps, sigma in [
+                    ((0.2, 0.3), 0.1),
+                    ((-0.1, 0.0), 0.1),
+                    ((0.2, 0.3), 0.4),
+                    ((-0.1, 0.0), 0.4),
+                ]
+            ],
+        )
+
+    func_list = func_list_from(parameter_type=parameter_type)
+    func_list_float = func_list_from(parameter_type=float)
+
+    assert func_list._shared_eccentric_radii_index_groups == [[0, 2], [1, 3]]
+
+    # The precision of a 32 bit parameter.
+    rel = 1.0e-5 if parameter_type is np.float32 else 1.0e-12
+
+    for name in ("mapping_matrix", "operated_mapping_matrix_override"):
+        assert np.array(getattr(func_list, name)) == pytest.approx(
+            np.array(getattr(func_list_float, name)), rel=rel
+        )
+
+
+def test__fit__numpy_fit_of_a_basis_with_jax_parameters__same_as_with_floats(
+    masked_imaging_7x7,
+):
+    """
+    The case which was reported: a NumPy fit of a multi-Gaussian expansion whose parameters are JAX arrays.
+    """
+    jnp = pytest.importorskip("jax.numpy")
+
+    def figure_of_merit_from(asarray):
+        basis = ag.lp_basis.Basis(
+            profile_list=[
+                ag.lp_linear.Gaussian(
+                    centre=(asarray(0.05), asarray(0.02)),
+                    ell_comps=(asarray(0.1), asarray(0.05)),
+                    sigma=asarray(sigma),
+                )
+                for sigma in (0.5, 1.0, 2.0)
+            ]
+        )
+
+        return ag.FitImaging(
+            dataset=masked_imaging_7x7,
+            galaxies=[ag.Galaxy(redshift=0.5, bulge=basis)],
+        ).figure_of_merit
+
+    assert figure_of_merit_from(jnp.asarray) == pytest.approx(
+        figure_of_merit_from(float), rel=1.0e-8
+    )
+
+
 def test__operated_mapping_matrix_override__jax_shared_geometry__value_and_gradient_match_the_loop(
     grid_2d_7x7, blurring_grid_2d_7x7, psf_3x3
 ):
