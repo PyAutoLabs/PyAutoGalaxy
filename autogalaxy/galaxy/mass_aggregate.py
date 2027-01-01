@@ -19,6 +19,7 @@ import autoarray as aa
 
 from autogalaxy.profiles.mass.abstract import profile_sum
 from autogalaxy.profiles.mass.abstract.abstract import MassProfile
+from autogalaxy.profiles import attribute_util
 
 
 class MassProfileAggregate:
@@ -162,23 +163,8 @@ class MassProfileAggregate:
         This is used for visualization, for example plotting the centres of all light profiles colored by their profile.
         """
 
-        def extract(value, name):
-            try:
-                return getattr(value, name)
-            except (AttributeError, IndexError):
-                return None
-
-        attributes = [
-            extract(value, attr_name)
-            for value in self.__dict__.values()
-            if isinstance(value, cls)
-        ]
-
-        attributes = list(filter(None, attributes))
-
-        if attributes == []:
-            return None
-        elif isinstance(attributes[0], float):
-            return aa.ArrayIrregular(values=attributes)
-        elif isinstance(attributes[0], tuple):
-            return aa.Grid2DIrregular(values=attributes)
+        return attribute_util.irregular_from(
+            objects=[value for value in self.__dict__.values() if isinstance(value, cls)],
+            attr_name=attr_name,
+            filter_nones=True,
+        )

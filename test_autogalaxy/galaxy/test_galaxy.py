@@ -340,6 +340,22 @@ def test__extract_attribute__mixed_light_and_mass_profiles__filters_by_cls():
     assert values.in_list == [1.0, 2.0, 3.0]
 
 
+def test__extract_attribute__zero_and_integer_values_are_kept():
+    galaxy = ag.Galaxy(
+        redshift=0.5,
+        shear=ag.mp.ExternalShear(gamma_1=0.0, gamma_2=0.05),
+        mass=ag.mp.IsothermalSph(einstein_radius=1),
+    )
+
+    values = galaxy.extract_attribute(cls=ag.mp.MassProfile, attr_name="gamma_1")
+
+    assert values.in_list == [0.0]
+
+    values = galaxy.extract_attribute(cls=ag.mp.MassProfile, attr_name="einstein_radius")
+
+    assert values.in_list == [1]
+
+
 def test__image_2d_from__does_not_include_linear_light_profiles(grid_2d_7x7, lp_0):
     lp_linear = ag.lp_linear.Sersic(effective_radius=2.0, sersic_index=2.0)
 

@@ -21,6 +21,7 @@ from autogalaxy.galaxy.galaxy import Galaxy
 from autogalaxy.profiles.basis import Basis
 from autogalaxy.profiles.light.linear import LightProfileLinear
 from autogalaxy.operate.image import OperateImageGalaxies
+from autogalaxy.profiles import attribute_util
 
 
 class Galaxies(List, OperateImageGalaxies):
@@ -382,7 +383,7 @@ class Galaxies(List, OperateImageGalaxies):
             mass_obj=self, centre=centre, grid=grid, **kwargs
         )
 
-    def extract_attribute(self, cls, attr_name):
+    def extract_attribute(self, cls, attr_name, filter_nones: bool = False):
         """
         Returns an attribute of a class in all galaxies as a `ValueIrregular` or `Grid2DIrregular` object.
 
@@ -402,28 +403,23 @@ class Galaxies(List, OperateImageGalaxies):
 
         GridIrregular2D(grid=[(centre_y_0, centre_x_0), (centre_y_1, centre_x_1), (centre_y_2, centre_x_2)])
 
+        A profile without the attribute has a `None` entry in an `ArrayIrregular`. The Nones can be removed by setting
+        `filter_nones=True`, and are always removed from a `Grid2DIrregular`. If no profile has the attribute, `None` is
+        returned.
+
         This is used for visualization, for example plotting the centres of all mass profiles colored by their profile.
         """
 
-        def extract(value, name):
-            try:
-                return getattr(value, name)
-            except (AttributeError, IndexError):
-                return None
-
-        attributes = [
-            extract(value, attr_name)
-            for galaxy in self
-            for value in galaxy.__dict__.values()
-            if isinstance(value, cls)
-        ]
-
-        if attributes == []:
-            return None
-        elif isinstance(attributes[0], float):
-            return aa.ArrayIrregular(values=attributes)
-        elif isinstance(attributes[0], tuple):
-            return aa.Grid2DIrregular(values=attributes)
+        return attribute_util.irregular_from(
+            objects=[
+                value
+                for galaxy in self
+                for value in galaxy.__dict__.values()
+                if isinstance(value, cls)
+            ],
+            attr_name=attr_name,
+            filter_nones=filter_nones,
+        )
 
     @property
     def perform_inversion(self) -> bool:
