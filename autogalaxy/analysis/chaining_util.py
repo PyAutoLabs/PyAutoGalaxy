@@ -406,7 +406,15 @@ def _is_gaussian_light(profile) -> bool:
         gaussian_cls = lp.GaussianMultipole
 
         for name in ("multipole_3_comps", "multipole_4_comps"):
-            if not np.array_equal(getattr(profile, name, None), (0.0, 0.0)):
+            multipole_comps = getattr(profile, name, None)
+
+            if isinstance(multipole_comps, af.TuplePrior):
+                # Only the fixed components, so a free one makes the length differ from that of (0.0, 0.0).
+                multipole_comps = [
+                    value for _, value in multipole_comps.instance_tuples
+                ]
+
+            if not np.array_equal(multipole_comps, (0.0, 0.0)):
                 return False
 
     return issubclass(profile_cls, gaussian_cls) and all(

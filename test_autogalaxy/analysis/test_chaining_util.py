@@ -480,6 +480,52 @@ def test__mass_light_dark_basis_from__gaussian_multipole__raises_unless_it_is_a_
     )
 
 
+@pytest.mark.parametrize("order", [3, 4])
+@pytest.mark.parametrize("component", [0, 1])
+@pytest.mark.parametrize("value", [0.0, 0, 0.1, "free"])
+def test__mass_light_dark_basis_from__gaussian_multipole_model__components_set_one_at_a_time(
+    value, component, order
+):
+    """
+    The components of a model stay a `TuplePrior` when each is set, rather than becoming a tuple.
+    """
+    light_profile = af.Model(ag.lp.GaussianMultipole, intensity=2.0)
+
+    for i in (3, 4):
+        for j in (0, 1):
+            if (i, j) != (order, component):
+                setattr(
+                    getattr(light_profile, f"multipole_{i}_comps"),
+                    f"multipole_{i}_comps_{j}",
+                    0.0,
+                )
+
+    if value != "free":
+        setattr(
+            getattr(light_profile, f"multipole_{order}_comps"),
+            f"multipole_{order}_comps_{component}",
+            value,
+        )
+
+    def model_from():
+        return chaining_util.mass_light_dark_basis_from(
+            light_result=None,
+            name="bulge",
+            lp_chain_tracer=chain_tracer_of_model_from(profile_list=[light_profile]),
+        )
+
+    if value != 0:
+        with pytest.raises(ag.exc.ProfileException, match="GaussianMultipole"):
+            model_from()
+        return
+
+    (lmp_model,) = model_from().profile_list
+
+    assert lmp_model.cls is ag.lmp_linear.Gaussian
+    assert lmp_model.sigma is light_profile.sigma
+    assert lmp_model.intensity == 2.0
+
+
 def test__mass_light_dark_basis_from__subclass_with_another_image__raises():
     class GaussianTwice(ag.lp.Gaussian):
         def image_2d_via_radii_from(self, grid_radii, xp=None):
