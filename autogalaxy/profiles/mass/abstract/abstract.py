@@ -20,6 +20,7 @@ import autoarray as aa
 
 from autogalaxy.cosmology.model import LensingCosmology
 from autogalaxy.profiles.geometry_profiles import EllProfile
+from autogalaxy.profiles import attribute_util
 
 
 class MassProfile(EllProfile):
@@ -454,10 +455,4 @@ class MassProfile(EllProfile):
         """
 
         if isinstance(self, cls):
-            if hasattr(self, attr_name):
-                attribute = getattr(self, attr_name)
-
-                if isinstance(attribute, float):
-                    return aa.ArrayIrregular(values=[attribute])
-                if isinstance(attribute, tuple):
-                    return aa.Grid2DIrregular(values=[attribute])
+            return attribute_util.irregular_from(objects=[self], attr_name=attr_name)

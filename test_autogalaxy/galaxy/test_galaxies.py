@@ -397,6 +397,24 @@ def test__cls_list_from__no_pixelization_galaxy__returns_empty_list():
     assert galaxies.cls_list_from(cls=ag.Pixelization) == []
 
 
+def test__extract_attribute__does_not_depend_on_which_galaxy_is_first():
+    shear = ag.Galaxy(redshift=0.5, shear=ag.mp.ExternalShear(gamma_1=0.05))
+    mass = ag.Galaxy(redshift=0.5, mass=ag.mp.IsothermalSph(einstein_radius=1.3))
+
+    for galaxies, expected in (([shear, mass], [None, 1.3]), ([mass, shear], [1.3, None])):
+        galaxies = ag.Galaxies(galaxies=galaxies)
+
+        values = galaxies.extract_attribute(
+            cls=ag.mp.MassProfile, attr_name="einstein_radius"
+        )
+        assert values.in_list == expected
+
+        values = galaxies.extract_attribute(
+            cls=ag.mp.MassProfile, attr_name="einstein_radius", filter_nones=True
+        )
+        assert values.in_list == [1.3]
+
+
 def test__plane_image_from(grid_2d_7x7):
     galaxy = ag.Galaxy(redshift=0.5, light=ag.lp.Sersic(intensity=1.0))
 
