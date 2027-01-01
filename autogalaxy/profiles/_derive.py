@@ -240,7 +240,7 @@ def derived_init_from(
         example `{"intensity": 1.0}` for a linear light profile or
         `{"ell_comps": (0.0, 0.0)}` for a spherical profile.
     defaults
-        Parameters whose default differs from the parent's, for example `{"radius_break": 0.01}`.
+        Parameters whose default differs from the parent's, for example `{"ra": 0.1}`.
     init_from
         The parent classes whose constructors are called, in order. Defaults to the first base class.
     signature_from

@@ -97,9 +97,7 @@ class SersicCore(Sersic):
         )
 
 
-class SersicCoreSph(
-    SersicCore, fixed={"ell_comps": (0.0, 0.0)}, defaults={"radius_break": 0.01}
-):
+class SersicCoreSph(SersicCore, fixed={"ell_comps": (0.0, 0.0)}):
     """
     The spherical cored-Sersic light profile.
     """
