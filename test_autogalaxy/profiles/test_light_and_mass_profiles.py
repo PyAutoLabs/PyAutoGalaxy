@@ -633,3 +633,13 @@ def test__lmp_linear__deflections_memo_separates_masses_with_the_same_solved_int
 
 def test__lmp__dict_is_unchanged_without_a_mass_intensity():
     assert "attributes" not in to_dict(ag.lmp.Sersic())
+
+
+@pytest.mark.parametrize("cls", [ag.lmp.Chameleon, ag.lmp.ChameleonSph])
+def test__chameleon__defaults_give_positive_light_and_mass(cls):
+    """The profile is a difference of two cores, positive only if core_radius_1 > core_radius_0."""
+    profile = cls()
+    grid = ag.Grid2DIrregular([(0.0, 0.01), (0.0, 1.0), (3.0, 4.0)])
+
+    assert (profile.image_2d_from(grid=grid).array > 0.0).all()
+    assert (profile.convergence_2d_from(grid=grid).array > 0.0).all()

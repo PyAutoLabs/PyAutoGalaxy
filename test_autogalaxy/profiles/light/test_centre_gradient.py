@@ -119,7 +119,7 @@ def test__jax_grad_of_image__centre_on_pixel_centre__matches_finite_difference(n
     parameters = flat_parameters_from(kwargs)
 
     with jax.enable_x64(True):
-        gradient = np.asarray(jax.grad(total)(jnp.array(parameters)))
+        gradient = np.asarray(jax.jit(jax.grad(total))(jnp.array(parameters)))
 
     assert np.all(np.isfinite(gradient))
 
@@ -153,7 +153,9 @@ def test__jax_grad_of_image__sersic_multipole__centre_on_pixel_centre__is_finite
         return jnp.sum(profile.image_2d_from(grid=grid, xp=jnp).array ** 2)
 
     with jax.enable_x64(True):
-        gradient = np.asarray(jax.grad(total)(jnp.array(flat_parameters_from(kwargs))))
+        gradient = np.asarray(
+            jax.jit(jax.grad(total))(jnp.array(flat_parameters_from(kwargs)))
+        )
 
     assert np.all(np.isfinite(gradient))
     assert np.all(gradient[:2] != 0.0)
@@ -179,23 +181,26 @@ def test__jax_hessian_of_image__centre_on_pixel_centre__is_not_a_finite_wrong_nu
         return jnp.sum(profile.image_2d_from(grid=grid, xp=jnp).array ** 2)
 
     with jax.enable_x64(True):
+        # Compiled whole: outside `jax.jit`, JAX compiles each operation of a derivative on its own.
+        hessian_from = jax.jit(jax.hessian(total))
+        gradient_from = jax.jit(jax.grad(total))
+
         # A constant which hides the centre can still be differentiated by some orders of the two derivatives.
         for hessian in (
-            jax.hessian(total),
-            jax.jit(jax.jacrev(jax.grad(total))),
-            jax.jacrev(jax.jacfwd(total)),
-            jax.jacrev(jax.jacrev(total)),
-            jax.jacfwd(jax.jacfwd(total)),
+            hessian_from,
+            jax.jit(jax.jacrev(jax.jacfwd(total))),
+            jax.jit(jax.jacrev(jax.jacrev(total))),
+            jax.jit(jax.jacfwd(jax.jacfwd(total))),
         ):
             assert np.all(np.isnan(np.diag(hessian(jnp.array(centre)))))
 
         off_centre = np.array(centre) + np.array([0.03, 0.02])
-        hessian = np.asarray(jax.hessian(total)(jnp.array(off_centre)))
+        hessian = np.asarray(hessian_from(jnp.array(off_centre)))
 
         finite_difference = np.array(
             [
                 finite_difference_from(
-                    lambda vector: float(jax.grad(total)(jnp.array(vector))[i]),
+                    lambda vector: float(gradient_from(jnp.array(vector))[i]),
                     off_centre,
                 )
                 for i in range(2)
@@ -237,7 +242,7 @@ def test__jax_grad_of_operated_mapping_matrix__centre_on_pixel_centre__matches_f
     parameters = np.array([*centre, 0.15, 0.05])
 
     with jax.enable_x64(True):
-        gradient = np.asarray(jax.grad(total)(jnp.array(parameters)))
+        gradient = np.asarray(jax.jit(jax.grad(total))(jnp.array(parameters)))
 
     assert np.all(np.isfinite(gradient))
     assert gradient == pytest.approx(
