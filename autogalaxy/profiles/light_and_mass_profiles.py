@@ -192,14 +192,12 @@ class SersicCoreSph(SersicCore, LightMassProfile, fixed={"ell_comps": (0.0, 0.0)
     """
 
 
-# The light and mass Chameleon's second core radius defaults to 0.005, not to the mass profile's 0.02.
 class Chameleon(
     lp.Chameleon,
     mp.Chameleon,
     LightMassProfile,
     init_from=(lp.Chameleon, mp.Chameleon),
     signature_from=mp.Chameleon,
-    defaults={"core_radius_1": 0.005},
 ):
     """
     The elliptical Chameleon light and mass profile.

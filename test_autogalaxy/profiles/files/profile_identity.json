@@ -63,7 +63,7 @@
     "upper_limit": 1000000.0
    }
   },
-  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, core_radius_0: float = 0.01, core_radius_1: float = 0.005, mass_to_light_ratio: float = 1.0)"
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), ell_comps: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, core_radius_0: float = 0.01, core_radius_1: float = 0.02, mass_to_light_ratio: float = 1.0)"
  },
  "lmp.ChameleonSph": {
   "class_path": "autogalaxy.profiles.light_and_mass_profiles.ChameleonSph",
@@ -116,7 +116,7 @@
     "upper_limit": 1000000.0
    }
   },
-  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, core_radius_0: float = 0.01, core_radius_1: float = 0.005, mass_to_light_ratio: float = 1.0)"
+  "signature": "(centre: Tuple[float, float] = (0.0, 0.0), intensity: float = 0.1, core_radius_0: float = 0.01, core_radius_1: float = 0.02, mass_to_light_ratio: float = 1.0)"
  },
  "lmp.DevVaucouleurs": {
   "class_path": "autogalaxy.profiles.light_and_mass_profiles.DevVaucouleurs",
