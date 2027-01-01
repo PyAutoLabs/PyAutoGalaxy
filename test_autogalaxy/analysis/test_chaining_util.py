@@ -21,7 +21,9 @@ def test_mass_and_fields_from_carries_flat_field_with_updated_mass():
     )
 
     model = af.Collection(
-        galaxies=af.Collection(lens=af.Model(ag.Galaxy, redshift=0.5, mass=chained_mass)),
+        galaxies=af.Collection(
+            lens=af.Model(ag.Galaxy, redshift=0.5, mass=chained_mass)
+        ),
         fields=chained_field,
     )
 
@@ -348,3 +350,233 @@ def test__mass_light_dark_basis_from__no_operated_profile__light_and_mass_profil
 
     # The mass-to-light parameters are shared by the profiles of the basis.
     assert model.prior_count == (2 if use_gradient else 1)
+
+
+def light_result_from(bulge, bulge_model=None):
+    """
+    The part of a `Result` which `mass_light_dark_from` reads.
+    """
+    return SimpleNamespace(
+        instance=SimpleNamespace(
+            galaxies=SimpleNamespace(lens=SimpleNamespace(bulge=bulge))
+        ),
+        model=SimpleNamespace(
+            galaxies=SimpleNamespace(lens=SimpleNamespace(bulge=bulge_model))
+        ),
+        max_log_likelihood_fit=None,
+    )
+
+
+def profiles_from(*modules):
+    """
+    An instance of every light and mass profile class of the modules.
+    """
+    kwargs_dict = {
+        "ShapeletPolar": {"n": 2, "m": 0},
+        "ShapeletCartesian": {"n_y": 1, "n_x": 1},
+        "ShapeletExponential": {"n": 2, "m": 0},
+    }
+
+    return [
+        cls(**kwargs_dict.get(cls.__name__.removesuffix("Sph"), {}))
+        for module in modules
+        for name, cls in vars(module).items()
+        if isinstance(cls, type)
+        and issubclass(cls, (ag.LightProfile, ag.mp.MassProfile))
+        and not name.startswith("LightProfile")
+    ]
+
+
+ALL_PROFILES = profiles_from(
+    ag.lp,
+    ag.lp_linear,
+    ag.lp_operated,
+    ag.lp_linear_operated,
+    ag.lp_snr,
+    ag.lmp,
+    ag.lmp_linear,
+) + [ag.mp.Gaussian(), ag.mp.GaussianGradient(), ag.mp.Sersic(), ag.mp.Isothermal()]
+
+
+def profile_id_from(profile):
+    cls = profile.cls if isinstance(profile, af.Model) else type(profile)
+    return f"{cls.__module__.removeprefix('autogalaxy.profiles.')}.{cls.__name__}"
+
+
+@pytest.mark.parametrize("is_model", [False, True])
+@pytest.mark.parametrize("profile", ALL_PROFILES, ids=profile_id_from)
+def test__mass_light_dark_basis_from__every_profile_is_converted_or_refused_by_name(
+    profile, is_model
+):
+    """
+    Only the Gaussians can be converted. A model whose constructor fixes the `intensity` does not know it.
+    """
+    cls = type(profile)
+    is_converted = (
+        cls.__name__ in ("Gaussian", "GaussianSph", "GaussianGradient")
+        or (cls.__name__ == "GaussianMultipole" and not is_model)
+    ) and not (cls.__module__.startswith("autogalaxy.profiles.mass"))
+
+    if issubclass(cls, ag.lp_operated.LightProfileOperated):
+        is_converted = False
+
+    if is_model:
+        profile = af.Model(cls)
+        is_converted = is_converted and hasattr(profile, "intensity")
+
+    chain_tracer = (chain_tracer_of_model_from if is_model else chain_tracer_from)(
+        profile_list=[profile]
+    )
+
+    if not is_converted:
+        with pytest.raises(
+            ag.exc.ProfileException, match=f"`bulge`.*{cls.__module__}.{cls.__name__}"
+        ):
+            chaining_util.mass_light_dark_basis_from(
+                light_result=None, name="bulge", lp_chain_tracer=chain_tracer
+            )
+        return
+
+    model = chaining_util.mass_light_dark_basis_from(
+        light_result=None, name="bulge", lp_chain_tracer=chain_tracer
+    )
+    (lmp_model,) = model.profile_list
+
+    assert lmp_model.cls is ag.lmp_linear.Gaussian
+
+    for parameter in ("centre", "ell_comps", "intensity", "sigma"):
+        assert getattr(lmp_model, parameter) == getattr(profile, parameter, (0.0, 0.0))
+
+
+@pytest.mark.parametrize("module", [ag.lp, ag.lp_linear])
+@pytest.mark.parametrize("name", ["multipole_3_comps", "multipole_4_comps"])
+def test__mass_light_dark_basis_from__gaussian_multipole__raises_unless_it_is_a_gaussian(
+    module, name, grid_2d_7x7
+):
+    with pytest.raises(ag.exc.ProfileException, match="GaussianMultipole"):
+        chaining_util.mass_light_dark_basis_from(
+            light_result=None,
+            name="bulge",
+            lp_chain_tracer=chain_tracer_from(
+                profile_list=[
+                    ag.lp.Gaussian(),
+                    module.GaussianMultipole(**{name: (0.0, 0.1)}),
+                ]
+            ),
+        )
+
+    light_profile = module.GaussianMultipole(ell_comps=(0.1, 0.2), sigma=0.7)
+
+    model = chaining_util.mass_light_dark_basis_from(
+        light_result=None,
+        name="bulge",
+        lp_chain_tracer=chain_tracer_from(profile_list=[light_profile]),
+        linear_lp_to_standard=True,
+    )
+    basis = model.instance_from_vector(vector=[2.0])
+
+    assert basis.image_2d_from(grid=grid_2d_7x7).array == pytest.approx(
+        light_profile.image_2d_from(grid=grid_2d_7x7).array, 1.0e-8
+    )
+
+
+def test__mass_light_dark_basis_from__subclass_with_another_image__raises():
+    class GaussianTwice(ag.lp.Gaussian):
+        def image_2d_via_radii_from(self, grid_radii, xp=None):
+            return 2.0 * super().image_2d_via_radii_from(grid_radii=grid_radii)
+
+    class GaussianNamed(ag.lp.Gaussian):
+        pass
+
+    def model_from(cls):
+        return chaining_util.mass_light_dark_basis_from(
+            light_result=None,
+            name="bulge",
+            lp_chain_tracer=chain_tracer_from(profile_list=[cls(sigma=0.5)]),
+        )
+
+    with pytest.raises(ag.exc.ProfileException, match="GaussianTwice"):
+        model_from(cls=GaussianTwice)
+
+    assert model_from(cls=GaussianNamed).profile_list[0].sigma == 0.5
+
+
+def test__mass_light_dark_basis_from__model_with_free_intensity__keeps_it_free():
+    """
+    The `float` of a prior is 1.0, which used to become the `intensity`.
+    """
+    free = af.Model(ag.lp.Gaussian)
+    fixed = af.Model(ag.lp.GaussianSph, intensity=2.0, sigma=0.5)
+
+    model = chaining_util.mass_light_dark_basis_from(
+        light_result=None,
+        name="bulge",
+        lp_chain_tracer=chain_tracer_of_model_from(profile_list=[free, fixed]),
+    )
+
+    assert model.profile_list[0].intensity is free.intensity
+    assert model.profile_list[1].intensity == 2.0
+    assert model.profile_list[1].ell_comps == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("use_gradient", [True, False])
+@pytest.mark.parametrize(
+    "linear_lp_to_standard, module", [(True, ag.lmp), (False, ag.lmp_linear)]
+)
+@pytest.mark.parametrize("is_basis", [True, False])
+def test__mass_light_dark_from__linear_lp_to_standard__same_for_a_basis(
+    is_basis, linear_lp_to_standard, module, use_gradient
+):
+    if is_basis:
+        bulge = ag.lp_basis.Basis(profile_list=[ag.lp_linear.Gaussian(sigma=0.5)])
+        bulge_solved = ag.lp_basis.Basis(
+            profile_list=[ag.lp.Gaussian(intensity=3.0, sigma=0.5)]
+        )
+    else:
+        bulge = ag.lp_linear.Sersic(sersic_index=2.0)
+        bulge_solved = ag.lp.Sersic(intensity=3.0, sersic_index=2.0)
+
+    model = chaining_util.mass_light_dark_from(
+        light_result=light_result_from(bulge=bulge),
+        name="bulge",
+        lp_chain_tracer=SimpleNamespace(
+            galaxies=[ag.Galaxy(redshift=0.5, bulge=bulge_solved)]
+        ),
+        linear_lp_to_standard=linear_lp_to_standard,
+        use_gradient=use_gradient,
+    )
+
+    if is_basis:
+        (model,) = model.profile_list
+
+    name = "Gaussian" if is_basis else "Sersic"
+
+    assert model.cls is getattr(module, f"{name}Gradient" if use_gradient else name)
+    assert model.intensity == 3.0
+
+
+@pytest.mark.parametrize("light_is_model", [True, False])
+@pytest.mark.parametrize("profile", ALL_PROFILES, ids=profile_id_from)
+def test__mass_light_dark_from__every_profile_is_converted_or_refused_by_name(
+    profile, light_is_model
+):
+    cls = type(profile)
+
+    def model_from():
+        return chaining_util.mass_light_dark_from(
+            light_result=light_result_from(bulge=profile, bulge_model=af.Model(cls)),
+            name="bulge",
+            lp_chain_tracer=SimpleNamespace(
+                galaxies=[ag.Galaxy(redshift=0.5, bulge=profile)]
+            ),
+            light_is_model=light_is_model,
+        )
+
+    if cls in (ag.lp.Sersic, ag.lp_linear.Sersic):
+        assert model_from().prior_count > 0
+        return
+
+    with pytest.raises(
+        ag.exc.ProfileException, match=f"`bulge`.*{cls.__module__}.{cls.__name__}"
+    ):
+        model_from()
