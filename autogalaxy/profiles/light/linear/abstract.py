@@ -441,6 +441,17 @@ class LightProfileLinearObjFuncList(aa.AbstractLinearObjFuncList):
                     value if isinstance(value, (int, float)) else id(value)
                     for value in geometry
                 )
+            else:
+                # An array of one value (e.g. a JAX array, which a NumPy fit of a result may be given) cannot be
+                # hashed, so its value is used.
+                geometry = tuple(
+                    (
+                        value
+                        if isinstance(value, (int, float, np.number))
+                        else float(value)
+                    )
+                    for value in geometry
+                )
 
             key = (type(light_profile), *geometry)
 

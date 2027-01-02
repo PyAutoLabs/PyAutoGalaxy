@@ -386,6 +386,99 @@ def _light_cls_no_linear_from(light_profile) -> type:
             return cls
 
 
+def _is_gaussian_light(profile) -> bool:
+    """
+    Returns whether the light of a profile is fully described by the `centre`, `ell_comps`, `intensity` and `sigma` of a
+    `Gaussian`, which are the parameters a Gaussian light and mass profile has.
+
+    A `GaussianMultipole` is only described by them if its multipoles are zero. A subclass which computes its image in
+    its own way is not, nor is a mass profile, which has no light.
+
+    Parameters
+    ----------
+    profile
+        The profile, or an `af.Model` of one.
+    """
+    profile_cls = _profile_cls_from(profile=profile)
+    gaussian_cls = lp.Gaussian
+
+    if issubclass(profile_cls, lp.GaussianMultipole):
+        gaussian_cls = lp.GaussianMultipole
+
+        for name in ("multipole_3_comps", "multipole_4_comps"):
+            multipole_comps = getattr(profile, name, None)
+
+            if isinstance(multipole_comps, af.TuplePrior):
+                # Only the fixed components, so a free one makes the length differ from that of (0.0, 0.0).
+                multipole_comps = [
+                    value for _, value in multipole_comps.instance_tuples
+                ]
+
+            if not np.array_equal(multipole_comps, (0.0, 0.0)):
+                return False
+
+    return issubclass(profile_cls, gaussian_cls) and all(
+        getattr(profile_cls, name) is getattr(gaussian_cls, name)
+        for name in ("image_2d_from", "image_2d_via_radii_from")
+    )
+
+
+def _gaussian_parameters_from(name: str, light_profile) -> dict:
+    """
+    Returns the `centre`, `ell_comps`, `intensity` and `sigma` of a Gaussian light profile in a basis, or raises an
+    exception if a Gaussian light and mass profile cannot describe its light.
+
+    An `af.Model` has no attribute for a parameter which the constructor of its class fixes. The fixed value is used
+    (e.g. the `ell_comps` of a `GaussianSph`), other than for `intensity`, which is only fixed where it is solved for or
+    set later, so for a model it is not known.
+
+    Parameters
+    ----------
+    name
+        The name of the basis in the light pipeline's galaxy model (e.g. `bulge`), for the exception.
+    light_profile
+        The light profile, or an `af.Model` of one.
+    """
+    profile_cls = _profile_cls_from(profile=light_profile)
+    profile_name = f"{profile_cls.__module__}.{profile_cls.__name__}"
+
+    if not _is_gaussian_light(profile=light_profile):
+        raise exc.ProfileException(
+            f"The basis `{name}` contains the profile {profile_name}, which cannot be converted to a light and mass "
+            "profile without changing its light: only the light of a Gaussian (without multipoles) can be."
+        )
+
+    fixed = {}
+
+    for cls in reversed(profile_cls.__mro__):
+        derivation = cls.__dict__.get("__derivation__")
+
+        if derivation is not None:
+            fixed.update(derivation.fixed)
+
+    fixed.pop("intensity", None)
+
+    parameters = {}
+
+    for parameter in ("centre", "ell_comps", "intensity", "sigma"):
+        try:
+            parameters[parameter] = getattr(light_profile, parameter)
+        except AttributeError:
+            if parameter not in fixed:
+                raise exc.ProfileException(
+                    f"The basis `{name}` contains a model of the profile {profile_name}, whose `{parameter}` is not "
+                    "known, so it cannot be converted to a light and mass profile."
+                )
+
+            parameters[parameter] = fixed[parameter]
+
+    # The `float` of a free parameter is 1.0, whatever its prior is.
+    if not isinstance(parameters["intensity"], (af.Prior, af.AbstractPriorModel)):
+        parameters["intensity"] = float(parameters["intensity"])
+
+    return parameters
+
+
 def basis_no_linear_from(name: str, lp_chain_tracer) -> af.Model:
     """
     Returns a basis containing standard light profiles from a basis (e.g. an MGE) in the LIGHT PIPELINE result,
@@ -480,6 +573,8 @@ def mass_light_dark_lmp_from(
     The light and mass profiles can also be switched to variants which have a radial gradient in their mass-to-light
     conversion, by setting the `include_mass_to_light_gradient` parameter to `True`.
 
+    Only a `Sersic` and a linear `Sersic` can be converted. Any other profile raises an exception.
+
     Parameters
     ----------
     light_result
@@ -498,6 +593,14 @@ def mass_light_dark_lmp_from(
     lp_instance = getattr(light_result.instance.galaxies.lens, name)
     lp_model = getattr(light_result.model.galaxies.lens, name)
 
+    lp_cls = _profile_cls_from(profile=lp_instance)
+
+    if lp_cls not in (lp.Sersic, lp_linear.Sersic):
+        raise exc.ProfileException(
+            f"The profile `{name}` is a {lp_cls.__module__}.{lp_cls.__name__}, which cannot be converted to a light and "
+            "mass profile: only `lp.Sersic`, `lp_linear.Sersic` and a basis of Gaussians can be."
+        )
+
     try:
         is_linear = False
 
@@ -506,7 +609,7 @@ def mass_light_dark_lmp_from(
         else:
             lp_to_lmp_dict = {lp.Sersic: lmp.SersicGradient}
 
-        lmp_model = lp_to_lmp_dict[type(lp_instance)]
+        lmp_model = lp_to_lmp_dict[lp_cls]
 
     except KeyError:
         if not linear_lp_to_standard:
@@ -521,7 +624,7 @@ def mass_light_dark_lmp_from(
                 lp_linear_to_lmp_dict = {lp_linear.Sersic: lmp.SersicGradient}
 
         is_linear = True
-        lmp_model = lp_linear_to_lmp_dict[type(lp_instance)]
+        lmp_model = lp_linear_to_lmp_dict[lp_cls]
 
     lmp_model = af.Model(lmp_model)
 
@@ -568,6 +671,9 @@ def mass_light_dark_basis_from(
     A basis which contains an operated light profile raises an exception. The image of such a profile already includes
     the PSF (e.g. it is the emission of a point source), so it does not trace the mass, and there is no operated light
     and mass profile.
+
+    Any other profile whose light is not that of a Gaussian also raises an exception, for example a Sersic, a
+    `GaussianMultipole` whose multipoles are not zero or a mass profile.
 
     Parameters
     ----------
@@ -619,11 +725,10 @@ def mass_light_dark_basis_from(
             else:
                 lmp_model = af.Model(lmp.GaussianGradient)
 
-        lmp_model.centre = light_profile.centre
-        lmp_model.ell_comps = light_profile.ell_comps
-
-        lmp_model.intensity = float(light_profile.intensity)
-        lmp_model.sigma = light_profile.sigma
+        for parameter, value in _gaussian_parameters_from(
+            name=name, light_profile=light_profile
+        ).items():
+            setattr(lmp_model, parameter, value)
 
         lmp_model_list += [lmp_model]
 
@@ -712,6 +817,7 @@ def mass_light_dark_from(
         light_result=light_result,
         lp_chain_tracer=lp_chain_tracer,
         name=name,
+        linear_lp_to_standard=linear_lp_to_standard,
         use_gradient=use_gradient,
     )
 
